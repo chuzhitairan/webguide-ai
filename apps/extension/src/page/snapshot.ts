@@ -102,6 +102,19 @@ function inViewport(element: Element, view: Window): boolean {
   return right > left && bottom > top;
 }
 
+// display: contents 保留了正文或面板的语义，布局框由子元素提供。
+function contentsInViewport(element: Element, document: Document, view: Window): boolean | undefined {
+  let hasVisibleChild = false;
+  for (const child of element.children) {
+    const viewport = view.getComputedStyle(child).display === 'contents'
+      ? contentsInViewport(child, document, view)
+      : isVisibleTarget(child, document) ? inViewport(child, view) : undefined;
+    if (viewport === true) return true;
+    hasVisibleChild ||= viewport === false;
+  }
+  return hasVisibleChild ? false : undefined;
+}
+
 function ariaState(value: string | null): boolean | undefined {
   return value === 'true' ? true : value === 'false' ? false : undefined;
 }
@@ -124,9 +137,14 @@ function describe(element: Element, document: Document, includeText = false): Ca
   const scrollRange = verticalScrollRange(element);
   const role = semanticRole(control) ?? (scrollRange ? 'region' : undefined)
     ?? (includeText && standaloneText(element) ? 'text' : undefined);
-  if (!role || !document.defaultView || !isVisibleTarget(element, document, { asControlLabel: control !== element })) return;
-
+  const view = document.defaultView;
+  if (!role || !view) return;
   const isRegion = regionRoles.has(role) || scrollRange > 0;
+  const viewport = isRegion && view.getComputedStyle(element).display === 'contents'
+    ? contentsInViewport(element, document, view)
+    : isVisibleTarget(element, document, { asControlLabel: control !== element }) ? inViewport(element, view) : undefined;
+  if (viewport === undefined) return;
+
   const regionHeading = isRegion ? element.querySelector(':scope > h1, :scope > h2, :scope > h3') : null;
   // 行内操作可能仅在悬停时出现。它们各有自己的编号，不参与对象名称。
   const entryLabel = role === 'listitem' || control.localName === 'tr' ? listEntryLabel(control) : '';
@@ -148,7 +166,7 @@ function describe(element: Element, document: Document, includeText = false): Ca
   return {
     element, control, isRegion,
     details: {
-      role, label, viewport: inViewport(element, document.defaultView),
+      role, label, viewport,
       available: isEnabledTarget(element) && (control === element || isEnabledTarget(control)),
       ...(expanded === undefined ? {} : { expanded }),
       ...(selected === undefined ? {} : { selected }),

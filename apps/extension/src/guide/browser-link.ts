@@ -6,17 +6,20 @@ import type { GuidePage, GuideStatus } from './session.js';
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
 
-export type Binding = { tabId: number; origin: string };
+export type Binding = { tabId: number };
 export const bindingKey = (windowId: number) => 'tool-tab:' + windowId;
+
+function isWebAddress(url?: string): url is string {
+  return /^https?:\/\//.test(url ?? '');
+}
 
 export async function readActiveBinding(windowId: number): Promise<Binding | undefined> {
   const [tab] = await browser.tabs.query({ windowId, active: true });
-  // 没存下点击记录时，只使用浏览器当前愿意给本扩展的标签页地址。
-  if (tab?.id === undefined || !tab.url || !/^https?:\/\//.test(tab.url)) return;
-  return { tabId: tab.id, origin: new URL(tab.url).origin };
+  if (tab?.id === undefined || !isWebAddress(tab.url)) return;
+  return { tabId: tab.id };
 }
 
-function connectPage(port: PagePort, onSignal: (event: PageSignal) => void, disconnected: () => void): GuidePage {
+function connectPage(port: PagePort, onSignal: (event: PageSignal) => void, disconnected: () => void) {
   let lastId = 0;
   const pending = new Map<number, (value: unknown) => void>();
   port.onMessage.addListener((response: PageResponse) => {
@@ -45,7 +48,7 @@ function connectPage(port: PagePort, onSignal: (event: PageSignal) => void, disc
       }
     });
   }
-  return {
+  const page: GuidePage = {
     snapshot: newRound => send({ kind: 'snapshot', newRound }),
     read: queries => send({ kind: 'read', queries }),
     apply: decision => send({ kind: 'apply', decision }),
@@ -53,13 +56,17 @@ function connectPage(port: PagePort, onSignal: (event: PageSignal) => void, disc
     trackScroll: id => { void send({ kind: 'track-scroll', id }).catch(() => {}); },
     clear: () => { void send({ kind: 'clear' }).catch(() => {}); },
   };
+  return { page, checkOpenContext: (targetId?: number) =>
+    send<{ source: string; url?: string } | false>({ kind: 'check-open-context', targetId }) };
 }
 
-export function bindGuide(binding: Binding, windowId: number, session: GuideSession, report: (status: GuideStatus) => void) {
+export function bindGuide(binding: Binding, windowId: number, session: GuideSession, report: (status: GuideStatus) => void,
+  mayOpen: () => boolean) {
   let closed = false;
   let connection: PagePort | undefined;
-  let documentId: string | undefined;
   let lastStyled: string | undefined;
+  const relatedTabs = new Set<number>();
+  const openedAddresses = new Set<string>();
   let generation = 0;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let refresh: ReturnType<typeof setTimeout> | undefined;
@@ -77,8 +84,16 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   }
 
   function onSignal(event: PageSignal) {
-    if (event === 'action' || event === 'boundary' || event === 'scroll') {
-      if (event !== 'scroll') session.invalidate();
+    if (event === 'hidden') {
+      // 窗口退到后台时废弃旧观察，等同一页面重新可见后再读取。
+      session.invalidate();
+      clearTimeout(refresh);
+      refresh = undefined;
+      firstSignal = 0;
+      return;
+    }
+    if (event === 'action' || event === 'guided-action' || event === 'boundary' || event === 'visible' || event === 'scroll') {
+      if (event !== 'scroll') session.invalidate(event === 'guided-action');
       firstSignal ||= Date.now();
       clearTimeout(refresh);
       refresh = setTimeout(() => {
@@ -98,38 +113,39 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
 
   async function attach() {
     if (closed || connection) return;
-    // 同源仍有授权。等新文档接入时，用浏览器返回的 documentId 绑定脚本、样式和端口。
+    // 只接入仍有权限的页面。用浏览器返回的 documentId 绑定脚本、样式和端口。
+    const { tabId } = binding;
     const attempt = ++generation;
     try {
-      const tab = await browser.tabs.get(binding.tabId);
+      const tab = await browser.tabs.get(tabId);
       if (attempt !== generation) return;
       if (!tab.active || tab.windowId !== windowId) {
-        report({ kind: 'paused', text: '已暂停。切回原来的标签页可继续。' });
+        report({ kind: 'paused', text: '已暂停。切回原标签页，或在当前网页选择继续引导。' });
         return;
       }
-      if (!tab.url || new URL(tab.url).origin !== binding.origin) {
-        report({ kind: 'paused', text: '请在要引导的网页点击 WebGuide AI 工具栏图标，然后选择继续。' });
+      if (!isWebAddress(tab.url)) {
+        report({ kind: 'paused', text: '暂时读不到当前网页。切到可访问的网页后继续引导。' });
         return;
       }
+      const { origin } = new URL(tab.url);
       if (tab.pendingUrl && tab.pendingUrl !== tab.url) return;
-      const [injected] = await browser.scripting.executeScript({ target: { tabId: binding.tabId }, files: ['guide-page.js'] });
+      const [injected] = await browser.scripting.executeScript({ target: { tabId }, files: ['guide-page.js'] });
       if (attempt !== generation) return;
       const nextDocument = injected?.documentId;
       if (!nextDocument) throw new Error('页面暂时无法连接。');
-      const current = await browser.tabs.get(binding.tabId);
+      const current = await browser.tabs.get(tabId);
       if (attempt !== generation || !current.active || current.url !== tab.url
         || (current.pendingUrl && current.pendingUrl !== current.url)) return;
       if (lastStyled !== nextDocument) {
         await browser.scripting.insertCSS({
-          target: { tabId: binding.tabId, documentIds: [nextDocument] }, files: ['assets/page-agent-style.css'],
+          target: { tabId, documentIds: [nextDocument] }, files: ['assets/page-agent-style.css'],
         });
         if (attempt !== generation) return;
         lastStyled = nextDocument;
       }
-      documentId = nextDocument;
-      const port = browser.tabs.connect(binding.tabId, { name: guidePort, documentId });
+      const port = browser.tabs.connect(tabId, { name: guidePort, documentId: nextDocument });
       connection = port;
-      const page = connectPage(port, event => {
+      const { page, checkOpenContext } = connectPage(port, event => {
         if (connection === port) onSignal(event);
       }, () => {
         if (connection === port) {
@@ -137,14 +153,46 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           queueReconnect();
         }
       });
-      void session.attach(page);
+      void session.attach({
+        ...page,
+        async open(entry, signal) {
+          if (!mayOpen()) return false;
+          const link = 'targetId' in entry;
+          const context = await checkOpenContext(link ? entry.targetId : undefined);
+          if (!context) return false;
+          const destination = URL.parse((link ? context.url : entry.url) ?? '');
+          if (!destination || !['https:', 'http:'].includes(destination.protocol)
+            || destination.username || destination.password) return false;
+          const catalogOrigin = 'sourceOrigin' in entry ? entry.sourceOrigin : undefined;
+          if (catalogOrigin && catalogOrigin !== origin) return false;
+          const currentTab = await browser.tabs.get(tabId);
+          const currentPage = URL.parse(currentTab.url ?? '');
+          // 经验地址只补入口。已经同路径时保留当前查询参数，避免重置所选账号。
+          if (!mayOpen() || signal.aborted || connection !== port || currentTab.url !== context.source
+            || !currentTab.active || currentTab.windowId !== windowId
+            || currentPage?.origin !== origin || currentPage.href === destination.href || openedAddresses.has(destination.href)
+            || (catalogOrigin && origin === destination.origin && currentPage.pathname === destination.pathname)
+            || (currentTab.pendingUrl && currentTab.pendingUrl !== currentTab.url)) return false;
+          openedAddresses.add(destination.href);
+          try {
+            await browser.tabs.update(tabId, { url: destination.href });
+          } catch (error) {
+            openedAddresses.delete(destination.href);
+            throw error;
+          }
+          return true;
+        },
+      });
     } catch {
-      if (generation === attempt) report({ kind: 'paused', text: '页面暂时无法连接。请在网页点击扩展图标后继续。' });
+      if (generation === attempt) report({ kind: 'paused', text: '当前网页暂时无法连接，可以选择继续引导。' });
     }
   }
 
   function onUpdated(tabId: number, change: { status?: string; url?: string }) {
-    if (tabId !== binding.tabId) return;
+    if (tabId !== binding.tabId) {
+      if (change.url || change.status === 'complete') void followRelatedTab(tabId);
+      return;
+    }
     if (change.status === 'loading') {
       // 旧文档先失效。端口断开后，新文档再接管。
       session.invalidate();
@@ -158,19 +206,53 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     if (info.tabId === binding.tabId) queueReconnect(0);
     else {
       disconnectPage();
-      report({ kind: 'paused', text: '已暂停。切回原来的标签页，或在新网页点击扩展图标后继续。' });
+      // 标签激活和新标签来源事件可能先后到达，给同一次跳转留一点时间。
+      queueReconnect();
+      void followRelatedTab(info.tabId);
     }
   }
 
   function onRemoved(tabId: number) {
+    relatedTabs.delete(tabId);
     if (tabId !== binding.tabId) return;
     disconnectPage();
-    report({ kind: 'paused', text: '原标签页已关闭。可在其他网页点击扩展图标后继续。' });
+    report({ kind: 'paused', text: '原标签页已关闭。切到要引导的网页后继续。' });
+  }
+
+  function moveToTab(tabId: number) {
+    disconnectPage();
+    binding = { tabId };
+    relatedTabs.clear();
+    queueReconnect(0);
+  }
+
+  async function followRelatedTab(tabId: number) {
+    if (closed || !relatedTabs.has(tabId)) return;
+    const source = binding;
+    const tab = await browser.tabs.get(tabId).catch(() => undefined);
+    if (closed || source !== binding || !tab?.active || tab.windowId !== windowId || !isWebAddress(tab.url)) return;
+    moveToTab(tabId);
+  }
+
+  function onCreatedNavigationTarget({ sourceTabId, tabId }: { sourceTabId: number; tabId: number }) {
+    if (sourceTabId !== binding.tabId) return;
+    // 用浏览器确认来源。网站用 noopener 打开新标签时，也能关联到当前任务。
+    relatedTabs.add(tabId);
+    void followRelatedTab(tabId);
+  }
+
+  function onBindingChanged(changes: Record<string, { newValue?: unknown }>, area: string) {
+    if (area !== 'session') return;
+    const next = changes[bindingKey(windowId)]?.newValue as Binding | undefined;
+    if (!next || (next.tabId === binding.tabId && connection)) return;
+    moveToTab(next.tabId);
   }
 
   browser.tabs.onUpdated.addListener(onUpdated);
   browser.tabs.onActivated.addListener(onActivated);
   browser.tabs.onRemoved.addListener(onRemoved);
+  browser.webNavigation.onCreatedNavigationTarget.addListener(onCreatedNavigationTarget);
+  browser.storage.onChanged.addListener(onBindingChanged);
   void attach();
   return () => {
     closed = true;
@@ -179,5 +261,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     browser.tabs.onUpdated.removeListener(onUpdated);
     browser.tabs.onActivated.removeListener(onActivated);
     browser.tabs.onRemoved.removeListener(onRemoved);
+    browser.webNavigation.onCreatedNavigationTarget.removeListener(onCreatedNavigationTarget);
+    browser.storage.onChanged.removeListener(onBindingChanged);
   };
 }

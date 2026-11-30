@@ -60,6 +60,26 @@ it('在指定区域找到首读未返回的控件，保留查询和原有编号'
   expect(observation.read({ type: 'region', id: layout.id }).status).toBe('unavailable');
 });
 
+it('正文使用 display: contents 时，保留标题和控件的所属区域', () => {
+  document.body.innerHTML = '<main style="display: contents"><header><h1>CSS reference</h1></header>'
+    + '<p>Reference text</p><button>See examples</button></main>'
+    + '<article style="display: contents" aria-hidden="true"><h2>Hidden reference</h2></article>';
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this.matches('main, article') ? new DOMRect(0, 0, 0, 0) : new DOMRect(10, 10, 120, 24);
+  });
+  const observation = createObservation(document);
+  const { nodes } = observation.page();
+  const main = nodes.find(node => node.role === 'main');
+  expect(main?.viewport).toBe(true);
+  const sameRegion = nodes.filter(node => node.region === main?.id);
+  expect(sameRegion).toContainEqual(expect.objectContaining({ label: 'See examples', role: 'button' }));
+  const title = nodes.find(node => node.label === 'CSS reference' && node.role === 'heading');
+  const header = nodes.find(node => node.id === title?.region);
+  expect(header?.region).toBe(main?.id);
+  expect(observation.resolve(main!.id)?.element).toBe(document.querySelector('main'));
+  expect(nodes.some(node => node.role === 'article' || node.label === 'Hidden reference')).toBe(false);
+});
+
 it('搜索拆成连续文本的编号时，只返回同一列表项的链接', () => {
   document.body.innerHTML = '<main><ul><li><span>#10</span><a href="/ten">Ten</a></li>'
     + '<li aria-label="More information"><h3><a href="/one">First review</a></h3>'

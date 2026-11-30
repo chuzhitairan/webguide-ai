@@ -36,10 +36,12 @@ function connect(port: Port): () => void {
   let generation = 0;
   let observed = -1;
   let sentIds = new Set<number>();
+  const linkAddresses = new Map<number, string>();
   let currentTarget: number | undefined;
   let actionTarget: number | undefined;
   let signature = '';
   let contextAtRead = '';
+  let addressAtRead = '';
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   let finishTimer: ReturnType<typeof setTimeout> | undefined;
   let finishClick: AbortController | undefined;
@@ -49,6 +51,25 @@ function connect(port: Port): () => void {
   let scrollHint: { id: number; element: Element; key: string } | 'any' | undefined;
   const events = new AbortController();
   const notify = (event: PageSignal) => port.postMessage({ event });
+
+  function linkAddress(id: number) {
+    const target = observation?.resolve(id);
+    const anchor = target?.control;
+    if (target?.evidence.role !== 'link' || !target.evidence.available || !(anchor instanceof HTMLAnchorElement)
+      || anchor.hasAttribute('download') || !anchor.getAttribute('href')) return;
+    const url = URL.parse(anchor.href);
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+    return url.href;
+  }
+
+  function rememberEvidence(nodes: Evidence[]) {
+    for (const node of nodes) {
+      sentIds.add(node.id);
+      if (node.role !== 'link') continue;
+      const address = linkAddress(node.id);
+      if (address && !linkAddresses.has(node.id)) linkAddresses.set(node.id, address);
+    }
+  }
 
   function clear() {
     clearTimeout(finishTimer);
@@ -60,10 +81,12 @@ function connect(port: Port): () => void {
     renderer.clear();
   }
 
-  function invalidate(event: 'action' | 'boundary') {
+  function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden') {
     // 一次操作可能连续触发 click、input、change。撤掉高亮时先记下这一轮要复查的控件。
-    if (event === 'boundary' || currentTarget !== undefined) {
-      actionTarget = event === 'action' ? currentTarget : undefined;
+    if (event === 'boundary' || event === 'hidden') {
+      actionTarget = undefined;
+    } else if (currentTarget !== undefined) {
+      actionTarget = currentTarget;
     }
     generation++;
     clear();
@@ -123,8 +146,24 @@ function connect(port: Port): () => void {
     }, 140);
   }
 
-  const stopWatch = watchPage(document, queueCheck, event =>
-    invalidate(event === 'user-action' ? 'action' : 'boundary'));
+  const stopWatch = watchPage(document, queueCheck, (event, path) => {
+    if (event === 'page-left') {
+      invalidate('boundary');
+      return;
+    }
+    if (event === 'page-hidden') {
+      invalidate('hidden');
+      return;
+    }
+    if (event === 'page-visible') {
+      notify('visible');
+      return;
+    }
+    const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);
+    // 框住列表时，点击列表里面的任意可操作选项也算跟随了这一步。
+    const followed = target && (path?.includes(target.element) || path?.includes(target.control));
+    invalidate(followed ? 'guided-action' : 'action');
+  });
   document.addEventListener('scroll', event => {
     if (scrollHint === 'any' || event.target === scrollHint?.element) scrolled = true;
     queueCheck();
@@ -277,17 +316,27 @@ function connect(port: Port): () => void {
       }
       observed = generation;
       const page = observation.page();
-      sentIds = new Set(page.nodes.map(node => node.id));
+      sentIds = new Set();
+      linkAddresses.clear();
+      rememberEvidence(page.nodes);
       signature = summarize(page.nodes);
       contextAtRead = contextKey(page);
+      addressAtRead = location.href;
       return page;
     }
     // 用户操作之后、侧栏收到事件之前到达的回复也必须作废。
     if (!observation || observed !== generation) return null;
     if (!sameContext(observation.page())) return null;
+    if (command.kind === 'check-open-context') {
+      // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
+      if (location.href !== addressAtRead) return false;
+      if (command.targetId === undefined) return { source: addressAtRead };
+      const url = linkAddress(command.targetId);
+      return url && url === linkAddresses.get(command.targetId) ? { source: addressAtRead, url } : false;
+    }
     if (command.kind === 'read') {
       const results = command.queries.map(query => observation!.read(query));
-      for (const result of results) for (const node of result.nodes) sentIds.add(node.id);
+      for (const result of results) rememberEvidence(result.nodes);
       return results;
     }
     if (command.kind === 'track-scroll') {

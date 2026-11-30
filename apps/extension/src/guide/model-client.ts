@@ -1,23 +1,67 @@
 import catalog from '../../../api/experience-catalog.json';
 import { createModelGuide, ModelRequestError, validateDecision } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
-import { experienceForSite } from '../../../api/src/experience-catalog.js';
-import type { ExperienceCatalog } from '../../../api/src/experience-catalog.js';
+import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
+import { destinationsForSite, experienceForSite } from '../../../api/src/experience-catalog.js';
+import type { ExperienceCatalog, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
 import type { GuideRequest } from '../../../api/src/guide-protocol.js';
 
 const requestTimeoutMs = 15_000;
 
-export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal, useExperience = false) {
+export type WebSearchContext = { available: boolean; results: readonly VerifiedDestination[] };
+
+export class RejectedGuideDecision extends Error {
+  constructor() {
+    super('模型返回了无法识别的指引，可以重试。');
+  }
+}
+
+function userDestinations(input: GuideRequest): VerifiedDestination[] {
+  const destinations = new Map<string, string>();
+  // 只从用户原话取明写的地址。保留正常的路径和查询参数。
+  for (const [address] of [input.goal, input.userAnswer ?? ''].join(' ')
+    .matchAll(/https?:\/\/[^\s<>"'“”‘’）】〉》。，、；！？]+/gi)) {
+    // 英文括号可出现在 URL 内。只去掉包住整条 URL 的多余右括号。
+    const opens = address.match(/\(/g)?.length ?? 0;
+    const closes = address.match(/\)/g)?.length ?? 0;
+    const trailing = address.match(/\)+$/)?.[0].length ?? 0;
+    const trim = Math.min(trailing, Math.max(0, closes - opens));
+    const url = URL.parse(address.slice(0, address.length - trim));
+    if (url && !url.username && !url.password) destinations.set(url.href, url.hostname);
+  }
+  return [...destinations].map(([url, title], index) => ({ id: 'user-url-' + (index + 1), url, title }));
+}
+
+export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal,
+  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext) {
   if (!isGuideRequest(input)) throw new Error('当前页面信息的格式无法用于引导，可以重新试一次。');
   const started = performance.now();
   let value: unknown;
   const timeout = AbortSignal.timeout(requestTimeoutMs);
   const requestSignal = AbortSignal.any([signal, timeout]);
+  const siteExperience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
+  const maySearch = allowOpenPage && webSearch?.available === true && !input.finishOnly
+    && new URL(model.url).origin === deepSeekOrigin;
+  // 用户明确要求联网时，先提供搜索线索，等查过一次再提供目录里的捷径。
+  const wantsWebSearch = /联网|上网查|网上查|search (?:the web|online)|look (?:it )?up online/i.test(input.goal);
+  const catalogDestinations = maySearch && wantsWebSearch ? [] : destinationsForSite(siteExperience, input.page.site);
+  const results = webSearch?.results ?? [];
+  const catalogByUrl = new Map(catalogDestinations.map(entry => [entry.url, entry]));
+  // 同一地址以本次搜索结果为入口，同时沿用经验里需要用户核对的事项。
+  const searched = results.map(result => {
+    const confirmation = catalogByUrl.get(result.url)?.confirmation;
+    return confirmation ? { ...result, confirmation } : result;
+  });
+  const foundUrls = new Set(searched.map(result => result.url));
+  const destinations = allowOpenPage
+    ? [...userDestinations(input), ...searched, ...catalogDestinations.filter(entry => !foundUrls.has(entry.url))]
+    : [];
+  let webSources: VerifiedDestination[] | undefined;
   try {
     // 页面脚本只提供观察。模型密钥和网络请求都留在扩展侧栏。
-    const experience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
-    value = await createModelGuide(model)(input, requestSignal, experience);
+    const decide = createModelGuide(model, fetch, maySearch ? sources => { webSources = sources; } : undefined);
+    value = await decide(input, requestSignal, siteExperience, destinations, allowOpenPage);
     requestSignal.throwIfAborted();
   } catch (error) {
     if (requestSignal.aborted) {
@@ -43,10 +87,11 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     }
     throw new Error('暂时没有取得模型指引，可以重试。');
   }
-  const decision = validateDecision(value, input);
+  if (webSources) return { kind: 'webSources', results: webSources } as const;
+  const decision = validateDecision(value, input, destinations, allowOpenPage);
   if (!decision) {
     console.debug('[guide]', { outcome: 'decision-rejected', elapsedMs: Math.round(performance.now() - started) });
-    throw new Error('模型返回了无法识别的指引，可以重试。');
+    throw new RejectedGuideDecision();
   }
   return decision;
 }

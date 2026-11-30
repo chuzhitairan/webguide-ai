@@ -1,17 +1,19 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, test as base } from '@playwright/test';
 import type { Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import type { VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
 const mockEndpoint = mockOrigin + '/v1/chat/completions';
 
-export async function mockModel(panel: Page, key: string, decide: (input: GuideRequest, signal: AbortSignal) => Promise<unknown>,
-  report?: (outcome: 'replied' | 'client-disconnected') => void, useExperience = false) {
+export async function mockModel(panel: Page, key: string,
+  decide: (input: GuideRequest, signal: AbortSignal, destinations: VerifiedDestination[]) => Promise<unknown>,
+  report?: (outcome: 'replied' | 'client-disconnected') => void, useExperience = false, endpoint = mockEndpoint) {
   const context = panel.context();
   const pending = new Map<Request, AbortController>();
   function disconnected(request: Request) {
@@ -29,8 +31,9 @@ export async function mockModel(panel: Page, key: string, decide: (input: GuideR
       // 只替代模型的 HTTPS 接口，浏览器照常拼消息、发送和验证回复。
       const { messages } = request.postDataJSON();
       const focus = JSON.parse(messages[1].content);
-      const { page, reads, previous, feedback } = JSON.parse(messages[2].content);
-      const result = await decide({ ...focus, page, reads, previous, feedback }, controller.signal);
+      const { page, reads, previous, feedback, recentAction, destinations = [] } = JSON.parse(messages[2].content);
+      const result = await decide({ ...focus, page, reads, previous, feedback,
+        ...(recentAction === undefined ? {} : { recentAction }) }, controller.signal, destinations);
       if (controller.signal.aborted) return;
       await route.fulfill({ json: { choices: [{ message: { content: JSON.stringify(result) } }] } });
       report?.('replied');
@@ -43,16 +46,16 @@ export async function mockModel(panel: Page, key: string, decide: (input: GuideR
     }
   }
   context.on('requestfailed', disconnected);
-  await context.route(mockEndpoint, reply);
+  await context.route(endpoint, reply);
   await panel.getByText('模型设置', { exact: true }).click();
-  await panel.getByLabel('模型 API 地址').fill(mockOrigin + '/v1');
+  await panel.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
   await panel.getByLabel('模型名称').fill('test-model');
   await panel.getByLabel('启用导航经验（试验）').setChecked(useExperience);
   await panel.getByText('模型设置', { exact: true }).click();
   return async () => {
     for (const controller of pending.values()) controller.abort();
     context.off('requestfailed', disconnected);
-    await context.unroute(mockEndpoint, reply);
+    await context.unroute(endpoint, reply);
   };
 }
 
@@ -64,11 +67,6 @@ export const test = base.extend<{ extension: { panel: Page; activate(site: Page)
     try {
       const testExtension = resolve(profile, 'extension');
       await cp(extension, testExtension, { recursive: true });
-      const manifestFile = resolve(testExtension, 'manifest.json');
-      const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
-      // 测试使用单独打包的模拟模型域名。发布包按用户授权请求模型域名。
-      manifest.host_permissions = [mockOrigin + '/*'];
-      await writeFile(manifestFile, JSON.stringify(manifest));
       const context = await chromium.launchPersistentContext(profile, {
         channel: 'chromium',
         args: ['--disable-extensions-except=' + testExtension, '--load-extension=' + testExtension,
@@ -85,7 +83,7 @@ export const test = base.extend<{ extension: { panel: Page; activate(site: Page)
           await use({
             panel,
             async activate(site) {
-              // 触发浏览器工具栏动作，由 Chromium 本身授予 activeTab。
+              // 用 Chromium 本身触发工具栏动作，复现用户打开侧栏。
               const port = (await readFile(resolve(profile, 'DevToolsActivePort'), 'utf8')).split(/\s+/)[0];
               debuggingBrowser ??= await chromium.connectOverCDP('http://127.0.0.1:' + port);
               const commands = await debuggingBrowser.newBrowserCDPSession();

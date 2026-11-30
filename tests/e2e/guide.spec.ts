@@ -545,8 +545,8 @@ test('网页报告导出成功后，由用户单独确认已经下载', async ({
   }
 });
 
-test('有临时授权但缺少侧栏绑定记录时，可以恢复当前页引导', async ({ extension: { panel, activate } }) => {
-  const url = 'https://workspace.example/toolbar';
+test('打开侧栏后可以直接引导当前网页，无需先点工具栏授权', async ({ extension: { panel } }) => {
+  const url = 'http://workspace.example/toolbar';
   const token = 'webguide-test-token-000000';
   const calls: GuideRequest[] = [];
   const closeMock = await mockModel(panel, token, async input => {
@@ -565,33 +565,56 @@ test('有临时授权但缺少侧栏绑定记录时，可以恢复当前页引�
     await panel.getByLabel('模型 API 密钥').fill(token);
     await site.bringToFront();
     await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
-    await expect(panel.getByRole('status')).toContainText('先在目标网页点击');
-    expect(calls).toHaveLength(0);
-
-    await activate(site);
-    const removed = await panel.evaluate(async () => {
-      const extension = (globalThis as typeof globalThis & {
-        chrome: {
-          windows: { getCurrent(): Promise<{ id: number }> };
-          storage: { session: { get(key: string): Promise<Record<string, unknown>>; remove(key: string): Promise<void> } };
-        };
-      }).chrome;
-      const { id } = await extension.windows.getCurrent();
-      const key = 'tool-tab:' + id;
-      const storage = extension.storage.session;
-      for (let count = 0; count < 20; count++) {
-        if ((await storage.get(key))[key]) {
-          await storage.remove(key);
-          return true;
-        }
-        await new Promise(resolve => setTimeout(resolve, 30));
-      }
-      return false;
-    });
-    expect(removed).toBe(true);
-    await panel.getByRole('button', { name: '继续引导' }).evaluate(button => (button as HTMLButtonElement).click());
     await expect(site.getByRole('button', { name: 'Settings' })).toHaveClass(/driver-active-element/);
     expect(calls).toHaveLength(1);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('页面在连接时不可见，重新显示后可续接原任务', async ({ extension: { panel } }) => {
+  const url = 'https://workspace.example/after-redirect';
+  const token = 'webguide-test-token-000000';
+  const goal = '找到通知设置入口';
+  const requests: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, token, async input => {
+    requests.push(input);
+    const button = input.page.nodes.find(node => node.label === 'Notification settings')!;
+    return { kind: 'point', targetId: button.id,
+      requirements: [{ start: null, result: '找到通知设置入口', source: 'point' }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html',
+      body: '<main><h1>Account</h1><button>Notification settings</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    // 模拟页面刚跳转完成时窗口还在后台。页面脚本读到的是浏览器的隔离环境。
+    await panel.evaluate(async () => {
+      const { chrome } = globalThis as unknown as { chrome: {
+        tabs: { query(options: { active: boolean; currentWindow: boolean }): Promise<{ id?: number }[]> };
+        scripting: { executeScript(options: { target: { tabId: number }; func: () => void }): Promise<unknown> };
+      } };
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error('Missing test tab');
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
+        let visible = false;
+        Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' });
+        document.addEventListener('webguide-test-show', () => {
+          visible = true;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, { once: true });
+      } });
+    });
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(panel.getByRole('status')).toHaveText('页面已变化，正在重新连接。');
+    expect(requests).toHaveLength(0);
+    await site.evaluate(() => document.dispatchEvent(new Event('webguide-test-show')));
+    await expect(panel.getByRole('status')).toHaveText('已完成。找到通知设置入口。');
+    expect(requests.map(input => input.goal)).toEqual([goal]);
   } finally {
     await closeMock();
   }
@@ -730,3 +753,355 @@ for (const kind of ['point', 'highlight'] as const) {
     }
   });
 }
+
+test('选择高亮区域里的选项后，整页跳转保留操作线索并用新证据继续', async ({ extension: { panel, activate } }) => {
+  const origin = 'https://workspace.example';
+  const token = 'webguide-test-token-000000';
+  const goal = '先让我选一个工作区，再打开它的设置';
+  const instruction = '请在这个列表里选择你要管理的工作区。';
+  const calls: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, token, async input => {
+    calls.push(input);
+    const list = input.page.nodes.find(node => node.label === 'Choose workspace');
+    if (list) return { kind: 'highlight', targetId: list.id, instruction,
+      requirements: [{ quote: goal, result: '打开所选工作区的设置', source: 'arrival' }] };
+    const settings = input.page.nodes.find(node => node.label === 'Settings');
+    if (settings) return { kind: 'highlight', targetId: settings.id, instruction: '打开所选工作区的设置。' };
+    const heading = input.page.nodes.find(node => node.label === 'Workspace settings')!;
+    const save = input.page.nodes.find(node => node.label === 'Save')!;
+    return { kind: 'keep', proofs: [{ index: 0, checks: [
+      { id: heading.id, field: 'label', equals: heading.label }, { id: save.id, field: 'label', equals: save.label },
+    ] }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(origin + '/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === '/selected'
+        ? '<h1>Selected workspace</h1><a href="/settings">Settings</a>'
+        : path === '/settings' ? '<h1>Workspace settings</h1><button>Save</button>'
+          : '<section aria-label="Choose workspace"><h1>Pick one</h1><ul><li><a href="/selected"><span>Beta</span></a></li></ul></section>';
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>' + body + '</main>' });
+    });
+    const site = await context.newPage();
+    await site.goto(origin);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(site.getByRole('region', { name: 'Choose workspace' })).toHaveClass(/driver-active-element/);
+    await expect(panel.getByRole('status')).toHaveText(instruction);
+
+    await site.locator('a[href="/selected"] span').click();
+    const settings = site.getByRole('link', { name: 'Settings' });
+    await expect(settings).toHaveClass(/driver-active-element/);
+    const selected = calls.find(call => call.page.nodes.some(node => node.label === 'Selected workspace'))!;
+    expect(selected.recentAction).toBe(instruction);
+    expect(selected.previous).toBeUndefined();
+    await expect(panel.getByRole('status')).toHaveText('打开所选工作区的设置。');
+
+    // 在浏览器里自行跳转时，不把上一个高亮记成已经操作过。
+    await site.goto(origin + '/settings');
+    await expect(panel.getByRole('status')).toHaveText('已完成。打开所选工作区的设置。');
+    const arrived = calls.find(call => call.page.nodes.some(node => node.label === 'Save'))!;
+    expect(arrived.recentAction).toBeUndefined();
+  } finally {
+    await closeMock();
+  }
+});
+
+test('从 Google 首页跨域直达表单，自动接续并核对当前账号', async ({ extension: { panel } }) => {
+  const home = 'https://www.google.com/';
+  const form = 'https://policies.google.com/country-association-form';
+  const token = 'webguide-test-token-000000';
+  const goal = '打开Google 账号归属地更改申请表';
+  const closeMock = await mockModel(panel, token, async input => {
+    if (input.page.site === 'www.google.com') {
+      return { kind: 'openPage', destinationId: 'google.country-association',
+        requirements: [{ quote: goal, result: '打开归属地更改申请表', source: 'arrival' }] };
+    }
+    return { kind: 'keep', proofs: [{ index: 0, checks: input.page.nodes
+      .filter(node => ['Country association', 'Submit request'].includes(node.label))
+      .map(({ id, label }) => ({ id, field: 'label', equals: label })) }] };
+  }, undefined, true);
+  try {
+    const context = panel.context();
+    await context.route(home, route => route.fulfill({ contentType: 'text/html', body:
+      '<main><h1>Google</h1><button>Google Account</button><input aria-label="Search"></main>' }));
+    await context.route(form, route => route.fulfill({ contentType: 'text/html', body:
+      '<main><h1>Country association</h1><p role="status">Current account: Default</p><button>Submit request</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(home);
+    await site.bringToFront();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('允许引导直接打开网页').check();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    await expect(site).toHaveURL(form, { timeout: 4500 });
+    await expect(site.getByRole('status')).toHaveText('Current account: Default');
+    await expect(panel.getByText('申请表当前使用的是你想用的 Google 账号。')).toBeVisible();
+  } finally {
+    await closeMock();
+  }
+});
+
+test('选账号时自动续接新标签，用户自行打开的无关标签保持暂停', async ({ extension: { panel, activate } }) => {
+  const origin = 'https://policies.google.com';
+  const form = origin + '/country-association-form';
+  const token = 'webguide-test-token-000000';
+  const goal = '用我选的 Google 账号打开归属地申请表';
+  const calls: GuideRequest[] = [];
+  let prematurelyClaimedArrival = false;
+  let askedToReopen = false;
+  const closeMock = await mockModel(panel, token, async input => {
+    calls.push(input);
+    const find = (label: string) => input.page.nodes.find(node => node.label === label);
+    if (find('Terms')) return { kind: 'openPage', destinationId: 'google.country-association',
+      requirements: [{ quote: goal, result: '用所选账号打开申请表', source: 'arrival' }] };
+    if (find('Unrelated tab')) return { kind: 'blocked', instruction: '这个标签与任务无关。' };
+    const chosen = find('Current account: Beta');
+    if (chosen) return { kind: 'keep', proofs: [{ index: 0, checks: [
+      ...[find('Country association')!, find('Submit request')!, chosen].map(({ id, label }) =>
+        ({ id, field: 'label', equals: label })),
+    ] }] };
+    const list = find('Choose account');
+    if (list) return { kind: 'highlight', targetId: list.id, instruction: '在这里选择你要使用的账号。' };
+    if (!askedToReopen) {
+      askedToReopen = true;
+      return { kind: 'openPage', destinationId: 'google.country-association' };
+    }
+    if (!prematurelyClaimedArrival) {
+      prematurelyClaimedArrival = true;
+      // 标题和按钮证明表单已打开，却不能证明默认账号就是用户要用的账号。
+      return { kind: 'keep', proofs: [{ index: 0, checks: [find('Country association')!, find('Submit request')!]
+        .map(({ id, label }) => ({ id, field: 'label', equals: label })) }] };
+    }
+    return { kind: 'highlight', targetId: find('Google Account')!.id, instruction: '点击头像打开账号列表。' };
+  }, undefined, true);
+  try {
+    const context = panel.context();
+    await context.route(origin + '/**', route => {
+      const address = new URL(route.request().url());
+      if (address.pathname === '/unrelated') {
+        return route.fulfill({ contentType: 'text/html', body: '<main><h1>Unrelated tab</h1></main>' });
+      }
+      const body = address.pathname === '/terms' ? '<h1>Terms</h1>'
+        : '<h1>Country association</h1><p role="status">Current account: '
+          + (address.searchParams.has('authuser') ? 'Beta' : 'Default') + '</p>'
+          + '<button aria-label="Google Account" onclick="document.getElementById(\'accounts\').hidden=false">Avatar</button>'
+          + '<section aria-label="Choose account" id="accounts" hidden><h2>Options</h2>'
+          + '<ul><li><a href="?authuser=1" target="_blank" rel="noopener">Beta</a></li><li><a href="?authuser=2">Gamma</a></li></ul></section>'
+          + '<button id="submit" onclick="document.body.dataset.submitted=\'yes\'">Submit request</button>';
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main aria-label="Page content">' + body + '</main>' });
+    });
+    const site = await context.newPage();
+    await site.goto(origin + '/terms');
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('允许引导直接打开网页').check();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    await expect(site).toHaveURL(form);
+    await expect(site.getByRole('status')).toHaveText('Current account: Default');
+    const avatar = site.getByRole('button', { name: 'Google Account' });
+    await expect(panel.getByRole('status')).toHaveText('请确认下面这项结果。');
+    expect(calls.some(call => call.feedback?.includes('不要再次请求同一入口'))).toBe(true);
+    await avatar.click();
+    await expect(site.getByRole('region', { name: 'Choose account' })).toHaveClass(/driver-active-element/);
+    expect(calls.filter(call => call.page.nodes.some(node => node.label === 'Terms'))).toHaveLength(1);
+
+    // 全站权限覆盖这个同域标签，浏览器没有把它关联到当前引导的页面。
+    const unrelated = await context.newPage();
+    await unrelated.goto(origin + '/unrelated');
+    await unrelated.bringToFront();
+    await expect(panel.getByRole('button', { name: '继续引导' })).toBeVisible();
+    await site.bringToFront();
+    await expect(site.getByRole('region', { name: 'Choose account' })).toHaveClass(/driver-active-element/);
+    expect(calls.some(call => call.page.nodes.some(node => node.label === 'Unrelated tab'))).toBe(false);
+
+    const [selectedTab] = await Promise.all([context.waitForEvent('page'), site.getByRole('link', { name: 'Beta' }).click()]);
+    await expect(selectedTab).toHaveURL(form + '?authuser=1');
+    await expect(panel.getByText('申请表当前使用的是你想用的 Google 账号。')).toBeVisible();
+    const afterChoice = calls.find(call => call.page.nodes.some(node => node.label === 'Current account: Beta'));
+    expect(afterChoice?.recentAction).toBe('在这里选择你要使用的账号。');
+    expect(afterChoice?.feedback).toContain('由侧栏确认');
+    await panel.getByRole('button', { name: '确认这项已完成' }).click();
+    await expect(panel.getByRole('status')).toHaveText('已完成。用所选账号打开申请表（由你确认）。');
+    await expect(selectedTab.locator('body')).not.toHaveAttribute('data-submitted');
+  } finally {
+    await closeMock();
+  }
+});
+
+for (const source of ['用户给出的地址', '当前网页的链接']) {
+  test(`直接打开${source}后读取目的页并核对到达`, async ({ extension: { panel } }) => {
+    const initial = 'https://workspace.example/start';
+    const destination = 'https://handbook.example/guide?view=full';
+    const token = 'webguide-test-token-000000';
+    const byLink = source === '当前网页的链接';
+    const goal = '打开入门手册' + (byLink ? '' : ' ' + destination);
+    const closeMock = await mockModel(panel, token, async input => {
+      if (input.page.site === 'workspace.example') {
+        const link = input.page.nodes.find(node => node.role === 'link' && node.label === '入门手册');
+        if (byLink) expect(JSON.stringify(input.page)).not.toContain(destination);
+        const reference = byLink ? { targetId: link?.id } : { destinationId: 'user-url-1' };
+        return { kind: 'openPage', ...reference, requirements: [{ quote: goal, result: '打开入门手册', source: 'arrival' }] };
+      }
+      return { kind: 'keep', proofs: [{ index: 0, checks: input.page.nodes
+        .filter(node => ['入门手册', '第一章'].includes(node.label)).map(({ id, label }) =>
+          ({ id, field: 'label', equals: label })) }] };
+    });
+    try {
+      const context = panel.context();
+      await context.route(initial, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+        '<main><h1>工作台</h1>' + (byLink ? `<a href="${destination}">入门手册</a>` : '') + '</main>' }));
+      await context.route(destination, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+        '<main><h1>入门手册</h1><button>第一章</button></main>' }));
+      const site = await context.newPage();
+      await site.goto(initial);
+      await site.bringToFront();
+      await panel.getByText('模型设置', { exact: true }).click();
+      await panel.getByLabel('允许引导直接打开网页').check();
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+      await expect(site).toHaveURL(destination);
+      await expect(panel.getByRole('status')).toHaveText('已完成。打开入门手册。');
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
+test('模型判断期间页面换了链接地址时，先重读并保留原页', async ({ extension: { panel } }) => {
+  const context = panel.context();
+  const initial = 'https://workspace.example/start';
+  const site = await context.newPage();
+  const token = 'webguide-test-token-000000';
+  const goal = '打开入门手册';
+  const closeMock = await mockModel(panel, token, async input => {
+    if (input.feedback) return { kind: 'blocked', instruction: '入口有变化，请核对后继续。' };
+    const link = input.page.nodes.find(node => node.label === '入门手册')!;
+    // 保持文本、控件 ID 和页面不变，只换掉模型引用的链接地址。
+    await site.getByRole('link', { name: '入门手册' }).evaluate(el => el.setAttribute('href', '/other'));
+    return { kind: 'openPage', targetId: link.id, requirements: [{ quote: goal, result: '打开入门手册', source: 'arrival' }] };
+  });
+  try {
+    await context.route('https://workspace.example/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+      '<main><h1>工作台</h1><a href="/handbook">入门手册</a></main>' }));
+    await site.goto(initial);
+    await site.bringToFront();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('允许引导直接打开网页').check();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(panel.getByRole('status')).toHaveText('入口有变化，请核对后继续。');
+    await expect(site).toHaveURL(initial);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('模型服务缺少联网能力时，搜索决定不会发出外部请求', async ({ extension: { panel } }) => {
+  const home = 'https://workspace.example/start';
+  const query = 'Google country association change form';
+  const goal = '联网查找并打开 Google 账号归属地更改申请表';
+  const token = 'webguide-test-token-000000';
+  let searches = 0;
+  let decisions = 0;
+  const closeMock = await mockModel(panel, token, async () => ++decisions === 1 ? { kind: 'searchWeb', query }
+    : { kind: 'blocked', instruction: '当前模型接口未提供联网搜索。' }, undefined, false,
+  'https://agi.tongji.edu.cn/v1/chat/completions');
+  try {
+    const context = panel.context();
+    await context.route(home, route => route.fulfill({ contentType: 'text/html', body:
+      '<main><h1>Workspace</h1></main>' }));
+    await context.route(url => url.searchParams.get('q') === query, async route => {
+      searches++;
+      await route.fulfill({ contentType: 'text/html', body: '<main>No results</main>' });
+    });
+    const site = await context.newPage();
+    await site.goto(home);
+    await site.bringToFront();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await expect(panel.getByLabel('启用 DeepSeek 内置联网搜索')).toHaveCount(0);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());
+
+    await expect(panel.getByRole('status')).toHaveText('当前模型接口未提供联网搜索。');
+    await expect(site).toHaveURL(home);
+    expect(searches).toBe(0);
+    expect(context.pages()).toEqual([panel, site]);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对到达', async ({ extension: { panel } }) => {
+  const initial = 'https://workspace.example/start';
+  const destination = 'https://developer.mozilla.org/en-US/docs/Web/CSS/:has';
+  const endpoint = 'https://api.deepseek.com/v1/chat/completions';
+  const token = 'webguide-test-token-000000';
+  const goal = '联网打开 MDN 的 :has() 参考文档';
+  let searches = 0;
+  let separateSearchRequests = 0;
+  const closeMock = await mockModel(panel, token, async (input, _signal, destinations) => {
+    if (input.page.site === 'workspace.example') {
+      const found = destinations.find(entry => entry.url === destination);
+      if (!found) throw new Error('缺少 DeepSeek 返回的来源');
+      expect(found.snippet).toBe('The CSS :has() selector reference.');
+      return { kind: 'openPage', destinationId: found.id,
+        requirements: [{ quote: goal, result: '打开 MDN 参考文档', source: 'arrival' }] };
+    }
+    const checks = input.page.nodes.filter(node => node.role !== 'main').map(({ id, label }) => ({ id, field: 'label', equals: label }));
+    return { kind: 'keep', proofs: [{ index: 0, checks }] };
+  }, undefined, false, endpoint);
+  try {
+    const context = panel.context();
+    await context.route(initial, route => route.fulfill({ contentType: 'text/html', body: '<main><h1>Workspace</h1></main>' }));
+    await context.route(endpoint, async route => {
+      const body = route.request().postDataJSON();
+      if (!body.tools) return route.fallback();
+      searches++;
+      expect(body.tools).toEqual([{ type: 'deepseek_web_search' }]);
+      expect(body.thinking).toEqual({ type: 'disabled' });
+      expect(body.response_format).toEqual({ type: 'text' });
+      expect(await route.request().headerValue('authorization')).toBe('Bearer ' + token);
+      await route.fulfill({ json: { choices: [{ message: { content: '已找到官方 MDN 参考文档。',
+        server_tool_calls: [{ calls: [{ type: 'deepseek_web_search', status: 'completed',
+          sources: [{ title: 'MDN', url: destination, snippet: 'The CSS :has() selector reference.' }] }] }],
+      } }] } });
+    });
+    await context.route('https://api.deepseek.com/v1/tools/search', async route => {
+      separateSearchRequests++;
+      await route.abort();
+    });
+    await context.route(destination, route => route.fulfill({ contentType: 'text/html', body:
+      '<main style="display:contents"><header><h1>:has() CSS pseudo-class</h1></header>'
+      + '<p>Reference for the functional pseudo-class.</p><button>See examples</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(initial);
+    await site.bringToFront();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('启用 DeepSeek 内置联网搜索').check();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());
+    await expect(site).toHaveURL(destination);
+    await expect(panel.getByRole('status')).toHaveText('已完成。打开 MDN 参考文档。');
+    expect(searches).toBe(1);
+    expect(separateSearchRequests).toBe(0);
+    expect(context.pages()).toEqual([panel, site]);
+  } finally {
+    await closeMock();
+  }
+});

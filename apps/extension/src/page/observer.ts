@@ -1,4 +1,4 @@
-type PageEvent = 'page-left' | 'user-action';
+type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action';
 
 const actionable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"],'
   + ' [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"],'
@@ -8,7 +8,7 @@ const actionable = 'a[href], button, input, select, textarea, summary, [role="bu
 export function watchPage(
   document: Document,
   checkTarget: () => void,
-  notify: (event: PageEvent) => void,
+  notify: (event: PageEvent, path?: EventTarget[]) => void,
 ): () => void {
   const view = document.defaultView;
   if (!view) return () => {};
@@ -16,8 +16,10 @@ export function watchPage(
   const options = { signal: controller.signal, capture: true };
   const leavePage = () => notify('page-left');
   const userAction = (event: Event) => {
-    if (event.isTrusted && event.composedPath().some(node => node instanceof view.Element && node.matches(actionable))) {
-      notify('user-action');
+    if (!event.isTrusted) return;
+    const path = event.composedPath();
+    if (path.some(node => node instanceof view.Element && node.matches(actionable))) {
+      notify('user-action', path);
     }
   };
   const registered = new WeakSet<Document | ShadowRoot>();
@@ -43,8 +45,7 @@ export function watchPage(
   observe(document);
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') leavePage();
-    else checkTarget();
+    notify(document.visibilityState === 'hidden' ? 'page-hidden' : 'page-visible');
   }, options);
   // 真实操作可以改变指引。原生 tooltip 也会触发 toggle，只用它检查页面状态。
   document.addEventListener('click', userAction, options);

@@ -6,10 +6,10 @@ const production = 'apps/extension/.output/chrome-mv3';
 const manifest = JSON.parse(await readFile(join(production, 'manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.ok(manifest.side_panel?.default_path && manifest.background?.service_worker);
-assert.equal(manifest.host_permissions?.length ?? 0, 0);
-assert.deepEqual(manifest.optional_host_permissions, ['https://*/*']);
+assert.deepEqual(manifest.host_permissions, ['*://*/*']);
+assert.equal(manifest.optional_host_permissions?.length ?? 0, 0);
 assert.equal(manifest.content_scripts?.length ?? 0, 0);
-assert.deepEqual(new Set(manifest.permissions), new Set(['sidePanel', 'activeTab', 'scripting', 'storage']));
+assert.deepEqual(new Set(manifest.permissions), new Set(['sidePanel', 'activeTab', 'scripting', 'storage', 'webNavigation']));
 const scripts = (await readdir(production)).filter(name => name.endsWith('.js')).sort();
 assert.deepEqual(scripts, [manifest.background.service_worker, 'guide-page.js'].sort());
 for (const path of ['guide-page.js', 'assets/page-agent-style.css', manifest.side_panel.default_path, manifest.background.service_worker]) {

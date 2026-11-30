@@ -1,3 +1,5 @@
+import type { VerifiedDestination } from './experience-catalog.js';
+
 export interface Evidence {
   id: number;
   role: string;
@@ -56,6 +58,8 @@ export interface GuideRequest {
   reads: ReadResult[];
   finishOnly: boolean;
   previous?: { instruction: string; target?: Evidence };
+  // 记录用户刚操作过的高亮指引文字。它可以跨页保留，不引用旧控件。
+  recentAction?: string;
   feedback?: string;
   userAnswer?: string;
   // 空数组请模型提炼终点；已有条件沿用，也可校正指路与实际到达的区别。
@@ -74,8 +78,10 @@ type NavigationDecision =
 type Target = { targetId: number; scopeId?: number };
 type CompletionFields = { requirements?: Requirement[]; proofs?: RequirementProof[] };
 
-export type Decision = NavigationDecision & CompletionFields;
-type ModelDecision = (NavigationDecision | ({ kind: 'point'; index?: number } & Target)) & CompletionFields;
+export type PageDestination = VerifiedDestination | { targetId: number; title: string };
+export type Decision = (NavigationDecision | { kind: 'openPage'; destination: PageDestination; index: number }) & CompletionFields;
+type ModelDecision = (NavigationDecision | ({ kind: 'point'; index?: number } & Target)
+  | ({ kind: 'openPage'; index?: number } & ({ destinationId: string } | { targetId: number }))) & CompletionFields;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -280,6 +286,15 @@ export function parseDecision(value: unknown): Decision | undefined {
 
 export function parseModelDecision(value: unknown, goal: string): ModelDecision | undefined {
   if (!isRecord(value)) return;
+  if (value.kind === 'openPage') {
+    const { destinationId, targetId, index } = value;
+    if (!hasOnlyKeys(value, ['kind', 'destinationId', 'targetId', 'index', 'requirements'])
+      || (index !== undefined && !isRequirementIndex(index))) return;
+    const reference = targetId === undefined && isText(destinationId, 100, false) ? { destinationId }
+      : destinationId === undefined && isId(targetId) ? { targetId } : undefined;
+    return reference && { kind: 'openPage', ...reference, ...(index === undefined ? {} : { index }),
+      ...parseCompletionFields(value, goal) };
+  }
   if (value.kind === 'point') {
     const target = parseTarget(value);
     const { index } = value;
@@ -328,10 +343,11 @@ export function isGuideRequest(value: unknown): value is GuideRequest {
   const { requirements } = value;
   if (requirements !== undefined && (!isRequirementList(requirements)
     || (requirements.length && !coversGoal(value.goal, requirements)))) return false;
-  return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
+  return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'recentAction', 'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
     && isObservation(value.page) && typeof value.finishOnly === 'boolean'
     && Array.isArray(value.reads) && value.reads.length <= 9 && value.reads.every(isReadResult)
     && (value.previous === undefined || isPrevious(value.previous))
+    && (value.recentAction === undefined || isText(value.recentAction, 500, false))
     && (value.feedback === undefined || isText(value.feedback, 500))
     && (value.userAnswer === undefined || isText(value.userAnswer, 500))
     && (value.reviewRequirements === undefined

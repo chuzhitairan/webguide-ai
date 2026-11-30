@@ -6,10 +6,15 @@ export type { ExperienceCatalog, ExperienceEntry } from './experience-catalog.js
 
 function isEntry(value: unknown): value is ExperienceEntry {
   if (!value || typeof value !== 'object') return false;
-  const { id, revision, hostname, status, goal, when, advice, check, source } = value as Partial<ExperienceEntry>;
+  const { id, revision, hostname, additionalHostnames, status, goal, when, advice, check, source, destination } = value as Partial<ExperienceEntry>;
   return [id, hostname, goal, when, advice, check, source].every(text => typeof text === 'string' && text.trim().length > 0)
+    && (additionalHostnames === undefined || (Array.isArray(additionalHostnames)
+      && additionalHostnames.every(host => typeof host === 'string' && URL.parse('https://' + host)?.hostname === host)))
     && typeof revision === 'number' && Number.isInteger(revision) && revision > 0
-    && (status === 'candidate' || status === 'available' || status === 'disabled');
+    && (status === 'candidate' || status === 'available' || status === 'disabled')
+    && (destination === undefined || (!!destination && typeof destination.title === 'string'
+      && !!destination.title.trim() && typeof destination.url === 'string'
+      && (destination.confirmation === undefined || (typeof destination.confirmation === 'string' && !!destination.confirmation.trim()))));
 }
 
 export function loadExperienceCatalog(file = new URL('../experience-catalog.json', import.meta.url)): ExperienceCatalog {
