@@ -3,8 +3,8 @@ import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
 import { configureModel } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
-import { bindGuide, bindingKey, readActiveBinding } from '../guide/browser-link.js';
-import type { Binding } from '../guide/browser-link.js';
+import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
+import { bindGuide, readActiveBinding } from '../guide/browser-link.js';
 import { chooseGuide } from '../guide/model-client.js';
 import { createGuideSession, guideRequestLimit } from '../guide/session.js';
 import type { GuideProgress, GuideStatus } from '../guide/session.js';
@@ -14,14 +14,17 @@ const checkpointKey = (windowId: number) => 'guide-draft:' + windowId;
 const modelSessionKey = 'webguide-model-session';
 const modelSettingsKey = 'webguide-model-settings';
 const tongjiOrigin = 'https://agi.tongji.edu.cn';
-const defaultSettings = { address: tongjiOrigin + '/v1', name: 'DeepSeek-V4.1-Flash', useExperience: false };
-type ModelSettings = typeof defaultSettings;
+type ModelSettings = { address: string; name: string; useExperience: boolean; useDeepSeekSearch: boolean };
+const defaultSettings: ModelSettings = { address: tongjiOrigin + '/v1', name: 'DeepSeek-V4.1-Flash',
+  useExperience: false, useDeepSeekSearch: false };
 type ModelSession = { settings: ModelSettings; key: string };
-const initialStatus = { kind: 'waiting', text: '在要引导的网页点击 WebGuide AI 工具栏图标，然后输入目标。' } as const;
+const initialStatus = { kind: 'waiting', text: '在要引导的网页打开侧栏，然后输入目标。' } as const;
 
 export function App() {
   const [goal, setGoal] = useState('');
   const [settings, setSettings] = useState(defaultSettings);
+  const [allowOpenPage, setAllowOpenPage] = useState(true);
+  const openPageAllowed = useRef(true);
   const [modelKey, setModelKey] = useState('');
   const [answer, setAnswer] = useState('');
   const [status, setStatus] = useState<GuideStatus>(initialStatus);
@@ -33,6 +36,7 @@ export function App() {
   const finishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const action = useRef(0);
   const pendingWrite = useRef<Promise<void>>(Promise.resolve());
+  const officialDeepSeek = URL.parse(settings.address.trim())?.origin === deepSeekOrigin;
 
   useEffect(() => {
     let active = true;
@@ -47,7 +51,7 @@ export function App() {
       const previous = values[key] as Checkpoint | undefined;
       const modelSession = values[modelSessionKey] as ModelSession | undefined;
       const savedSettings = modelSession?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
-      if (savedSettings) setSettings(savedSettings);
+      if (savedSettings) setSettings({ ...defaultSettings, ...savedSettings });
       if (modelSession) setModelKey(modelSession.key);
       if (previous?.goal) {
         draft.current = previous;
@@ -107,17 +111,12 @@ export function App() {
     setStatus({ kind: 'reading', text: '正在连接当前标签页…' });
 
     try {
-      // 权限请求由「开始／继续」的点击直接触发，且只申请配置的模型域名。
-      const { protocol, hostname } = new URL(model.url);
-      const allowed = await browser.permissions.request({ origins: [`${protocol}//${hostname}/*`] });
-      if (action.current !== task) return;
-      if (!allowed) {
-        setStatus({ kind: 'paused', text: '请允许扩展访问模型服务的域名，再继续引导。' });
-        return;
-      }
       const current = await browser.windows.getCurrent();
       if (action.current !== task || current.id === undefined) return;
-      windowId.current = current.id;
+      const currentWindow = current.id;
+      windowId.current = currentWindow;
+      const binding = await readActiveBinding(currentWindow);
+      if (action.current !== task) return;
       // 密钥只随浏览器会话保存，重开侧栏可以沿用。普通配置可跨浏览器重启保留。
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
@@ -125,12 +124,9 @@ export function App() {
       ]);
       if (action.current !== task) return;
       await save(draft.current);
-      const key = bindingKey(current.id);
-      const stored = await browser.storage.session.get(key);
-      const binding = (stored[key] as Binding | undefined) ?? await readActiveBinding(current.id);
       if (action.current !== task) return;
       if (!binding) {
-        setStatus({ kind: 'paused', text: '先在目标网页点击 WebGuide AI 工具栏图标，再选择继续引导。' });
+        setStatus({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
         return;
       }
       let finished = false;
@@ -145,9 +141,12 @@ export function App() {
           finishTimer.current = setTimeout(unbindCurrent, 4_200);
         }
       };
+      // 只在开始时授权。任务进行中取消勾选会直接阻止尚未发出的跳转。
+      const mayOpen = () => allowOpenPage && openPageAllowed.current;
       const guiding = createGuideSession(requested, {
         used, progress, report,
-        choose: (input, signal) => chooseGuide(input, model, signal, settings.useExperience),
+        choose: (input, signal, context) => chooseGuide(input, model, signal, settings.useExperience, mayOpen(), context),
+        useNativeSearch: !resuming && allowOpenPage && officialDeepSeek && settings.useDeepSeekSearch,
         saveUsed(count) {
           if (action.current !== task) return Promise.resolve();
           draft.current = { ...draft.current, goal: requested, used: count };
@@ -160,7 +159,7 @@ export function App() {
         },
       });
       session.current = guiding;
-      unbind.current = bindGuide(binding, current.id, guiding, report);
+      unbind.current = bindGuide(binding, currentWindow, guiding, report, mayOpen);
     } catch {
       if (action.current === task) setStatus({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
     }
@@ -195,7 +194,7 @@ export function App() {
 
   return <main className="panel">
     <h1>WebGuide AI</h1>
-    <p>输入你想完成的网页操作。扩展把目标和必要的页面线索发给已配置的模型。</p>
+    <p>输入你想完成的网页操作。扩展会把目标和必要的页面线索发给已配置的模型。开启联网后，模型可以查找公开入口。</p>
     <form onSubmit={begin}>
       <label>我想做什么
         <textarea value={goal} onChange={event => setGoal(event.target.value)} rows={3} maxLength={500}
@@ -212,10 +211,22 @@ export function App() {
         <label>模型名称
           <input value={settings.name} onChange={event => setSettings({ ...settings, name: event.target.value })} />
         </label>
+        {officialDeepSeek && <label className="checkbox">
+          <input type="checkbox" checked={settings.useDeepSeekSearch}
+            onChange={event => setSettings({ ...settings, useDeepSeekSearch: event.target.checked })} />
+          启用 DeepSeek 内置联网搜索
+        </label>}
         <label className="checkbox">
           <input type="checkbox" checked={settings.useExperience}
             onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
           启用导航经验（试验）
+        </label>
+        <label className="checkbox">
+          <input type="checkbox" checked={allowOpenPage} onChange={event => {
+            openPageAllowed.current = event.target.checked;
+            setAllowOpenPage(event.target.checked);
+          }} />
+          允许引导直接打开网页
         </label>
       </details>
       <div className="actions">

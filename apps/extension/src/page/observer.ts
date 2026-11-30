@@ -8,7 +8,7 @@ const actionable = 'a[href], button, input, select, textarea, summary, [role="bu
 export function watchPage(
   document: Document,
   checkTarget: () => void,
-  notify: (event: PageEvent) => void,
+  notify: (event: PageEvent, path?: EventTarget[]) => void,
 ): () => void {
   const view = document.defaultView;
   if (!view) return () => {};
@@ -16,8 +16,10 @@ export function watchPage(
   const options = { signal: controller.signal, capture: true };
   const leavePage = () => notify('page-left');
   const userAction = (event: Event) => {
-    if (event.isTrusted && event.composedPath().some(node => node instanceof view.Element && node.matches(actionable))) {
-      notify('user-action');
+    if (!event.isTrusted) return;
+    const path = event.composedPath();
+    if (path.some(node => node instanceof view.Element && node.matches(actionable))) {
+      notify('user-action', path);
     }
   };
   const registered = new WeakSet<Document | ShadowRoot>();

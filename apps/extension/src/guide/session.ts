@@ -1,5 +1,8 @@
 import { acceptsRequirements, canReviewRequirements } from '../../../api/src/guide-protocol.js';
-import type { Decision, EvidenceCheck, GuideRequest, Observation, ReadQuery, ReadResult, Requirement } from '../../../api/src/guide-protocol.js';
+import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestination, ReadQuery, ReadResult, Requirement } from '../../../api/src/guide-protocol.js';
+import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
+import { RejectedGuideDecision } from './model-client.js';
+import type { WebSearchContext } from './model-client.js';
 
 export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true };
 export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
@@ -9,7 +12,9 @@ export type GuideStatus = {
   text: string;
 } | { kind: 'confirm'; text: string; index: number; result: string; source: 'user' | 'point' };
 
-export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; pointed?: number[]; answer?: string };
+export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; pointed?: number[]; answer?: string;
+  recentAction?: string; arrivalConfirmation?: { index: number; text: string };
+  webSources?: VerifiedDestination[] };
 
 export interface GuidePage {
   snapshot(newRound: boolean): Promise<Observation>;
@@ -18,10 +23,13 @@ export interface GuidePage {
   verify(proofs: PageProof[], finish?: string, reveal?: true): Promise<boolean>;
   trackScroll(id?: number): void;
   clear(): void;
+  open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
 interface SessionOptions {
-  choose(input: GuideRequest, signal: AbortSignal): Promise<Decision>;
+  choose(input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext):
+    Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
+  useNativeSearch?: boolean;
   report(status: GuideStatus): void;
   used?: number;
   saveUsed?(used: number): Promise<void>;
@@ -40,21 +48,32 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let round = { judgments: 0, elapsed: 0, retried: false };
   let used = options.used ?? 0;
   let shown: NonNullable<GuideRequest['previous']> | undefined;
+  let recentAction = options.progress?.recentAction;
   let softPending = false;
   let pausedAfterError = false;
   let asking = false;
   let completed = false;
+  let webResults = options.progress?.webSources ?? [];
   let answer = options.progress?.answer;
   let requirements = options.progress?.requirements ?? [];
   const confirmed = new Set(options.progress?.confirmed);
   const pointed = new Set(options.progress?.pointed);
   const proofs = new Map<number, PageProof>();
+  let arrivalConfirmation = options.progress?.arrivalConfirmation;
   let pending: { index: number; source: 'point' | 'user' } | undefined;
   let confirming = false;
   let revision = 0;
 
   function saveProgress() {
-    options.saveProgress?.({ requirements, confirmed: [...confirmed], pointed: [...pointed], answer });
+    options.saveProgress?.({ requirements, confirmed: [...confirmed], pointed: [...pointed], answer,
+      ...(webResults.length ? { webSources: webResults } : {}),
+      ...(recentAction === undefined ? {} : { recentAction }), arrivalConfirmation });
+  }
+
+  function rememberAction(instruction?: string) {
+    if (instruction === recentAction) return;
+    recentAction = instruction;
+    saveProgress();
   }
 
   function markPointed(targetId: number) {
@@ -92,13 +111,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   }
 
   async function settle(view: GuidePage, current: () => boolean, reveal = false) {
-    const userIndex = requirements.findIndex((item, index) => item.source === 'user' && !confirmed.has(index));
+    const userIndex = requirements.findIndex((item, index) =>
+      (item.source === 'user' || arrivalConfirmation?.index === index) && !confirmed.has(index));
     const unshown = [...proofs.entries()].flatMap(([index, proof]) => proof.source === 'point' ? [{ index, proof }] : []);
     const [nextPoint] = unshown;
     const morePoints = new Set(unshown.map(item => item.proof.targetId)).size > 1;
     const verifyOnly = userIndex >= 0 || morePoints;
-    const text = '已完成。' + requirements.map(item => item.result.replace(/[。！？.!?]+$/, '')
-      + (item.source === 'user' ? '（由你确认）' : '')).join('，') + '。';
+    const text = '已完成。' + requirements.map((item, index) => item.result.replace(/[。！？.!?]+$/, '')
+      + (item.source === 'user' || arrivalConfirmation?.index === index ? '（由你确认）' : '')).join('，') + '。';
     if (!await view.verify([...proofs.values()], verifyOnly ? undefined : text, ...(reveal && nextPoint ? [true as const] : []))
       || !current()) return false;
     if (!verifyOnly) {
@@ -122,9 +142,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     } else view.clear();
     shown = undefined;
     pending = { index: userIndex, source: 'user' };
-    const verified = requirements.filter(item => item.source !== 'user').map(item => item.result.replace(/[。！？.!?]+$/, ''));
+    const verified = requirements.filter((item, index) => item.source !== 'user' && index !== arrivalConfirmation?.index)
+      .map(item => item.result.replace(/[。！？.!?]+$/, ''));
     const progress = verified.length ? `已核对网页结果，${verified.join('，')}。` : '';
-    options.report({ kind: 'confirm', ...pending, result: requirements[userIndex].result, text: progress + '请确认下面这项结果。' });
+    const result = arrivalConfirmation?.index === userIndex ? arrivalConfirmation.text : requirements[userIndex].result;
+    options.report({ kind: 'confirm', ...pending, result, text: progress + '请确认下面这项结果。' });
     return true;
   }
 
@@ -164,15 +186,23 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     if (!shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
     async function decide(input: Omit<GuideRequest, 'finishOnly'>) {
-      async function send() {
+      async function send(correction?: string) {
         signal.throwIfAborted();
         if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
+        // 只有新任务的第一条模型请求可以联网。网络重试沿用普通指引。
+        const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
         used++;
         // 重试也占一次额度。最后一次请求必须用手头的证据给出可交付的判断。
         const finishOnly = runningRound.judgments === maxJudgments || used === guideRequestLimit;
         await options.saveUsed?.(used);
         signal.throwIfAborted();
-        const result = await options.choose({ ...input, finishOnly }, signal);
+        const request = { ...input, finishOnly, ...(correction ? {
+          feedback: [input.feedback, correction].filter(Boolean).join('\n'),
+        } : {}) };
+        if (canSearch) options.report({ kind: 'reading', text: '正在判断是否需要联网查找入口…' });
+        const result = options.useNativeSearch || webResults.length
+          ? await options.choose(request, signal, { available: canSearch, results: webResults })
+          : await options.choose(request, signal);
         return { result, finishOnly };
       }
       try {
@@ -180,7 +210,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       } catch (error) {
         if (signal.aborted || runningRound.retried || used >= guideRequestLimit) throw error;
         runningRound.retried = true;
-        return await send();
+        return await send(error instanceof RejectedGuideDecision
+          ? '上次决定未通过核对。请重新给出协议规定的一步，使用 kind 字段和本轮有效编号。requirements 为空时要在同一回复给出完整的终点条件。'
+          : undefined);
       }
     }
 
@@ -207,9 +239,22 @@ export function createGuideSession(goal: string, options: SessionOptions) {
 
       while (current() && runningRound.judgments < maxJudgments && used < guideRequestLimit) {
         runningRound.judgments++;
-        const { result, finishOnly } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, feedback,
+        const confirmationHint = arrivalConfirmation
+          ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若刚才已按指引操作选择列表，目的页也显示当前对象，请提交到达证明，由侧栏确认。'
+          : undefined;
+        const { result, finishOnly } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
+          feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined });
         if (!current()) return;
+        if (result.kind === 'webSources') {
+          webResults = result.results;
+          saveProgress();
+          feedback = webResults.length
+            ? '搜索来源已返回。选择与目标具体功能匹配的官方入口或说明页。仅域名或主题相似不足以开页。当前页与来源都无匹配时，说明未找到。'
+            : '这次公开搜索没有取得结果。若当前页有入口则继续，否则说明未找到。';
+          options.report({ kind: 'reading', text: webResults.length ? '正在核对搜索结果…' : '正在查看当前页面…' });
+          continue;
+        }
         if (result.requirements && acceptsRequirements(goal, result.requirements, requirements, reviewRequirements)) {
           requirements = result.requirements;
           // 已指过入口不能当作到达证明。条件变化后重新核对现场。
@@ -220,6 +265,27 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           saveProgress();
         }
         reviewRequirements = false;
+        if (result.kind === 'openPage') {
+          // 后台页面变化只触发复查。用户开始或推进的回合才可能直接开页。
+          if (reason !== 'user') return;
+          const { destination } = result;
+          const confirmation = 'confirmation' in destination ? destination.confirmation : undefined;
+          if (targetPage.open) {
+            options.report({ kind: 'reading', text: `正在打开${destination.title}…` });
+            if (await targetPage.open(destination, signal).catch(() => false)) {
+              if (confirmation) {
+                arrivalConfirmation = { index: result.index, text: confirmation };
+                confirmed.delete(result.index);
+                saveProgress();
+              }
+              return;
+            }
+            if (!current()) return;
+          }
+          if (finishOnly) break;
+          await reread('当前已打开该入口，或这次无法打开。根据眼前的页面继续指引，不要再次请求同一入口。');
+          continue;
+        }
         if (hasConflictingTargets(result)) {
           if (finishOnly) break;
           await reread('同一入口的完成证明指向多个控件。请核对唯一的最终控件，把所属对象放在同一条证明的 checks 中。');
@@ -292,6 +358,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
             markPointed(result.targetId);
           }
           shown = { instruction: result.instruction, target };
+          rememberAction();
           options.report({ kind: 'guiding', text: result.instruction });
           return;
         }
@@ -302,6 +369,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (result.kind === 'message') {
           const regionId = result.scrollRegion;
           targetPage.trackScroll(regionId !== undefined && evidence.has(regionId) ? regionId : undefined);
+          rememberAction();
         }
         shown = { instruction: result.instruction };
         asking = result.kind === 'ask';
@@ -342,7 +410,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       asking = false;
       return refresh('user');
     },
-    invalidate() {
+    invalidate(followedGuide = false) {
+      // 换页会清掉旧高亮和旧编号，已经收到的操作线索留到下一条指引成功展示为止。
+      if (followedGuide && shown?.target) rememberAction(shown.instruction);
       cancel();
       page?.clear();
       shown = undefined;
@@ -356,9 +426,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     refresh,
     reply(value: string) {
       answer = value;
+      recentAction = undefined;
       requirements = [];
       confirmed.clear();
       pointed.clear();
+      arrivalConfirmation = undefined;
       saveProgress();
       asking = false;
       return refresh('user');

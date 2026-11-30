@@ -9,8 +9,8 @@ export default defineConfig({
   manifest: {
     name: 'WebGuide AI',
     action: { default_title: '打开 WebGuide AI' },
-    permissions: ['sidePanel', 'activeTab', 'scripting', 'storage'],
-    // 配置模型后单独申请该服务域名，用户引导的网页沿用 activeTab。
-    optional_host_permissions: ['https://*/*'],
+    permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'webNavigation'],
+    // 安装时授予普通网页访问权限。引导开始后才按需注入页面脚本。
+    host_permissions: ['*://*/*'],
   },
 });

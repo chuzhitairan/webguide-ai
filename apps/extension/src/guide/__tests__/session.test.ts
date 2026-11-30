@@ -1,13 +1,37 @@
 import { expect, it, vi } from 'vitest';
 import { chooseGuide } from '../model-client.js';
 import { createGuideSession, guideRequestLimit } from '../session.js';
-import type { GuidePage, GuideStatus } from '../session.js';
+import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
 import type { Decision, Evidence, GuideRequest, ReadQuery } from '../../../../api/src/guide-protocol.js';
 
 const button: Evidence = { id: 2, label: 'Publish settings', role: 'button', viewport: true, available: true };
 const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', viewport: true, available: true };
 const search: ReadQuery = { type: 'search', query: 'Publish' };
 const inspect: ReadQuery = { type: 'inspect', id: 1 };
+
+it('继续引导时沿用已经收到的公开来源，不再次联网', async () => {
+  const source = { id: 'web-search-1', url: 'https://docs.example.test/help', title: 'Help' };
+  const view: GuidePage = {
+    async snapshot() { return { site: 'example.test', title: 'Project', nodes: [], truncated: false }; },
+    async read() { return []; }, async apply() { return true; }, async verify() { return true; },
+    trackScroll() {}, clear() {},
+  };
+  const saveProgress = vi.fn<(progress: GuideProgress) => void>();
+  const start = createGuideSession('打开帮助文档', {
+    saveProgress, useNativeSearch: true, report() {},
+    choose: vi.fn().mockResolvedValueOnce({ kind: 'webSources', results: [source] })
+      .mockRejectedValue(new Error('模型响应超时')),
+  });
+  await start.attach(view);
+  const progress = saveProgress.mock.lastCall?.[0];
+  expect(progress).toMatchObject({ webSources: [source] });
+  const choose = vi.fn().mockResolvedValue({ kind: 'message', instruction: '找到了帮助文档。' });
+  const continued = createGuideSession('打开帮助文档', { progress, used: 3, choose, report() {} });
+  await continued.attach(view);
+  expect(choose).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(AbortSignal), {
+    available: false, results: [source],
+  });
+});
 
 it('在同一轮用两个各需 12 秒的请求完成补看和高亮', async () => {
   vi.useFakeTimers();

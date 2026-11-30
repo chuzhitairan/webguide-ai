@@ -8,10 +8,11 @@ export type PageCommand =
   | { kind: 'read'; queries: ReadQuery[] }
   | { kind: 'apply'; decision: PageDecision }
   | { kind: 'verify'; proofs: PageProof[]; finish?: string; reveal?: true }
+  | { kind: 'check-open-context'; targetId?: number }
   | { kind: 'track-scroll'; id?: number }
   | { kind: 'clear' };
 
-export type PageSignal = 'action' | 'boundary' | 'changed' | 'scroll' | 'lost';
+export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'changed' | 'scroll' | 'lost';
 
 export type PageRequest = { id: number; command: PageCommand };
 export type PageResponse = { id: number; value: unknown } | { event: PageSignal };

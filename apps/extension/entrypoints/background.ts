@@ -7,7 +7,8 @@ export default defineBackground(() => {
     if (typeof tab.windowId !== 'number') return;
     if (typeof tab.id === 'number' && tab.url && /^https?:\/\//.test(tab.url)) {
       void browser.storage.session.set({
-        [bindingKey(tab.windowId)]: { tabId: tab.id, origin: new URL(tab.url).origin },
+        // 工具栏点击也可以手动把当前任务接到这个标签页。
+        [bindingKey(tab.windowId)]: { tabId: tab.id, activationId: crypto.randomUUID() },
       }).catch(console.warn);
     } else {
       void browser.storage.session.remove(bindingKey(tab.windowId)).catch(console.warn);
