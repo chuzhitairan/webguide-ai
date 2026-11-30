@@ -572,6 +572,54 @@ test('打开侧栏后可以直接引导当前网页，无需先点工具栏授�
   }
 });
 
+test('页面在连接时不可见，重新显示后可续接原任务', async ({ extension: { panel } }) => {
+  const url = 'https://workspace.example/after-redirect';
+  const token = 'webguide-test-token-000000';
+  const goal = '找到通知设置入口';
+  const requests: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, token, async input => {
+    requests.push(input);
+    const button = input.page.nodes.find(node => node.label === 'Notification settings')!;
+    return { kind: 'point', targetId: button.id,
+      requirements: [{ start: null, result: '找到通知设置入口', source: 'point' }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html',
+      body: '<main><h1>Account</h1><button>Notification settings</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    // 模拟页面刚跳转完成时窗口还在后台。页面脚本读到的是浏览器的隔离环境。
+    await panel.evaluate(async () => {
+      const { chrome } = globalThis as unknown as { chrome: {
+        tabs: { query(options: { active: boolean; currentWindow: boolean }): Promise<{ id?: number }[]> };
+        scripting: { executeScript(options: { target: { tabId: number }; func: () => void }): Promise<unknown> };
+      } };
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error('Missing test tab');
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
+        let visible = false;
+        Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' });
+        document.addEventListener('webguide-test-show', () => {
+          visible = true;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, { once: true });
+      } });
+    });
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(panel.getByRole('status')).toHaveText('页面已变化，正在重新连接。');
+    expect(requests).toHaveLength(0);
+    await site.evaluate(() => document.dispatchEvent(new Event('webguide-test-show')));
+    await expect(panel.getByRole('status')).toHaveText('已完成。找到通知设置入口。');
+    expect(requests.map(input => input.goal)).toEqual([goal]);
+  } finally {
+    await closeMock();
+  }
+});
+
 test('属性栏按钮没变时，选中对象变化也会使在途回复失效', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/design';
   const token = 'webguide-test-token-000000';

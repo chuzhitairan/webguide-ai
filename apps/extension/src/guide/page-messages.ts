@@ -12,7 +12,7 @@ export type PageCommand =
   | { kind: 'track-scroll'; id?: number }
   | { kind: 'clear' };
 
-export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'changed' | 'scroll' | 'lost';
+export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'hidden' | 'visible' | 'changed' | 'scroll' | 'lost';
 
 export type PageRequest = { id: number; command: PageCommand };
 export type PageResponse = { id: number; value: unknown } | { event: PageSignal };

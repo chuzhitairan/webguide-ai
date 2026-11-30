@@ -84,7 +84,15 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   }
 
   function onSignal(event: PageSignal) {
-    if (event === 'action' || event === 'guided-action' || event === 'boundary' || event === 'scroll') {
+    if (event === 'hidden') {
+      // 窗口退到后台时废弃旧观察，等同一页面重新可见后再读取。
+      session.invalidate();
+      clearTimeout(refresh);
+      refresh = undefined;
+      firstSignal = 0;
+      return;
+    }
+    if (event === 'action' || event === 'guided-action' || event === 'boundary' || event === 'visible' || event === 'scroll') {
       if (event !== 'scroll') session.invalidate(event === 'guided-action');
       firstSignal ||= Date.now();
       clearTimeout(refresh);

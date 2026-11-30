@@ -81,10 +81,12 @@ function connect(port: Port): () => void {
     renderer.clear();
   }
 
-  function invalidate(event: 'action' | 'guided-action' | 'boundary') {
+  function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden') {
     // 一次操作可能连续触发 click、input、change。撤掉高亮时先记下这一轮要复查的控件。
-    if (event === 'boundary' || currentTarget !== undefined) {
-      actionTarget = event === 'boundary' ? undefined : currentTarget;
+    if (event === 'boundary' || event === 'hidden') {
+      actionTarget = undefined;
+    } else if (currentTarget !== undefined) {
+      actionTarget = currentTarget;
     }
     generation++;
     clear();
@@ -147,6 +149,14 @@ function connect(port: Port): () => void {
   const stopWatch = watchPage(document, queueCheck, (event, path) => {
     if (event === 'page-left') {
       invalidate('boundary');
+      return;
+    }
+    if (event === 'page-hidden') {
+      invalidate('hidden');
+      return;
+    }
+    if (event === 'page-visible') {
+      notify('visible');
       return;
     }
     const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);

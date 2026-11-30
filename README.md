@@ -26,7 +26,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 ## 试用新引导
 
-最新版按[本机开发](#本机开发)构建和加载。安装时默认允许访问普通网页，引导运行时会读取当前任务的页面。也可下载 [v0.0.1 插件包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.1)试用早期版本，该版本使用逐页授权。
+组员可下载 [v0.0.2 Chrome／Edge 预览包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.2)。解压后，在浏览器扩展管理页打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。开发者可按[本机开发](#本机开发)从源码构建。
 
 1. 在练习网页点击工具栏上的 WebGuide AI 图标。侧栏默认填的是同济 `DeepSeek-V4.1-Flash`。用其他兼容 Chat Completions 和 JSON 回复的服务时，在「模型设置」填写 HTTPS API 地址和模型名称。
 2. 在侧栏填自己的模型 API 密钥和目标，例如「带我找到这个页面的导出设置」。点「开始引导」。输入的目标和必要的页面线索会发给这个模型服务。
