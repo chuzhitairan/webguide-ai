@@ -6,6 +6,8 @@ import { destinationsForSite, experienceForSite } from '../../../api/src/experie
 import type { ExperienceCatalog, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
 import type { GuideRequest } from '../../../api/src/guide-protocol.js';
+import { GuideInterrupted } from './diagnostics.js';
+import type { RequestDiagnostic, RequestResult } from './diagnostics.js';
 
 const requestTimeoutMs = 15_000;
 
@@ -34,11 +36,20 @@ function userDestinations(input: GuideRequest): VerifiedDestination[] {
 }
 
 export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal,
-  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext) {
-  if (!isGuideRequest(input)) throw new Error('当前页面信息的格式无法用于引导，可以重新试一次。');
+  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext, onDiagnostic?: (info: RequestDiagnostic) => void) {
   const started = performance.now();
-  let value: unknown;
   let headersMs: number | undefined;
+  function report(result: RequestResult) {
+    const diagnostic = { ...result, elapsedMs: Math.round(performance.now() - started),
+      ...(headersMs === undefined ? {} : { headersMs }) };
+    if (result.outcome !== 'ok' && result.outcome !== 'web-sources') console.debug('[guide]', diagnostic);
+    onDiagnostic?.(diagnostic);
+  }
+  if (!isGuideRequest(input)) {
+    report({ outcome: 'input-rejected' });
+    throw new Error('当前页面信息的格式无法用于引导，可以重新试一次。');
+  }
+  let value: unknown;
   const timeout = AbortSignal.timeout(requestTimeoutMs);
   const requestSignal = AbortSignal.any([signal, timeout]);
   const siteExperience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
@@ -59,10 +70,8 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     ? [...userDestinations(input), ...searched, ...catalogDestinations.filter(entry => !foundUrls.has(entry.url))]
     : [];
   let webSources: VerifiedDestination[] | undefined;
-  const timing = () => ({ elapsedMs: Math.round(performance.now() - started),
-    ...(headersMs === undefined ? {} : { headersMs }) });
   try {
-    // 页面脚本只提供观察。模型密钥和网络请求都留在扩展侧栏。
+    // 页面脚本只提供观察。模型密钥和网络请求都留在扩展后台。
     const decide = createModelGuide(model, async (url, init) => {
       const response = await fetch(url, init);
       headersMs = Math.round(performance.now() - started);
@@ -75,15 +84,16 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       // 先触发的信号才是这次请求的取消原因。
       const requestExpired = timeout.aborted && requestSignal.reason === timeout.reason;
       const reason: unknown = requestSignal.reason;
-      const outcome = requestExpired ? 'request-deadline'
-        : reason instanceof DOMException && reason.name === 'TimeoutError' ? 'round-deadline' : 'guide-interrupted';
-      console.debug('[guide]', { outcome, ...timing() });
+      if (requestExpired) report({ outcome: 'request-deadline' });
+      else if (reason instanceof DOMException && reason.name === 'TimeoutError') report({ outcome: 'round-deadline' });
+      else report(reason instanceof GuideInterrupted ? { outcome: 'guide-interrupted', trigger: reason.trigger }
+        : { outcome: 'guide-interrupted' });
       if (requestExpired) throw new Error('等待模型响应超时，可以重试。');
       requestSignal.throwIfAborted();
     }
-    if (!(error instanceof ModelRequestError)) throw error;
+    if (!(error instanceof ModelRequestError)) { report({ outcome: 'unexpected-error' }); throw error; }
     const failure = error.failure;
-    console.debug('[guide]', { ...failure, ...timing() });
+    report(failure);
     if (failure.outcome === 'model-connection') throw new Error('无法连接模型服务。请检查网络和模型 API 地址。');
     if (failure.outcome === 'model-http') {
       if (failure.upstreamStatus === 401 || failure.upstreamStatus === 403) {
@@ -94,11 +104,15 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     }
     throw new Error('暂时没有取得模型指引，可以重试。');
   }
-  if (webSources) return { kind: 'webSources', results: webSources } as const;
+  if (webSources) {
+    report({ outcome: 'web-sources' });
+    return { kind: 'webSources', results: webSources } as const;
+  }
   const decision = validateDecision(value, input, destinations, allowOpenPage);
   if (!decision) {
-    console.debug('[guide]', { outcome: 'decision-rejected', ...timing() });
+    report({ outcome: 'decision-rejected' });
     throw new RejectedGuideDecision();
   }
+  report({ outcome: 'ok' });
   return decision;
 }

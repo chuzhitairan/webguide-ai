@@ -1,6 +1,7 @@
 import type { ReadQuery, RecentClick } from '../../../api/src/guide-protocol.js';
 import type { PageDecision, PageProof } from './session.js';
 import type { CompactState } from './control-messages.js';
+import type { HighlightDiagnostic, HighlightOutcome } from './diagnostics.js';
 
 export const guidePort = 'webguide-guide';
 export const compactGuideTag = 'webguide-compact';
@@ -23,4 +24,12 @@ export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'hidden' | 'v
   | 'alive' | 'stop-guide';
 
 export type PageRequest = { id: number; command: PageCommand };
-export type PageResponse = { id: number; value: unknown } | { event: PageSignal; click?: RecentClick };
+export type PageResponse = { id: number; value: unknown; highlight?: HighlightOutcome } | { event: PageSignal; click?: RecentClick };
+
+export function highlightTarget(command: PageCommand): Omit<HighlightDiagnostic, 'outcome'> | undefined {
+  if (command.kind === 'apply') return { targetId: command.decision.targetId, phase: 'next' };
+  if (command.kind === 'verify' && command.finish) {
+    const point = command.proofs.find(proof => proof.source === 'point');
+    if (point) return { targetId: point.targetId, phase: 'finish' };
+  }
+}

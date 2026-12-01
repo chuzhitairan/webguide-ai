@@ -156,3 +156,63 @@ test('收起并关闭侧栏页面后，网页状态条仍跟随同一次引导',
     await closeMock();
   }
 });
+
+test('试用记录区分高亮被遮挡、已显示和换页取消模型请求', async ({ extension: { panel, activate } }) => {
+  const context = panel.context();
+  const url = 'https://workspace.example/diagnostics';
+  const token = 'diagnostics-model-key';
+  const snapshots: TrialSnapshot[] = [];
+  let holdNext = false;
+  let requestHeld = false;
+  function events(kind: 'model' | 'highlight') {
+    return snapshots.flatMap(snapshot => snapshot.events ?? []).filter(event => event.kind === kind).map(event => JSON.parse(event.detail));
+  }
+  await context.route(trialRecordUrl, async route => {
+    const snapshot = route.request().postDataJSON() as TrialSnapshot;
+    snapshots.push(snapshot);
+    await route.fulfill({ json: { id: snapshot.id } });
+  });
+  await panel.getByLabel('我同意自动分享上述试用记录').check();
+  await panel.getByRole('button', { name: '同意并开启' }).click();
+  const closeMock = await mockModel(panel, token, async (input, signal) => {
+    if (holdNext) {
+      holdNext = false;
+      requestHeld = true;
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
+    if (input.feedback) return { kind: 'blocked', instruction: '目标暂时被遮挡。' };
+    const button = input.page.nodes.find(node => node.label === 'Export');
+    return { kind: 'highlight', targetId: button?.id, instruction: '点击 Export。' };
+  });
+  try {
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><main>
+      <button style="position:absolute;top:40px;left:40px">Export</button>
+      <div id="cover" aria-hidden="true" style="position:absolute;top:36px;left:35px;width:100px;height:40px;background:white"></div>
+      <button>Other action</button></main>` }));
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.bringToFront();
+    await activate(page);
+    await panel.getByLabel('我想做什么').fill('指出下一步操作');
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(panel.getByRole('status')).toHaveText('目标暂时被遮挡。');
+    await expect.poll(() => events('highlight')).toContainEqual(expect.objectContaining({ call: 1, phase: 'next', outcome: 'hit-test-mismatch' }));
+    await expect.poll(() => events('model')).toContainEqual(expect.objectContaining({ call: 1,
+      request: expect.objectContaining({ outcome: 'ok', elapsedMs: expect.any(Number) }) }));
+
+    await page.locator('#cover').evaluate(cover => cover.remove());
+    await panel.getByRole('button', { name: '继续引导' }).click();
+    await expect(page.getByRole('button', { name: 'Export' })).toHaveClass(/driver-active-element/);
+    await expect.poll(() => events('highlight')).toContainEqual(expect.objectContaining({ call: 3, outcome: 'shown' }));
+
+    holdNext = true;
+    await page.getByRole('button', { name: 'Other action' }).click();
+    await expect.poll(() => requestHeld).toBe(true);
+    await page.evaluate(() => history.pushState({}, '', '?changed=1'));
+    await expect.poll(() => events('model')).toContainEqual(expect.objectContaining({ call: 4,
+      request: expect.objectContaining({ outcome: 'guide-interrupted', trigger: 'navigation' }) }));
+  } finally {
+    await closeMock();
+  }
+});

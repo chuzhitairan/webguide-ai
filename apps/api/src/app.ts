@@ -6,7 +6,7 @@ import { experienceForSite } from './experience.js';
 import { isGuideRequest } from './guide-protocol.js';
 import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
-import { parseTrialRecord, parseTrialSnapshot, trialRecordPath } from './trial-record.js';
+import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { TrialStore } from './trial-store.js';
 
 const guidePath = '/api/v1/guide';
@@ -44,7 +44,7 @@ export function createApp(service?: GuideService, report?: (diagnostic: GuideDia
     let minute = -1;
     let writes = 0;
     app.post(trialRecordPath, {
-      bodyLimit: 512 * 1024,
+      bodyLimit: trialTraceLimits.bytes,
       onRequest: async (_request, reply) => {
         const current = Math.floor(Date.now() / 60_000);
         if (minute !== current) { minute = current; writes = 0; }

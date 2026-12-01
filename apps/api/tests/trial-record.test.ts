@@ -16,7 +16,9 @@ it('保存符合格式的试用记录，无需试用码，重试和乱序不会�
     outcome: 'blocked', guideStage: 'guiding', modelCalls: 2, experienceEnabled: false, feedback: '高亮了另一个加号' };
   const snapshot: TrialSnapshot = { kind: 'snapshot', id: record.id, revision: 3, site: record.site,
     guideStage: 'paused', modelCalls: 2, experienceEnabled: false, goal: '查找导出面板',
-    events: [{ kind: 'stage', atMs: 1200, detail: '未找到导出入口' }] };
+    events: [{ kind: 'stage', atMs: 1200, detail: '未找到导出入口' },
+      { kind: 'highlight', atMs: 1201, detail: JSON.stringify({ call: 2, site: 'figma.com', targetId: 3,
+        phase: 'next', outcome: 'scope-unverified' }) }] };
   const app = createApp(undefined, undefined, openTrialStore(file));
   const send = (payload: unknown) =>
     app.inject({ method: 'POST', url: trialRecordPath, headers: { 'content-type': 'application/json' },

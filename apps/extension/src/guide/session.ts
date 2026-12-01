@@ -3,6 +3,8 @@ import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestinatio
 import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
+import { GuideInterrupted } from './diagnostics.js';
+import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
 
 export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true };
 export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
@@ -31,6 +33,7 @@ interface SessionOptions {
     Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
   useNativeSearch?: boolean;
   report(status: GuideStatus): void;
+  highlight?(event: HighlightDiagnostic, site: string, call: number): void;
   used?: number;
   saveUsed?(used: number): Promise<void>;
   progress?: GuideProgress;
@@ -89,9 +92,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     saveProgress();
   }
 
-  function cancel() {
+  function cancel(trigger: Interruption) {
     revision++;
-    inFlight?.abort();
+    inFlight?.abort(new GuideInterrupted(trigger));
     inFlight = undefined;
     softPending = false;
     pending = undefined;
@@ -159,13 +162,13 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       return;
     }
     if (reason === 'user') {
-      cancel();
+      cancel('new-round');
       round = { judgments: 0, elapsed: 0, retried: false };
       pausedAfterError = false;
       asking = false;
     }
     if (reason === 'lost') {
-      cancel();
+      cancel('target-lost');
       shown = undefined;
     }
     if (inFlight || pausedAfterError) return;
@@ -193,7 +196,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
         // 只有新任务的第一条模型请求可以联网。网络重试沿用普通指引。
         const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
-        used++;
+        const call = ++used;
         // 重试也占一次额度。最后一次请求必须用手头的证据给出可交付的判断。
         const finishOnly = runningRound.judgments === maxJudgments || used === guideRequestLimit;
         await options.saveUsed?.(used);
@@ -205,7 +208,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const result = options.useNativeSearch || webResults.length
           ? await options.choose(request, signal, { available: canSearch, results: webResults })
           : await options.choose(request, signal);
-        return { result, finishOnly };
+        return { result, finishOnly, call };
       }
       try {
         return await send();
@@ -244,11 +247,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const confirmationHint = arrivalConfirmation
           ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若已有实际选择线索，目的页也显示对应对象，请提交到达证明，由侧栏确认。'
           : undefined;
-        const { result, finishOnly } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
+        const { result, finishOnly, call } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
           ...(recentClick === undefined ? {} : { recentClick }),
           feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined });
-        if (!current()) return;
+        function skipHighlight(outcome: HighlightOutcome) {
+          if (result.kind === 'highlight') options.highlight?.({ targetId: result.targetId, phase: 'next', outcome }, snapshot.site, call);
+        }
+        if (!current()) { skipHighlight('stale-decision'); return; }
         if (result.kind === 'webSources') {
           webResults = result.results;
           saveProgress();
@@ -290,6 +296,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (hasConflictingTargets(result)) {
+          skipHighlight('conflicting-proof');
           if (finishOnly) break;
           await reread('同一入口的完成证明指向多个控件。请核对唯一的最终控件，把所属对象放在同一条证明的 checks 中。');
           continue;
@@ -306,7 +313,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           submitted.add(index);
           // 单项任务由收尾请求核对一次；组合任务先积累当前轮已复查的证据。
           if (pageRequirements.length === 1 || await verifyObservedProof(proof)) proofs.set(index, proof);
-          if (!current()) return;
+          if (!current()) { skipHighlight('stale-decision'); return; }
         }
         // 已有一部分通过时先核对缺项。用户点选后已经到达目的页，也给可能重复的指引一次复核机会。
         const checkBeforeHighlight = result.kind === 'highlight' && recentClick && !shown
@@ -314,6 +321,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           && [...proofs.values()].some(proof => proof.source === 'arrival');
         if (!finishOnly && !followedUpOnProofs && (result.kind === 'keep' || checkBeforeHighlight)
           && proofs.size > 0 && proofs.size < pageRequirements.length) {
+          skipHighlight('checking-proof-first');
           followedUpOnProofs = true;
           reviewRequirements = result.kind === 'keep' && submitted.size === requirements.length && canReviewRequirements(requirements);
           if (reviewRequirements) {
@@ -336,6 +344,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (requirements.length && proofs.size === pageRequirements.length) {
+          skipHighlight('checking-proof-first');
           if (await settle(targetPage, current, [...proofs.values()].some(canReveal)) || !current()) return;
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
           if (finishOnly) break;
@@ -355,7 +364,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
         if (result.kind === 'highlight') {
           const target = evidence.get(result.targetId);
-          if (reason === 'soft' && shown?.target && shown.target.id !== target?.id) return;
+          if (reason === 'soft' && shown?.target && shown.target.id !== target?.id) {
+            skipHighlight('kept-current-highlight');
+            return;
+          }
+          if (!target) skipHighlight('missing-evidence');
           const applied = target && await targetPage.apply({ kind: 'highlight', targetId: result.targetId, instruction: result.instruction,
             ...(result.scopeId === undefined ? {} : { scopeIds: [result.scopeId] }),
             ...(reason === 'user' ? { reveal: true } : {}) });
@@ -421,7 +434,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       asking = false;
       return refresh('user');
     },
-    invalidate(followedGuide = false, click?: RecentClick) {
+    invalidate(followedGuide = false, click?: RecentClick, trigger: Interruption = 'page-action') {
       // 新点击可以推进用户自己的路线。只有同一次点击确实命中高亮，才一起保留那条指引。
       const instruction = followedGuide && shown?.target ? shown.instruction : undefined;
       if (click) {
@@ -429,12 +442,12 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         recentAction = instruction;
         saveProgress();
       } else if (instruction) rememberAction(instruction);
-      cancel();
+      cancel(trigger);
       page?.clear();
       shown = undefined;
     },
-    detach() {
-      cancel();
+    detach(trigger: Interruption = 'connection-lost') {
+      cancel(trigger);
       page?.clear();
       page = undefined;
       shown = undefined;

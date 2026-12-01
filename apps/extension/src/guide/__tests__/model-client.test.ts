@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { chooseGuide } from '../model-client.js';
+import { GuideInterrupted } from '../diagnostics.js';
 import type { GuideRequest } from '../../../../api/src/guide-protocol.js';
 
 const input: GuideRequest = {
@@ -165,20 +166,24 @@ it.each([
   const session = new AbortController();
   vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(requestDeadline.signal);
   const report = vi.spyOn(console, 'debug').mockImplementation(() => {});
+  const diagnostic = vi.fn();
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
     const signal = init?.signal;
     return {
       ok: true,
       async json() {
         const source = outcome === 'request-deadline' ? requestDeadline : session;
-        source.abort(new DOMException('private details', name));
+        source.abort(outcome === 'guide-interrupted' ? new GuideInterrupted('navigation') : new DOMException('private details', name));
         signal?.throwIfAborted();
       },
     } as Response;
   });
   await expect(chooseGuide(input, { url: 'https://model.example/v1/chat/completions', name: 'test-model', key: 'test-only-key' },
-    session.signal)).rejects.toThrow();
-  expect(report).toHaveBeenCalledExactlyOnceWith('[guide]', {
+    session.signal, false, false, undefined, diagnostic)).rejects.toThrow();
+  const expected = {
     outcome, elapsedMs: expect.any(Number), headersMs: expect.any(Number),
-  });
+    ...(outcome === 'guide-interrupted' ? { trigger: 'navigation' } : {}),
+  };
+  expect(report).toHaveBeenCalledExactlyOnceWith('[guide]', expected);
+  expect(diagnostic).toHaveBeenCalledExactlyOnceWith(expected);
 });

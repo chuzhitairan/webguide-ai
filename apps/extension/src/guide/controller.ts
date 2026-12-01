@@ -11,6 +11,7 @@ import { chooseGuide } from './model-client.js';
 import { createGuideSession, guideRequestLimit } from './session.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { describeModelStep, sendTrial, trialConsentKey } from './trial-client.js';
+import type { HighlightDiagnostic, Interruption, RequestDiagnostic } from './diagnostics.js';
 
 type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
 type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun>;
@@ -69,9 +70,9 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     return pendingWrite;
   }
 
-  function detach() {
+  function detach(trigger: Interruption) {
     clearTimeout(finishTimer);
-    connection?.dispose();
+    connection?.dispose(trigger);
     connection = undefined;
     session = undefined;
   }
@@ -111,7 +112,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   function stop() {
     const used = draft?.used ?? 0;
     action++;
-    detach();
+    detach('user-stop');
     draft = undefined;
     changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
     const status: GuideStatus = { kind: 'waiting', text: '已停止引导。' };
@@ -134,7 +135,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       return;
     }
     const task = ++action;
-    detach();
+    detach('task-replaced');
     const used = resume && draft && draft.used < guideRequestLimit ? draft.used : 0;
     const progress = resume ? draft?.progress : undefined;
     const previous = resume ? draft?.trial : undefined;
@@ -143,6 +144,13 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       goal, site: previous?.site ?? '', guideStage: 'reading', modelCalls: previous?.modelCalls ?? (resume ? draft?.used ?? 0 : 0),
       experienceEnabled: previous?.experienceEnabled ?? false };
     const earlierCalls = trial.modelCalls - used;
+    const trialId = trial.id;
+    function log(kind: 'model' | 'highlight', detail: string) {
+      if (recording && trial?.id === trialId) changeTrial({}, { kind, detail });
+    }
+    function logHighlight(event: HighlightDiagnostic, site: string, call: number) {
+      log('highlight', JSON.stringify({ call, site, ...event }));
+    }
     draft = { goal, used, progress, trial };
     mayOpenPage = allowOpenPage;
     update({ goal, active: true, trial: visibleTrial(), trialNotice: '', status: { kind: 'reading', text: '正在连接当前标签页…' } });
@@ -156,7 +164,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         finished = true;
         void save({ goal: goal!, used: draft?.used ?? used, trial, finished: next }).catch(() => {});
         draft = undefined;
-        finishTimer = setTimeout(detach, view.compact ? 8_000 : 4_200);
+        finishTimer = setTimeout(() => detach('task-complete'), view.compact ? 8_000 : 4_200);
       }
     }
 
@@ -178,13 +186,17 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       const mayOpen = () => allowOpenPage && mayOpenPage;
       const guiding = createGuideSession(goal, {
         used, progress, report,
+        highlight(event, site, call) { logHighlight(event, site, earlierCalls + call); },
         async choose(observation, signal, context) {
+          const call = trial?.modelCalls ?? 0;
+          let diagnostic: RequestDiagnostic | undefined;
           try {
-            const result = await chooseGuide(observation, model, signal, settings.useExperience, mayOpen(), context);
-            if (recording && action === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, observation, result) });
+            const result = await chooseGuide(observation, model, signal, settings.useExperience, mayOpen(), context,
+              value => { diagnostic = value; });
+            if (recording && trial?.id === trialId) log('model', describeModelStep(model.name, observation, result, call, diagnostic));
             return result;
           } catch (error) {
-            if (recording && action === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, observation, undefined) });
+            if (recording && trial?.id === trialId) log('model', describeModelStep(model.name, observation, undefined, call, diagnostic));
             throw error;
           }
         },
@@ -207,7 +219,9 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         },
       });
       session = guiding;
-      connection = bindGuide(binding, windowId, guiding, report, mayOpen, { stop, refresh: refreshCompact });
+      connection = bindGuide(binding, windowId, guiding, report, mayOpen, {
+        stop, refresh: refreshCompact, call: () => trial?.modelCalls ?? 0, highlight: logHighlight,
+      });
     } catch {
       report({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
     }
@@ -219,7 +233,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
 
   return {
     setCompact,
-    dispose() { action++; detach(); void save().catch(() => {}); },
+    dispose() { action++; detach('window-closed'); void save().catch(() => {}); },
     async control(command: GuideControl) {
       await ready;
       switch (command.kind) {

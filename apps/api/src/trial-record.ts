@@ -1,7 +1,7 @@
 export const trialRecordPath = '/api/v1/trial-records';
 export const trialRecordUrl = 'https://webguide.chuzhitairan.com' + trialRecordPath;
 export const trialTextLimits = { goal: 500, site: 253, feedback: 800 };
-export const trialTraceLimits = { events: 32, detail: 9000 };
+export const trialTraceLimits = { events: 48, detail: 9000, bytes: 512 * 1024 };
 
 export const trialOutcomes = { completed: '完成了', blocked: '卡住了', stopped: '我提前结束了' };
 export const trialStages = {
@@ -20,13 +20,13 @@ export type TrialSummary = {
 export type TrialRecord = TrialSummary & { id: string; outcome: keyof typeof trialOutcomes; feedback: string };
 
 type TrialFacts = Omit<TrialSummary, 'goal'>;
-export type TrialEvent = { kind: 'stage' | 'model' | 'click'; atMs: number; detail: string };
+export type TrialEvent = { kind: 'stage' | 'model' | 'click' | 'highlight'; atMs: number; detail: string };
 export type TrialSnapshot = TrialFacts & { kind: 'snapshot'; id: string; revision: number; goal?: string; events?: TrialEvent[] };
 
 function isTrialEvent(input: unknown): input is TrialEvent {
   if (!input || typeof input !== 'object' || Object.keys(input).length !== 3) return false;
   const { kind, atMs, detail } = input as Partial<TrialEvent>;
-  return (kind === 'stage' || kind === 'model' || kind === 'click') && typeof atMs === 'number'
+  return (kind === 'stage' || kind === 'model' || kind === 'click' || kind === 'highlight') && typeof atMs === 'number'
     && Number.isSafeInteger(atMs) && atMs >= 0 && typeof detail === 'string' && detail.length <= trialTraceLimits.detail;
 }
 
