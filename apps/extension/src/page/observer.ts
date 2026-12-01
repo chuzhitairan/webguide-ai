@@ -1,4 +1,4 @@
-type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action';
+type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';
 
 const actionable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"],'
   + ' [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"],'
@@ -19,7 +19,7 @@ export function watchPage(
     if (!event.isTrusted) return;
     const path = event.composedPath();
     if (path.some(node => node instanceof view.Element && node.matches(actionable))) {
-      notify('user-action', path);
+      notify(event.type === 'click' ? 'user-click' : 'user-action', path);
     }
   };
   const registered = new WeakSet<Document | ShadowRoot>();

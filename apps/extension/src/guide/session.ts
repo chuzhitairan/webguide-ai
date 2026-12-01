@@ -1,5 +1,5 @@
 import { acceptsRequirements, canReviewRequirements } from '../../../api/src/guide-protocol.js';
-import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestination, ReadQuery, ReadResult, Requirement } from '../../../api/src/guide-protocol.js';
+import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
 import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
@@ -13,7 +13,7 @@ export type GuideStatus = {
 } | { kind: 'confirm'; text: string; index: number; result: string; source: 'user' | 'point' };
 
 export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; pointed?: number[]; answer?: string;
-  recentAction?: string; arrivalConfirmation?: { index: number; text: string };
+  recentAction?: string; recentClick?: RecentClick; arrivalConfirmation?: { index: number; text: string };
   webSources?: VerifiedDestination[] };
 
 export interface GuidePage {
@@ -49,6 +49,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let used = options.used ?? 0;
   let shown: NonNullable<GuideRequest['previous']> | undefined;
   let recentAction = options.progress?.recentAction;
+  let recentClick = options.progress?.recentClick;
   let softPending = false;
   let pausedAfterError = false;
   let asking = false;
@@ -67,6 +68,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   function saveProgress() {
     options.saveProgress?.({ requirements, confirmed: [...confirmed], pointed: [...pointed], answer,
       ...(webResults.length ? { webSources: webResults } : {}),
+      ...(recentClick === undefined ? {} : { recentClick }),
       ...(recentAction === undefined ? {} : { recentAction }), arrivalConfirmation });
   }
 
@@ -226,7 +228,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         ? targetPage.verify([proof], undefined, true) : targetPage.verify([proof]);
       let feedback: string | undefined;
       let reviewRequirements = false;
-      let reviewedRequirements = false;
+      let followedUpOnProofs = false;
 
       async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。') {
         snapshot = await targetPage.snapshot(false);
@@ -240,9 +242,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       while (current() && runningRound.judgments < maxJudgments && used < guideRequestLimit) {
         runningRound.judgments++;
         const confirmationHint = arrivalConfirmation
-          ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若刚才已按指引操作选择列表，目的页也显示当前对象，请提交到达证明，由侧栏确认。'
+          ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若已有实际选择线索，目的页也显示对应对象，请提交到达证明，由侧栏确认。'
           : undefined;
         const { result, finishOnly } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
+          ...(recentClick === undefined ? {} : { recentClick }),
           feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined });
         if (!current()) return;
@@ -305,23 +308,31 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           if (pageRequirements.length === 1 || await verifyObservedProof(proof)) proofs.set(index, proof);
           if (!current()) return;
         }
-        // 模型已经给每项都提交了证据，但只有部分通过。请它复核条件是否其实在描述同一个结果。
-        if (!finishOnly && !reviewedRequirements && result.kind === 'keep' && canReviewRequirements(requirements)
-          && submitted.size === requirements.length && proofs.size > 0 && proofs.size < requirements.length) {
-          reviewedRequirements = true;
-          reviewRequirements = true;
-          // 条件未归并时，浏览器可以重核已有的证明。归并后会按新下标重新收集。
-          const earlierProofs = [...proofs];
-          await reread();
-          for (const [index, proof] of earlierProofs) {
-            if (!current()) return;
-            const stillValid = proof.checks.every(check => evidence.has(check.id)) && await verifyObservedProof(proof);
-            if (!current()) return;
-            if (stillValid) proofs.set(index, proof);
+        // 已有一部分通过时先核对缺项。用户点选后已经到达目的页，也给可能重复的指引一次复核机会。
+        const checkBeforeHighlight = result.kind === 'highlight' && recentClick && !shown
+          && pageRequirements.every(item => item.source === 'page' || item.source === 'arrival')
+          && [...proofs.values()].some(proof => proof.source === 'arrival');
+        if (!finishOnly && !followedUpOnProofs && (result.kind === 'keep' || checkBeforeHighlight)
+          && proofs.size > 0 && proofs.size < pageRequirements.length) {
+          followedUpOnProofs = true;
+          reviewRequirements = result.kind === 'keep' && submitted.size === requirements.length && canReviewRequirements(requirements);
+          if (reviewRequirements) {
+            // 条件未归并时，沿用当前页面上仍有效的证明。归并后按新下标重新取证。
+            const earlierProofs = [...proofs];
+            await reread();
+            for (const [index, proof] of earlierProofs) {
+              if (!current()) return;
+              const stillValid = proof.checks.every(check => evidence.has(check.id)) && await verifyObservedProof(proof);
+              if (!current()) return;
+              if (stillValid) proofs.set(index, proof);
+            }
           }
           const passed = [...proofs.keys()].sort((first, second) => first - second);
-          const failed = requirements.map((_, index) => index).filter(index => !proofs.has(index));
-          feedback = `当前已通过下标 ${passed.join('、') || '无'}，待核对下标 ${failed.join('、')}。无需归并时，优先处理待核对项。`;
+          const missing = requirements.flatMap((item, index) => pageRequirements.includes(item) && !proofs.has(index) ? [index] : []);
+          feedback = `当前已通过下标 ${passed.join('、') || '无'}，待核对下标 ${missing.join('、')}。`
+            + (reviewRequirements ? '无需归并时，优先处理待核对项。'
+              : '先用当前页面和实际点击核对待核对项。有证据就补交证明，缺线索先补看。确认仍需操作时再指路。');
+          if (!shown) options.report({ kind: 'reading', text: '正在核对剩余条件…' });
           continue;
         }
         if (requirements.length && proofs.size === pageRequirements.length) {
@@ -410,9 +421,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       asking = false;
       return refresh('user');
     },
-    invalidate(followedGuide = false) {
-      // 换页会清掉旧高亮和旧编号，已经收到的操作线索留到下一条指引成功展示为止。
-      if (followedGuide && shown?.target) rememberAction(shown.instruction);
+    invalidate(followedGuide = false, click?: RecentClick) {
+      // 新点击可以推进用户自己的路线。只有同一次点击确实命中高亮，才一起保留那条指引。
+      const instruction = followedGuide && shown?.target ? shown.instruction : undefined;
+      if (click) {
+        recentClick = click;
+        recentAction = instruction;
+        saveProgress();
+      } else if (instruction) rememberAction(instruction);
       cancel();
       page?.clear();
       shown = undefined;
@@ -427,6 +443,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     reply(value: string) {
       answer = value;
       recentAction = undefined;
+      recentClick = undefined;
       requirements = [];
       confirmed.clear();
       pointed.clear();

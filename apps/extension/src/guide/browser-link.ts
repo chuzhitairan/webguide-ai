@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import type { RecentClick } from '../../../api/src/guide-protocol.js';
 import { guidePort } from './page-messages.js';
 import type { PageCommand, PageResponse, PageSignal } from './page-messages.js';
 import type { GuidePage, GuideStatus } from './session.js';
@@ -19,12 +20,12 @@ export async function readActiveBinding(windowId: number): Promise<Binding | und
   return { tabId: tab.id };
 }
 
-function connectPage(port: PagePort, onSignal: (event: PageSignal) => void, disconnected: () => void) {
+function connectPage(port: PagePort, onSignal: (event: PageSignal, click?: RecentClick) => void, disconnected: () => void) {
   let lastId = 0;
   const pending = new Map<number, (value: unknown) => void>();
   port.onMessage.addListener((response: PageResponse) => {
     if ('event' in response) {
-      onSignal(response.event);
+      onSignal(response.event, response.click);
       return;
     }
     const finish = pending.get(response.id);
@@ -72,35 +73,49 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let firstSignal = 0;
 
-  function disconnectPage() {
-    generation++;
+  function cancelRefresh() {
     clearTimeout(refresh);
     refresh = undefined;
     firstSignal = 0;
+  }
+
+  function queueRefresh(wait: number) {
+    clearTimeout(refresh);
+    const scheduled = setTimeout(async () => {
+      const tab = await browser.tabs.get(binding.tabId).catch(() => undefined);
+      // 等待期间可能已换页、切换标签或收到更新的操作，旧检查不能再推进引导。
+      if (refresh !== scheduled) return;
+      if (tab?.active && tab.windowId === windowId && tab.pendingUrl && tab.pendingUrl !== tab.url) {
+        // 浏览器已经开始换页。等新文档接手，若跳转取消，再回到原文档重新观察。
+        queueRefresh(200);
+        return;
+      }
+      cancelRefresh();
+      if (tab?.active && tab.windowId === windowId) void session.refresh('user');
+    }, wait);
+    refresh = scheduled;
+  }
+
+  function disconnectPage() {
+    generation++;
+    cancelRefresh();
     const old = connection;
     connection = undefined;
     session.detach();
     old?.disconnect();
   }
 
-  function onSignal(event: PageSignal) {
+  function onSignal(event: PageSignal, click?: RecentClick) {
     if (event === 'hidden') {
       // 窗口退到后台时废弃旧观察，等同一页面重新可见后再读取。
       session.invalidate();
-      clearTimeout(refresh);
-      refresh = undefined;
-      firstSignal = 0;
+      cancelRefresh();
       return;
     }
     if (event === 'action' || event === 'guided-action' || event === 'boundary' || event === 'visible' || event === 'scroll') {
-      if (event !== 'scroll') session.invalidate(event === 'guided-action');
+      if (event !== 'scroll') session.invalidate(event === 'guided-action', click);
       firstSignal ||= Date.now();
-      clearTimeout(refresh);
-      refresh = setTimeout(() => {
-        refresh = undefined;
-        firstSignal = 0;
-        void session.refresh('user');
-      }, Math.min(200, Math.max(0, 650 - (Date.now() - firstSignal))));
+      queueRefresh(Math.min(200, Math.max(0, 650 - (Date.now() - firstSignal))));
     } else if (refresh === undefined) {
       void session.refresh(event === 'lost' ? 'lost' : 'soft');
     }
@@ -145,8 +160,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       }
       const port = browser.tabs.connect(tabId, { name: guidePort, documentId: nextDocument });
       connection = port;
-      const { page, checkOpenContext } = connectPage(port, event => {
-        if (connection === port) onSignal(event);
+      const { page, checkOpenContext } = connectPage(port, (event, click) => {
+        if (connection === port) onSignal(event, click);
       }, () => {
         if (connection === port) {
           disconnectPage();

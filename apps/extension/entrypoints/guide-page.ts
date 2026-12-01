@@ -1,12 +1,12 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { createObservation } from '../src/page/snapshot.js';
+import { createObservation, describeClick } from '../src/page/snapshot.js';
 import { clipsOverflow, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
 import { guidePort } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageSignal } from '../src/guide/page-messages.js';
-import type { Evidence, Observation } from '../../api/src/guide-protocol.js';
+import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
 import type { PageProof } from '../src/guide/session.js';
 
 type Port = ReturnType<typeof browser.runtime.connect>;
@@ -50,7 +50,7 @@ function connect(port: Port): () => void {
   let scrolled = false;
   let scrollHint: { id: number; element: Element; key: string } | 'any' | undefined;
   const events = new AbortController();
-  const notify = (event: PageSignal) => port.postMessage({ event });
+  const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
 
   function linkAddress(id: number) {
     const target = observation?.resolve(id);
@@ -81,7 +81,7 @@ function connect(port: Port): () => void {
     renderer.clear();
   }
 
-  function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden') {
+  function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden', click?: RecentClick) {
     // 一次操作可能连续触发 click、input、change。撤掉高亮时先记下这一轮要复查的控件。
     if (event === 'boundary' || event === 'hidden') {
       actionTarget = undefined;
@@ -90,7 +90,7 @@ function connect(port: Port): () => void {
     }
     generation++;
     clear();
-    notify(event);
+    notify(event, click);
   }
 
   function summarize(nodes: Evidence[]) {
@@ -162,7 +162,8 @@ function connect(port: Port): () => void {
     const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);
     // 框住列表时，点击列表里面的任意可操作选项也算跟随了这一步。
     const followed = target && (path?.includes(target.element) || path?.includes(target.control));
-    invalidate(followed ? 'guided-action' : 'action');
+    const click = event === 'user-click' && path ? describeClick(path, document) : undefined;
+    invalidate(followed ? 'guided-action' : 'action', click);
   });
   document.addEventListener('scroll', event => {
     if (scrollHint === 'any' || event.target === scrollHint?.element) scrolled = true;
@@ -257,16 +258,15 @@ function connect(port: Port): () => void {
     }
   }
 
-  function provesArrival(labels: Evidence[]) {
+  function provesScopedContent(labels: Evidence[], acceptsContent: (evidence: Evidence, element: Element) => boolean) {
     return labels.some(identity => {
       if (identity.label === identity.role) return false;
       const region = arrivalScope(identity);
       if (!region) return false;
       return labels.some(content => {
-        if (content.id === identity.id || content.label === identity.label || !content.available
-          || (content.role !== 'text' && (!pointRoles.has(content.role) || content.role === 'link'))) return false;
+        if (content.id === identity.id || content.label === identity.label || !content.available) return false;
         const target = observation?.resolve(content.id);
-        return !!target && inside(target.element, region.element);
+        return !!target && acceptsContent(content, target.element) && inside(target.element, region.element);
       });
     });
   }
@@ -288,17 +288,19 @@ function connect(port: Port): () => void {
         && matches.some(({ check }) => check.id === proof.targetId && check.field === 'label')
         && provesScope(target.element, target.evidence.label, pointScopes(proof), !mayBeOffscreen));
     }
-    if (proof.source === 'arrival') {
-      const labels = matches.flatMap(({ check, evidence }) => check.field === 'label' && evidence?.label ? [evidence] : []);
-      return provesArrival(labels);
-    }
+    const labels = matches.flatMap(({ check, evidence }) => check.field === 'label' && evidence?.label ? [evidence] : []);
+    if (proof.source === 'arrival') return provesScopedContent(labels,
+      content => content.role === 'text' || (pointRoles.has(content.role) && content.role !== 'link'));
     // 收起的选择控件可在名称里显示当前值。展开时应核对选项状态。
-    return matches.some(({ check, evidence }) => {
+    const controlShowsResult = matches.some(({ check, evidence }) => {
       if (check.field === 'checked' || check.field === 'selected') return true;
       if (check.field !== 'label' || !evidence?.label) return false;
       const choiceSummary = evidence.expanded === false && (evidence.role === 'button' || evidence.role === 'combobox');
       return choiceSummary || resultRoles.has(evidence.role) || (evidence.role === 'textbox' && evidence.available);
     });
+    // 有些页面用正文声明当前对象。模型引用整句，浏览器复查它仍属于所指界面。
+    return controlShowsResult || provesScopedContent(labels,
+      (content, element) => content.role === 'text' && element.localName === 'p');
   }
 
   async function handle(command: PageCommand) {
