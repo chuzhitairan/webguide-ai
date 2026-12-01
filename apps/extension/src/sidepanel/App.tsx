@@ -4,12 +4,14 @@ import { browser } from 'wxt/browser';
 import { configureModel } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
 import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
+import type { TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from '../guide/browser-link.js';
 import { chooseGuide } from '../guide/model-client.js';
 import { createGuideSession, guideRequestLimit } from '../guide/session.js';
 import type { GuideProgress, GuideStatus } from '../guide/session.js';
+import { TrialFeedback } from './TrialFeedback.js';
 
-type Checkpoint = { goal: string; used: number; progress?: GuideProgress };
+type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary };
 const checkpointKey = (windowId: number) => 'guide-draft:' + windowId;
 const modelSessionKey = 'webguide-model-session';
 const modelSettingsKey = 'webguide-model-settings';
@@ -29,6 +31,8 @@ export function App() {
   const [answer, setAnswer] = useState('');
   const [status, setStatus] = useState<GuideStatus>(initialStatus);
   const [canContinue, setCanContinue] = useState(false);
+  const [trial, setTrial] = useState<TrialSummary>();
+  const [reportTrial, setReportTrial] = useState<TrialSummary>();
   const windowId = useRef<number | undefined>(undefined);
   const draft = useRef<Checkpoint | undefined>(undefined);
   const session = useRef<ReturnType<typeof createGuideSession> | undefined>(undefined);
@@ -56,6 +60,7 @@ export function App() {
       if (previous?.goal) {
         draft.current = previous;
         setGoal(previous.goal);
+        if (previous.trial) setTrial({ ...previous.trial, guideStage: 'paused' });
         setCanContinue(true);
         setStatus({ kind: 'paused', text: '上次的目标可以继续。' });
       }
@@ -106,9 +111,22 @@ export function App() {
     setAnswer('');
     const used = resuming && draft.current && draft.current.used < guideRequestLimit ? draft.current.used : 0;
     const progress = resuming ? draft.current?.progress : undefined;
-    draft.current = { goal: requested, used, progress };
+    const previousTrial = resuming ? draft.current?.trial : undefined;
+    let trialSummary: TrialSummary = { goal: requested, site: previousTrial?.site ?? '', guideStage: 'reading',
+      modelCalls: previousTrial?.modelCalls ?? (resuming ? draft.current?.used ?? 0 : 0),
+      experienceEnabled: previousTrial?.experienceEnabled ?? false };
+    // 保留继续引导之前花掉的调用次数，即使本次得到新的调用额度。
+    const previousCalls = trialSummary.modelCalls - used;
+    draft.current = { goal: requested, used, progress, trial: trialSummary };
+    setTrial(trialSummary);
     setCanContinue(true);
     setStatus({ kind: 'reading', text: '正在连接当前标签页…' });
+
+    function updateTrial(change: Partial<TrialSummary>) {
+      trialSummary = { ...trialSummary, ...change };
+      if (draft.current) draft.current = { ...draft.current, trial: trialSummary };
+      setTrial(trialSummary);
+    }
 
     try {
       const current = await browser.windows.getCurrent();
@@ -117,6 +135,7 @@ export function App() {
       windowId.current = currentWindow;
       const binding = await readActiveBinding(currentWindow);
       if (action.current !== task) return;
+      if (!trialSummary.site && binding?.site) updateTrial({ site: binding.site });
       // 密钥只随浏览器会话保存，重开侧栏可以沿用。普通配置可跨浏览器重启保留。
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
@@ -126,12 +145,14 @@ export function App() {
       await save(draft.current);
       if (action.current !== task) return;
       if (!binding) {
+        updateTrial({ guideStage: 'paused' });
         setStatus({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
         return;
       }
       let finished = false;
       const report = (next: GuideStatus) => {
         if (action.current !== task || finished) return;
+        updateTrial({ guideStage: next.kind });
         setStatus(next);
         if (next.kind === 'complete') {
           finished = true;
@@ -150,6 +171,8 @@ export function App() {
         saveUsed(count) {
           if (action.current !== task) return Promise.resolve();
           draft.current = { ...draft.current, goal: requested, used: count };
+          updateTrial({ modelCalls: previousCalls + count,
+            experienceEnabled: trialSummary.experienceEnabled || settings.useExperience });
           return save(draft.current);
         },
         saveProgress(next) {
@@ -161,7 +184,10 @@ export function App() {
       session.current = guiding;
       unbind.current = bindGuide(binding, currentWindow, guiding, report, mayOpen);
     } catch {
-      if (action.current === task) setStatus({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
+      if (action.current === task) {
+        updateTrial({ guideStage: 'paused' });
+        setStatus({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
+      }
     }
   }
 
@@ -180,6 +206,7 @@ export function App() {
     action.current++;
     unbindCurrent();
     draft.current = undefined;
+    setTrial(current => current && { ...current, guideStage: 'stopped' });
     setCanContinue(false);
     setStatus({ kind: 'waiting', text: '已停止引导。' });
     void save().catch(() => {});
@@ -246,5 +273,7 @@ export function App() {
         {status.source === 'point' ? '查看下一个入口' : '确认这项已完成'}
       </button>
     </div>}
+    {reportTrial ? <TrialFeedback summary={reportTrial} close={() => setReportTrial(undefined)} />
+      : trial && <button type="button" onClick={() => setReportTrial(trial)}>记录本次试用</button>}
   </main>;
 }

@@ -1,0 +1,29 @@
+name: webguide-trials
+services:
+  webguide-trials:
+    build:
+      context: ../..
+      dockerfile: deploy/trials/Dockerfile
+      args:
+        NODE_IMAGE: ${WG_TRIAL_NODE_IMAGE:-node:24.22.3-bookworm-slim}
+    restart: unless-stopped
+    environment:
+      WG_HOST: 0.0.0.0
+      WG_TRIAL_DATABASE: /data/trials.sqlite
+      WG_TRIAL_TOKEN: ${WG_TRIAL_TOKEN:?填写组内试用码}
+    volumes:
+      - records:/data
+    # Caddy 在同一个 Docker 网络内反代。应用容器无需发布主机端口。
+    networks:
+      - gateway
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:43130/health').then(r => { if (!r.ok) process.exitCode = 1; })"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+networks:
+  gateway:
+    external: true
+    name: https-gateway_default
+volumes:
+  records:

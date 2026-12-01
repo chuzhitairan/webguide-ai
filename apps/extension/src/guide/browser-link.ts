@@ -14,10 +14,10 @@ function isWebAddress(url?: string): url is string {
   return /^https?:\/\//.test(url ?? '');
 }
 
-export async function readActiveBinding(windowId: number): Promise<Binding | undefined> {
+export async function readActiveBinding(windowId: number): Promise<(Binding & { site: string }) | undefined> {
   const [tab] = await browser.tabs.query({ windowId, active: true });
   if (tab?.id === undefined || !isWebAddress(tab.url)) return;
-  return { tabId: tab.id };
+  return { tabId: tab.id, site: URL.parse(tab.url)?.hostname ?? '' };
 }
 
 function connectPage(port: PagePort, onSignal: (event: PageSignal, click?: RecentClick) => void, disconnected: () => void) {
