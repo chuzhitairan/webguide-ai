@@ -108,3 +108,51 @@ test('开启一次后后台自动记录进度，关闭后开始的新任务不�
     await closeMock();
   }
 });
+
+test('收起并关闭侧栏页面后，网页状态条仍跟随同一次引导', async ({ extension: { panel, activate } }) => {
+  await panel.getByRole('button', { name: '暂不开启' }).click();
+  const url = 'https://workspace.example/compact';
+  const token = 'model-key-for-compact-test';
+  const goal = '打开布局菜单并找到导出设置';
+  let modelCalls = 0;
+  const closeMock = await mockModel(panel, token, async input => {
+    modelCalls++;
+    expect(input.goal).toBe(goal);
+    expect(input.page.nodes.some(node => node.label === '展开' || node.label === '停止')).toBe(false);
+    const target = input.page.nodes.find(node => node.label === 'Layout');
+    if (target && input.recentClick?.label !== 'Layout') return { kind: 'highlight', targetId: target.id, instruction: '点击 Layout。' };
+    return { kind: 'blocked', instruction: '布局菜单里没有导出设置。' };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><button>Layout</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    const panelUrl = panel.url();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(panel.getByRole('status')).toHaveText('点击 Layout。');
+    await panel.getByRole('button', { name: '收起侧栏' }).evaluate(button => (button as HTMLButtonElement).click());
+    const compact = site.getByRole('group', { name: 'WebGuide AI 引导状态' });
+    await expect(compact.getByRole('status')).toHaveText('等你操作');
+    await panel.goto('about:blank');
+    await site.getByRole('button', { name: 'Layout' }).click();
+    await expect(compact.getByRole('status')).toHaveText('已暂停');
+    expect(modelCalls).toBe(2);
+    await compact.getByRole('button', { name: '展开' }).click();
+    await expect(compact).toHaveCount(0);
+    await panel.goto(panelUrl);
+    await expect(panel.getByLabel('我想做什么')).toHaveValue(goal);
+    await expect(panel.getByRole('status')).toHaveText('布局菜单里没有导出设置。');
+    expect(modelCalls).toBe(2);
+    await panel.getByRole('button', { name: '收起侧栏' }).evaluate(button => (button as HTMLButtonElement).click());
+    await compact.getByRole('button', { name: '停止' }).click();
+    await expect(compact).toHaveCount(0);
+    await expect(panel.getByRole('status')).toHaveText('已停止引导。');
+  } finally {
+    await closeMock();
+  }
+});

@@ -3,6 +3,7 @@ import type { RecentClick } from '../../../api/src/guide-protocol.js';
 import { guidePort } from './page-messages.js';
 import type { PageCommand, PageResponse, PageSignal } from './page-messages.js';
 import type { GuidePage, GuideStatus } from './session.js';
+import type { CompactState } from './control-messages.js';
 
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
@@ -62,7 +63,7 @@ function connectPage(port: PagePort, onSignal: (event: PageSignal, click?: Recen
 }
 
 export function bindGuide(binding: Binding, windowId: number, session: GuideSession, report: (status: GuideStatus) => void,
-  mayOpen: () => boolean) {
+  mayOpen: () => boolean, controls: { stop(): void; refresh(): void }) {
   let closed = false;
   let connection: PagePort | undefined;
   let lastStyled: string | undefined;
@@ -106,6 +107,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   }
 
   function onSignal(event: PageSignal, click?: RecentClick) {
+    if (event === 'alive') return;
+    if (event === 'stop-guide') { controls.stop(); return; }
     if (event === 'hidden') {
       // 窗口退到后台时废弃旧观察，等同一页面重新可见后再读取。
       session.invalidate();
@@ -168,6 +171,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           queueReconnect();
         }
       });
+      controls.refresh();
       void session.attach({
         ...page,
         async open(entry, signal) {
@@ -269,14 +273,20 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   browser.webNavigation.onCreatedNavigationTarget.addListener(onCreatedNavigationTarget);
   browser.storage.onChanged.addListener(onBindingChanged);
   void attach();
-  return () => {
-    closed = true;
-    clearTimeout(reconnect);
-    disconnectPage();
-    browser.tabs.onUpdated.removeListener(onUpdated);
-    browser.tabs.onActivated.removeListener(onActivated);
-    browser.tabs.onRemoved.removeListener(onRemoved);
-    browser.webNavigation.onCreatedNavigationTarget.removeListener(onCreatedNavigationTarget);
-    browser.storage.onChanged.removeListener(onBindingChanged);
+  return {
+    showCompact(state?: CompactState) {
+      try { connection?.postMessage({ id: 0, command: { kind: 'compact', state } }); }
+      catch { /* 页面已离开，下一次连接会收到最新状态。 */ }
+    },
+    dispose() {
+      closed = true;
+      clearTimeout(reconnect);
+      disconnectPage();
+      browser.tabs.onUpdated.removeListener(onUpdated);
+      browser.tabs.onActivated.removeListener(onActivated);
+      browser.tabs.onRemoved.removeListener(onRemoved);
+      browser.webNavigation.onCreatedNavigationTarget.removeListener(onCreatedNavigationTarget);
+      browser.storage.onChanged.removeListener(onBindingChanged);
+    },
   };
 }

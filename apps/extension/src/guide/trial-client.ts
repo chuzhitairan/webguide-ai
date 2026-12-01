@@ -3,7 +3,6 @@ import type { TrialRecord, TrialSnapshot } from '../../../api/src/trial-record.j
 import type { Decision, Evidence, GuideRequest } from '../../../api/src/guide-protocol.js';
 
 export const trialConsentKey = 'webguide-trial-consent';
-export const trialProgressMessage = 'webguide-trial-progress';
 
 export function describeModelStep(model: string, input: GuideRequest, result: Decision | { kind: 'webSources' } | undefined) {
   const targetId = result && 'targetId' in result ? result.targetId : undefined;

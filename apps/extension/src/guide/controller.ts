@@ -1,0 +1,237 @@
+import { browser } from 'wxt/browser';
+import { configureModel } from '../../../api/src/guide.js';
+import type { ModelConfig } from '../../../api/src/guide.js';
+import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
+import { trialTraceLimits } from '../../../api/src/trial-record.js';
+import type { TrialEvent, TrialSnapshot, TrialSummary } from '../../../api/src/trial-record.js';
+import { bindGuide, readActiveBinding } from './browser-link.js';
+import { defaultSettings, initialStatus, modelSessionKey, modelSettingsKey, tongjiOrigin } from './control-messages.js';
+import type { GuideControl, GuideViewState, ModelSession } from './control-messages.js';
+import { chooseGuide } from './model-client.js';
+import { createGuideSession, guideRequestLimit } from './session.js';
+import type { GuideProgress, GuideStatus } from './session.js';
+import { describeModelStep, sendTrial, trialConsentKey } from './trial-client.js';
+
+type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
+type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun>;
+  finished?: GuideStatus };
+
+// 每个窗口只有一个引导。侧栏和网页状态条只发布操作或读取这一份状态。
+export function createGuideController(windowId: number, publish: (state: GuideViewState) => void) {
+  const key = 'guide-draft:' + windowId;
+  let view: GuideViewState = { goal: '', status: initialStatus, active: false, compact: false, trialNotice: '' };
+  let draft: Checkpoint | undefined;
+  let trial: TrialRun | undefined;
+  let session: ReturnType<typeof createGuideSession> | undefined;
+  let connection: ReturnType<typeof bindGuide> | undefined;
+  let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingWrite = Promise.resolve();
+  let action = 0;
+  let mayOpenPage = true;
+  let recording = false;
+
+  function visibleTrial() {
+    if (!trial) return;
+    const { id, goal, site, guideStage, modelCalls, experienceEnabled } = trial;
+    return { id, goal, site, guideStage, modelCalls, experienceEnabled };
+  }
+
+  function update(changes: Partial<GuideViewState>) {
+    view = { ...view, ...changes };
+    refreshCompact();
+    publish(view);
+  }
+
+  function refreshCompact() {
+    connection?.showCompact(view.compact && (view.active || view.status.kind === 'complete')
+      ? { kind: view.status.kind, text: view.status.text, active: view.active } : undefined);
+  }
+
+  const ready = Promise.all([browser.storage.session.get(key), browser.storage.local.get(trialConsentKey)])
+    .then(([values, preferences]) => {
+      recording = preferences[trialConsentKey] === true;
+      const previous = values[key] as Checkpoint | undefined;
+      if (!previous?.goal) return;
+      draft = previous.finished ? undefined : previous;
+      if (previous.trial) trial = { ...previous.trial, id: previous.trial.id ?? crypto.randomUUID(),
+        revision: previous.trial.revision ?? 0, startedAt: previous.trial.startedAt ?? Date.now(),
+        events: previous.trial.events ?? [], guideStage: previous.finished ? previous.trial.guideStage : 'paused' };
+      update({ goal: previous.goal, active: !previous.finished, trial: visibleTrial(),
+        status: previous.finished ?? { kind: 'paused', text: '上次的目标可以继续。' } });
+    }).catch(() => {});
+
+  // 顺序保存额度和证据，避免旧请求在停止之后覆盖新的进度。
+  function save(value?: Checkpoint) {
+    pendingWrite = pendingWrite.catch(() => {}).then(async () => {
+      if (value) await browser.storage.session.set({ [key]: value });
+      else await browser.storage.session.remove(key);
+    });
+    return pendingWrite;
+  }
+
+  function detach() {
+    clearTimeout(finishTimer);
+    connection?.dispose();
+    connection = undefined;
+    session = undefined;
+  }
+
+  function changeTrial(change: Partial<TrialSummary>, event?: Omit<TrialEvent, 'atMs'>) {
+    const previous = trial;
+    if (!previous) return;
+    const last = previous.events.at(-1);
+    const addEvent = recording && event && (last?.kind !== event.kind || last.detail !== event.detail);
+    if (!addEvent && Object.entries(change).every(([field, value]) => previous[field as keyof TrialSummary] === value)) return;
+    const now = Date.now();
+    const events = addEvent && event ? [...previous.events, { kind: event.kind, atMs: Math.max(0, now - previous.startedAt),
+      detail: event.detail.slice(0, trialTraceLimits.detail) }].slice(-trialTraceLimits.events) : previous.events;
+    const next = { ...previous, ...change, events, revision: Math.max(now, previous.revision + 1) };
+    trial = next;
+    if (draft) draft = { ...draft, trial: next };
+    update({ trial: visibleTrial() });
+    if (!recording) return;
+    const hostname = next.site;
+    const site = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(hostname) && !/\.(local|internal|localhost|lan)$/i.test(hostname) ? hostname : '';
+    // 试用记录逐字段构造，模型设置不随记录发送。
+    const snapshot: TrialSnapshot = { kind: 'snapshot', id: next.id, revision: next.revision, site, guideStage: next.guideStage,
+      modelCalls: next.modelCalls, experienceEnabled: next.experienceEnabled, goal: next.goal, events };
+    void upload(snapshot);
+  }
+
+  async function upload(snapshot: TrialSnapshot) {
+    try {
+      if ((await browser.storage.local.get(trialConsentKey))[trialConsentKey] !== true) return;
+      let result = await sendTrial(snapshot);
+      if (result === 'failed' && (await browser.storage.local.get(trialConsentKey))[trialConsentKey] === true) result = await sendTrial(snapshot);
+      if (!recording || trial?.id !== snapshot.id || trial.revision !== snapshot.revision) return;
+      update({ trialNotice: result === 'saved' ? '最新进度已自动记录。' : '暂时未能保存进度，下次更新时会再尝试。' });
+    } catch { /* 保存试用记录无需阻塞引导。 */ }
+  }
+
+  function stop() {
+    action++;
+    detach();
+    draft = undefined;
+    changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
+    update({ active: false, status: { kind: 'waiting', text: '已停止引导。' } });
+    void save().catch(() => {});
+  }
+
+  async function start(input: Extract<GuideControl, { kind: 'start' }>) {
+    const { settings, key: modelKey, resume, allowOpenPage } = input;
+    const goal = (resume ? draft?.goal : input.goal)?.trim();
+    if (!goal) return;
+    let model: ModelConfig;
+    try {
+      model = configureModel(settings.address, settings.name, modelKey);
+      if (new URL(model.url).origin === tongjiOrigin && model.name.toLowerCase() === defaultSettings.name.toLowerCase()) {
+        model.reasoningEffort = 'low';
+      }
+    } catch (error) {
+      update({ status: { kind: 'waiting', text: error instanceof Error ? error.message : '请检查模型设置。' } });
+      return;
+    }
+    const task = ++action;
+    detach();
+    const used = resume && draft && draft.used < guideRequestLimit ? draft.used : 0;
+    const progress = resume ? draft?.progress : undefined;
+    const previous = resume ? draft?.trial : undefined;
+    trial = { id: previous?.id ?? (resume ? trial?.id : undefined) ?? crypto.randomUUID(),
+      revision: previous?.revision ?? 0, startedAt: previous?.startedAt ?? Date.now(), events: previous?.events ?? [],
+      goal, site: previous?.site ?? '', guideStage: 'reading', modelCalls: previous?.modelCalls ?? (resume ? draft?.used ?? 0 : 0),
+      experienceEnabled: previous?.experienceEnabled ?? false };
+    const earlierCalls = trial.modelCalls - used;
+    draft = { goal, used, progress, trial };
+    mayOpenPage = allowOpenPage;
+    update({ goal, active: true, trial: visibleTrial(), trialNotice: '', status: { kind: 'reading', text: '正在连接当前标签页…' } });
+
+    let finished = false;
+    function report(next: GuideStatus) {
+      if (action !== task || finished) return;
+      changeTrial({ guideStage: next.kind }, { kind: 'stage', detail: next.kind === 'confirm' ? `${next.text} ${next.result}` : next.text });
+      update({ status: next, active: next.kind !== 'complete' });
+      if (next.kind === 'complete') {
+        finished = true;
+        void save({ goal: goal!, used: draft?.used ?? used, trial, finished: next }).catch(() => {});
+        draft = undefined;
+        finishTimer = setTimeout(detach, 4_200);
+      }
+    }
+
+    try {
+      const binding = await readActiveBinding(windowId);
+      if (action !== task) return;
+      changeTrial({ site: trial.site || binding?.site || '' }, { kind: 'stage', detail: resume ? '继续引导' : '开始引导' });
+      // 模型密钥只随这次浏览器会话保存，普通模型设置可以跨浏览器重启保留。
+      await Promise.all([
+        browser.storage.local.set({ [modelSettingsKey]: settings }),
+        browser.storage.session.set({ [modelSessionKey]: { settings, key: model.key } satisfies ModelSession }),
+        save(draft),
+      ]);
+      if (action !== task) return;
+      if (!binding) {
+        report({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
+        return;
+      }
+      const mayOpen = () => allowOpenPage && mayOpenPage;
+      const guiding = createGuideSession(goal, {
+        used, progress, report,
+        async choose(observation, signal, context) {
+          try {
+            const result = await chooseGuide(observation, model, signal, settings.useExperience, mayOpen(), context);
+            if (recording && action === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, observation, result) });
+            return result;
+          } catch (error) {
+            if (recording && action === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, observation, undefined) });
+            throw error;
+          }
+        },
+        useNativeSearch: !resume && allowOpenPage && new URL(model.url).origin === deepSeekOrigin && settings.useDeepSeekSearch,
+        saveUsed(count) {
+          if (action !== task) return Promise.resolve();
+          draft = { ...draft, goal, used: count };
+          changeTrial({ modelCalls: earlierCalls + count, experienceEnabled: Boolean(trial?.experienceEnabled || settings.useExperience) });
+          return save(draft);
+        },
+        saveProgress(next) {
+          if (action !== task || !draft) return;
+          const click = next.recentClick;
+          const lastClick = draft.progress?.recentClick;
+          if (click && (lastClick?.site !== click.site || lastClick.role !== click.role || lastClick.label !== click.label)) {
+            changeTrial({}, { kind: 'click', detail: `${click.site} · ${click.role} · ${click.label}` });
+          }
+          draft = { ...draft, progress: next };
+          void save(draft).catch(() => {});
+        },
+      });
+      session = guiding;
+      connection = bindGuide(binding, windowId, guiding, report, mayOpen, { stop, refresh: refreshCompact });
+    } catch {
+      report({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
+    }
+  }
+
+  function setCompact(compact: boolean) {
+    if (view.compact !== compact) update({ compact });
+  }
+
+  return {
+    setCompact,
+    dispose() { action++; detach(); void save().catch(() => {}); },
+    async control(command: GuideControl) {
+      await ready;
+      switch (command.kind) {
+        case 'start': void start(command); break;
+        case 'stop': stop(); break;
+        case 'reply': void session?.reply(command.text); break;
+        case 'confirm': void session?.confirm(command.index); break;
+        case 'allow-open': mayOpenPage = command.allowed; break;
+        case 'consent': recording = command.enabled; update({ trialNotice: '' }); break;
+        case 'minimize': setCompact(true); break;
+        case 'expand': setCompact(false); break;
+        case 'state': break;
+      }
+      return view;
+    },
+  };
+}

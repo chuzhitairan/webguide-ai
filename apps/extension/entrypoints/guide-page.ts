@@ -4,6 +4,8 @@ import { createObservation, describeClick } from '../src/page/snapshot.js';
 import { clipsOverflow, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
+import { createCompactGuide } from '../src/page/compact-guide.js';
+import { expandGuide } from '../src/guide/control-messages.js';
 import { guidePort } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageSignal } from '../src/guide/page-messages.js';
 import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
@@ -51,6 +53,12 @@ function connect(port: Port): () => void {
   let scrollHint: { id: number; element: Element; key: string } | 'any' | undefined;
   const events = new AbortController();
   const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
+  const compact = createCompactGuide(document, {
+    expand: () => { void browser.runtime.sendMessage({ type: expandGuide }).catch(() => {}); },
+    stop: () => notify('stop-guide'),
+  });
+  // 有引导连接时发一条轻量消息，让 MV3 后台在等待用户操作时继续持有任务。
+  const alive = setInterval(() => { try { notify('alive'); } catch { clearInterval(alive); } }, 20_000);
 
   function linkAddress(id: number) {
     const target = observation?.resolve(id);
@@ -79,6 +87,7 @@ function connect(port: Port): () => void {
     scrollHint = undefined;
     scrolled = false;
     renderer.clear();
+    compact.avoid();
   }
 
   function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden', click?: RecentClick) {
@@ -304,6 +313,7 @@ function connect(port: Port): () => void {
   }
 
   async function handle(command: PageCommand) {
+    if (command.kind === 'compact') { compact.show(command.state); return true; }
     if (command.kind === 'clear') {
       clear();
       return true;
@@ -358,6 +368,7 @@ function connect(port: Port): () => void {
         const target = await targetForDisplay(point.targetId, pointScopes(point), command.reveal);
         if (!target || (command.reveal && !command.proofs.every(proof => verifies(proof)))) return false;
         currentTarget = point.targetId;
+        compact.avoid(target.element);
         renderer.show(target.element, { title: '已找到', instruction: command.finish });
         // 会话已完成，单独监听最后一次点击，让网站照常处理这次操作。
         finishClick = new AbortController();
@@ -379,6 +390,7 @@ function connect(port: Port): () => void {
     scrollHint = undefined;
     scrolled = false;
     currentTarget = decision.targetId;
+    compact.avoid(target.element);
     renderer.show(target.element, { title: '下一步', instruction: decision.instruction });
     signature = summarize(observation.page().nodes);
     return true;
@@ -397,6 +409,8 @@ function connect(port: Port): () => void {
     stopWatch();
     events.abort();
     clearTimeout(checkTimer);
+    clearInterval(alive);
+    compact.show();
     clear();
   }
   port.onDisconnect.addListener(close);
