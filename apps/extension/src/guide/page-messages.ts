@@ -4,6 +4,10 @@ import type { CompactState } from './control-messages.js';
 
 export const guidePort = 'webguide-guide';
 export const compactGuideTag = 'webguide-compact';
+export const dockGuideTag = 'webguide-dock';
+export function isGuideUi(element: Element) {
+  return element.localName === compactGuideTag || element.localName === dockGuideTag;
+}
 
 export type PageCommand =
   | { kind: 'snapshot'; newRound: boolean }

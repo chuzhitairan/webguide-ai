@@ -1,4 +1,4 @@
-import { compactGuideTag } from '../guide/page-messages.js';
+import { isGuideUi } from '../guide/page-messages.js';
 
 type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';
 
@@ -20,7 +20,7 @@ export function watchPage(
   const userAction = (event: Event) => {
     if (!event.isTrusted) return;
     const path = event.composedPath();
-    if (path.some(node => node instanceof view.Element && node.localName === compactGuideTag)) return;
+    if (path.some(node => node instanceof view.Element && isGuideUi(node))) return;
     if (path.some(node => node instanceof view.Element && node.matches(actionable))) {
       notify(event.type === 'click' ? 'user-click' : 'user-action', path);
     }
@@ -42,8 +42,8 @@ export function watchPage(
   }
 
   function findShadowRoots(root: Document | ShadowRoot | Element) {
-    if (root instanceof view!.Element && root.shadowRoot && root.localName !== compactGuideTag) observe(root.shadowRoot);
-    for (const element of root.querySelectorAll('*')) if (element.shadowRoot && element.localName !== compactGuideTag) observe(element.shadowRoot);
+    if (root instanceof view!.Element && root.shadowRoot && !isGuideUi(root)) observe(root.shadowRoot);
+    for (const element of root.querySelectorAll('*')) if (element.shadowRoot && !isGuideUi(element)) observe(element.shadowRoot);
   }
   observe(document);
 

@@ -56,7 +56,8 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       bar.dataset.kind = state.kind;
       if (text.textContent !== labels[state.kind]) text.textContent = labels[state.kind];
       text.title = state.text;
-      expand.textContent = state.kind === 'asking' ? '补充' : state.kind === 'confirm' ? '去确认' : '展开';
+      expand.textContent = state.kind === 'asking' ? '补充' : state.kind === 'confirm' ? '去确认'
+        : state.kind === 'complete' ? '查看结果' : '展开';
       stop.hidden = !state.active;
     },
     avoid(target?: Element) {

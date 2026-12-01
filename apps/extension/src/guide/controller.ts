@@ -109,12 +109,14 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   }
 
   function stop() {
+    const used = draft?.used ?? 0;
     action++;
     detach();
     draft = undefined;
     changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
-    update({ active: false, status: { kind: 'waiting', text: '已停止引导。' } });
-    void save().catch(() => {});
+    const status: GuideStatus = { kind: 'waiting', text: '已停止引导。' };
+    update({ active: false, status });
+    void save(view.goal ? { goal: view.goal, trial, used, finished: status } : undefined).catch(() => {});
   }
 
   async function start(input: Extract<GuideControl, { kind: 'start' }>) {
@@ -154,7 +156,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         finished = true;
         void save({ goal: goal!, used: draft?.used ?? used, trial, finished: next }).catch(() => {});
         draft = undefined;
-        finishTimer = setTimeout(detach, 4_200);
+        finishTimer = setTimeout(detach, view.compact ? 8_000 : 4_200);
       }
     }
 
@@ -227,7 +229,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         case 'confirm': void session?.confirm(command.index); break;
         case 'allow-open': mayOpenPage = command.allowed; break;
         case 'consent': recording = command.enabled; update({ trialNotice: '' }); break;
-        case 'minimize': setCompact(true); break;
+        case 'minimize': case 'dismiss': setCompact(true); break;
         case 'expand': setCompact(false); break;
         case 'state': break;
       }

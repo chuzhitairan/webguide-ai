@@ -11,8 +11,9 @@ assert.equal(manifest.optional_host_permissions?.length ?? 0, 0);
 assert.equal(manifest.content_scripts?.length ?? 0, 0);
 assert.deepEqual(new Set(manifest.permissions), new Set(['sidePanel', 'activeTab', 'scripting', 'storage', 'webNavigation']));
 const scripts = (await readdir(production)).filter(name => name.endsWith('.js')).sort();
-assert.deepEqual(scripts, [manifest.background.service_worker, 'guide-page.js'].sort());
-for (const path of ['guide-page.js', 'assets/page-agent-style.css', manifest.side_panel.default_path, manifest.background.service_worker]) {
+assert.deepEqual(scripts, [manifest.background.service_worker, 'guide-page.js', 'dock-page.js'].sort());
+assert.deepEqual(manifest.web_accessible_resources?.flatMap(entry => entry.resources), ['dock.html']);
+for (const path of ['guide-page.js', 'dock-page.js', 'dock.html', 'assets/page-agent-style.css', manifest.side_panel.default_path, manifest.background.service_worker]) {
   await readFile(join(production, path));
 }
 
@@ -27,4 +28,4 @@ async function checkFolder(dir) {
   }
 }
 await checkFolder(production);
-console.log('生产包验证通过：侧栏、后台和高亮样式齐全。');
+console.log('生产包验证通过：网页卡片、原生侧栏、后台和高亮样式齐全。');

@@ -62,3 +62,13 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
 .trial-consent::backdrop { background: #182e3273; }
 .trial-consent h2 { margin: 0; font-size: 1.15rem; }
 .trial-consent .actions { margin-top: 12px; }
+.dock-panel { padding: 11px 13px; }
+.dock-panel .panel-heading { margin-bottom: 9px; }
+.dock-panel .task-form { background: transparent; border: 0; padding: 0; gap: 8px; }
+.dock-panel .dock-close { min-height: 28px; padding: 2px 7px; }
+.dock-panel .guide-state { margin: 7px 0; }
+.dock-panel .trial-record { margin-top: 8px; padding-top: 6px; }
+.dock-panel .current-goal { font-size: 1rem; line-height: 1.45; margin: 0 0 5px; overflow-wrap: anywhere; }
+.dock-panel .task-actions { margin-top: 6px; }
+button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+button.primary:enabled:hover { background: #124d3c; }
