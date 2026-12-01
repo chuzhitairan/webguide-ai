@@ -52,6 +52,8 @@ export interface RequirementProof {
   targetId?: number;
 }
 
+export type RecentClick = { site: string; role: string; label: string };
+
 export interface GuideRequest {
   goal: string;
   page: Observation;
@@ -60,6 +62,8 @@ export interface GuideRequest {
   previous?: { instruction: string; target?: Evidence };
   // 记录用户刚操作过的高亮指引文字。它可以跨页保留，不引用旧控件。
   recentAction?: string;
+  // 实际点击的控件可来自上一页。只带站点、角色和短标签。
+  recentClick?: RecentClick;
   feedback?: string;
   userAnswer?: string;
   // 空数组请模型提炼终点；已有条件沿用，也可校正指路与实际到达的区别。
@@ -337,17 +341,25 @@ function isPrevious(value: unknown): value is NonNullable<GuideRequest['previous
     && isText(value.instruction, 500, false) && (value.target === undefined || isEvidence(value.target));
 }
 
+function isRecentClick(value: unknown): boolean {
+  return isRecord(value) && hasOnlyKeys(value, ['site', 'role', 'label'])
+    && isText(value.site, 255, false) && /^[^/?#@\s]+$/.test(value.site)
+    && isText(value.role, 40, false) && isText(value.label, 120, false);
+}
+
 // 严格限制发送给上游的证据字段和长度，拒绝附带完整地址、页面源码等额外数据。
 export function isGuideRequest(value: unknown): value is GuideRequest {
   if (!isRecord(value) || !isText(value.goal, 500, false)) return false;
   const { requirements } = value;
   if (requirements !== undefined && (!isRequirementList(requirements)
     || (requirements.length && !coversGoal(value.goal, requirements)))) return false;
-  return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'recentAction', 'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
+  return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'recentAction', 'recentClick',
+    'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
     && isObservation(value.page) && typeof value.finishOnly === 'boolean'
     && Array.isArray(value.reads) && value.reads.length <= 9 && value.reads.every(isReadResult)
     && (value.previous === undefined || isPrevious(value.previous))
     && (value.recentAction === undefined || isText(value.recentAction, 500, false))
+    && (value.recentClick === undefined || isRecentClick(value.recentClick))
     && (value.feedback === undefined || isText(value.feedback, 500))
     && (value.userAnswer === undefined || isText(value.userAnswer, 500))
     && (value.reviewRequirements === undefined

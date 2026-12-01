@@ -41,6 +41,37 @@ describe('模型服务配置', () => {
 });
 
 describe('模型请求', () => {
+  it('在本轮证据中指出点击名称出现的位置，省略隐藏节点和部分名称', async () => {
+    const controller = new AbortController();
+    const goal = '打开我选的工作区设置';
+    const request: GuideRequest = {
+      goal, finishOnly: false, recentClick: { site: 'example.test', role: 'link', label: 'Beta 7 [邮箱]' },
+      requirements: [{ quote: goal, result: '已打开所选工作区设置', source: 'arrival' }],
+      page: { site: 'example.test', title: '工作区设置', truncated: false, nodes: [
+        { id: 1, role: 'status', label: '当前工作区：Ｂｅｔａ ７', viewport: true, available: true },
+        { id: 2, role: 'status', label: '当前工作区：Beta 70', viewport: true, available: true },
+        { id: 3, role: 'text', label: 'Beta 7', viewport: false, available: true },
+        { id: 4, role: 'link', label: '选择 Beta 7', viewport: true, available: true },
+      ] },
+      reads: [{ query: { type: 'search', query: 'Beta' }, status: 'ok', truncated: false, nodes: [
+        { id: 1, role: 'status', label: '当前工作区：Ｂｅｔａ ７', viewport: true, available: true },
+        { id: 5, role: 'text', label: '也可查看 Beta 7 的使用说明。', viewport: true, available: true },
+      ] }],
+    };
+    const payloads: { clickLabelMatches?: number[] }[] = [];
+    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+      name: 'practice-model', key: 'test-only-model-key' }, async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      payloads.push(JSON.parse(messages[2].content));
+      return Response.json({ choices: [{ message: { content: '{"kind":"wait","instruction":"正在核对。"}' } }] });
+    });
+
+    await decide(request, controller.signal);
+    await decide({ ...request, requirements: [] }, controller.signal);
+    await decide({ ...request, recentClick: { ...request.recentClick!, label: 'Gamma' } }, controller.signal);
+    expect(payloads.map(payload => payload.clickLabelMatches)).toEqual([[1, 5], [1, 5], undefined]);
+  });
+
   it.each([undefined, 'none'])('独立传递页面证据、取消信号和可选推理强度 (%s)', async reasoningEffort => {
     const input: GuideRequest = {
       goal: '找到设置',

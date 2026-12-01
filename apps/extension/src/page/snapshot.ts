@@ -1,4 +1,4 @@
-import type { Evidence, Observation, ReadQuery, ReadResult } from '../../../api/src/guide-protocol.js';
+import type { Evidence, Observation, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
 
 const pageLimit = 40;
@@ -19,6 +19,7 @@ const observedRoles = new Set([
 ]);
 const entryRoles = new Set(['listitem', 'row']);
 const objectRoles = new Set([...entryRoles, 'treeitem', 'option']);
+const clickRoles = new Set(['link', 'button', 'option', 'menuitem', 'menuitemradio', 'radio', 'tab', 'treeitem', 'row']);
 
 const nativeRoles: Record<string, string> = {
   article: 'article', aside: 'complementary', button: 'button', dialog: 'dialog', footer: 'contentinfo', form: 'form', header: 'banner',
@@ -120,7 +121,8 @@ function ariaState(value: string | null): boolean | undefined {
 }
 
 function standaloneText(element: Element): boolean {
-  if (element.childElementCount || !element.matches('div, p, span')) return false;
+  // 一段正文可能把对象名加粗，或把切换入口放进同一句。保留整句与上下文。
+  if (element.localName !== 'p' && (element.childElementCount || !element.matches('div, span') || element.closest('p'))) return false;
   for (let node = pageParent(element); node; node = pageParent(node)) {
     if (node.localName === 'label' && (node as HTMLLabelElement).control) return false;
     const role = semanticRole(node);
@@ -204,6 +206,19 @@ function matchesSearch(keyword: string): (label: string) => boolean {
   const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u');
   return label => pattern.test(label.toLowerCase());
+}
+
+// 从真实点击路径找最近的控件。跨页保留名称，不保留地址、表单输入或旧编号。
+export function describeClick(path: EventTarget[], document: Document): RecentClick | undefined {
+  for (const target of path) {
+    if (!(target instanceof Element)) continue;
+    const role = semanticRole(target);
+    if (!role || !clickRoles.has(role) || !isVisibleTarget(target, document) || !isEnabledTarget(target)) continue;
+    const label = controlLabel(target).replace(/https?:\/\/\S+/gi, '[地址]')
+      .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+/gu, '[邮箱]').slice(0, 120);
+    if (label) return { site: document.location.hostname, role, label };
+    return;
+  }
 }
 
 // 实例归属一轮。首读与补看使用同一组编号，失效的编号不能指向后来复用的节点。
@@ -311,7 +326,8 @@ export function createObservation(document: Document, focus?: Element): {
       // 列表条目用于定向搜索和关联，不额外占用普通页面地图的条数。
       const role = semanticRole(element);
       if (!keyword && (role === 'listitem' || (element.localName === 'tr' && !element.hasAttribute('role')))) continue;
-      const candidate = describe(element, document, Boolean(keyword));
+      // 首读和区域补看带上正文段落。普通 div、span 文字仍由关键词补看。
+      const candidate = describe(element, document, Boolean(keyword) || element.localName === 'p');
       if (!candidate) continue;
       const { label, viewport } = candidate.details;
       if (!heading && element.localName === 'h1') heading = label;

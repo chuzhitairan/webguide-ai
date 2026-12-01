@@ -1,5 +1,5 @@
 import { acceptsRequirements, parseModelDecision } from './guide-protocol.js';
-import type { Decision, EvidenceCheck, GuideRequest, ReadQuery } from './guide-protocol.js';
+import type { Decision, Evidence, EvidenceCheck, GuideRequest, ReadQuery } from './guide-protocol.js';
 import type { ExperienceCatalog, ExperienceEntry } from './experience.js';
 import type { VerifiedDestination } from './experience-catalog.js';
 import { readDeepSeekSources } from './deepseek-search.js';
@@ -50,6 +50,7 @@ const instruction = [
   '用户明确要自行选择、且未点名某个选项时，可高亮整组选项。用户选完后，以目的页面当前显示的对象核对进展。有证据显示已经切换到所选对象时，不要把用户原话里的「另一个」重新解释为相对当前对象。',
   '当前页面和本轮补看结果的编号才是有效引用。previous 仅用于复核旧提示。页面未读到的内容可能在视口外或未渲染。',
   'recentAction 记录用户刚操作过的高亮指引，可能来自上一页。先用当前页面核对该步骤的结果。页面已显示所需对象被选中或步骤已经完成时，沿原目标找下一步，不要重复要求该操作。recentAction 本身不能证明状态变化或任务完成。',
+  'recentClick 是最新实际点击，优先用它理解用户已经做了什么。例如刚在选择页点了「Beta [邮箱]」，当前设置页显示「当前工作区：Beta」，可根据当前页核对 Beta 的设置是否已打开。比较可辨认的名称，忽略占位符；只看到点击记录或页面标题时仍需补看。',
   '用户点名的入口、区域或选项在当前证据里缺失时，优先用补看搜索该名称或简短别名。若建议走间接入口，请用当前证据说明它与目标的关系。',
   '按编号找列表项时，搜索短标识（如 #42 或 ORD-17）。若结果包含条目和链接，链接的 object 对应所属条目的 id。用这个关系核对链接属于哪一项。',
   '只输出一个 JSON 对象，以下是允许的决定及示例：',
@@ -87,7 +88,7 @@ const completionInstructions = [
   'requirements 为空时，同一回复列出 1 到 5 个独立的最终结果。每项写 start、result、source。首项 start 为 null；从第二项起，start 是它在 goal 中独一无二的原文开头，例如「把主题切换到深色」。程序从这些分界切出完整原话。一项可以跨多个分句。',
   '先从用户原话确定终点，再看当前页面。只要求指出按钮或菜单入口用 point。用户要求实际打开、进入或到达界面时用 arrival，哪怕目前只能看见入口。设置生效或出现业务结果用 page。网页之外需用户确认用 user。',
   '同一个「账户设置」链接，对「找到账户设置入口」可用 point；对「请带我打开账户设置」先用 highlight 指路，实际界面可核对后再按 arrival 收尾。补看时也保留这项条件。',
-  '例如「打开团队成员列表，只看管理员，筛选生效就行」是一项 page，result 写「团队成员列表已筛为仅管理员」。打开列表是路径，「生效」是同一个结果。只有结果各自需要核对时才拆开，例如「确认网页导出成功并且电脑上已经有文件」是 page 和 user 两项。',
+  '只有结果各自需要核对时才拆开。例如「打开团队成员列表，只看管理员」是一项 page，核对筛选生效。「让我选一个工作区，停在它的设置页」是一项 arrival，核对设置界面和它显示的当前工作区。若还要求设置生效或下载到电脑，才分别核对独立结果。',
   'requirements 已有值时沿用，按从 0 开始的顺序引用。发现先前把明确要求到达的结果写成了 point，可改为 arrival，返回完整列表，其他条件保留已有 quote、result 和 source。reviewRequirements 为 true 时，还可合并相邻且描述同一结果的 page 条件，返回完整列表和按新顺序写的 proofs。各自验收的结果保留。',
   '如果当前控件正是用户要找的入口，直接用 kind: point 表示「指到这里就完成此项」，只报一次 targetId。有同名入口时补看并给 scopeId。只有一项时可以省略 index，多项时写这项 point 条件的下标。程序构造这项的核对依据。',
   '{"kind":"point","targetId":2,"scopeId":5,"requirements":[{"start":null,"result":"找到这个图层的导出按钮","source":"point"}]}',
@@ -96,13 +97,52 @@ const completionInstructions = [
   '{"kind":"keep","requirements":[{"start":null,"result":"账户设置已打开","source":"arrival"}],"proofs":[{"index":0,"checks":[{"id":8,"field":"label","equals":"Account settings"},{"id":9,"field":"label","equals":"Save preferences"}]}]}',
   'point 要证明的是被指的控件能让用户到达所需设置或操作。先从目标判断控件要做什么，再比较同区候选的具体动作名称、展开状态及关联对象。标题、区域名和同主题的展开控件只说明位置；当旁边另有明确执行所需动作的控件时，指向后者。动作归属不清时先补看，不凭同名收尾。',
   '找到的名称若无法确定所属对象，先用 search 比较视口内外的同名候选，通过 inspect 看所属区域。能确定入口时可用 point 指定屏外控件。',
-  'page 要核对当前已生效的状态。控件在关闭时只显示当前值的摘要，若它明确声明了同一功能的当前选择，可用这条摘要证明设置生效。菜单里只出现一个可选名称或页面只出现相关文字时，还要找已勾选、已选中、应用后摘要等证据。空列表与筛选是否已应用是两回事。',
+  'page 要核对当前已生效的状态，例如已勾选、已选中或收起控件显示的当前值。若正文明确声明了当前对象或生效结果，在同一条证明里引用整句和其所属的目标界面标题或区域。选项、帮助文字和举例不能证明当前结果。',
 ].join('\n');
+
+const clickReviewInstruction = [
+  '若出现 clickLabelMatches，先核对这些编号的页面文字是否明确显示用户刚点击的对象是当前对象。',
+  '若明确显示是当前对象，先核验用户的终点，不重复这次选择。如果目标已到，回复 keep 并引用当前对象、目标标题和可操作正文。',
+  '仅在列表、建议、其他选项或帮助文字中同名时，继续核对当前对象。',
+  '用户可能在等待指引时自行做了中间步骤。已点选且当前页面明确显示所选对象时，选择阶段已结束。',
+  '不要为了补上之前没给出的引导而重新开始选择。先根据当前页面核对剩余要求。',
+  '这是实际点击之后的当前页面。先比较点击的选项和页面实际显示的当前对象，再判断是否还要切换。',
+].join('\n');
+
+function comparableLabel(label: string): string {
+  return label.normalize('NFKC').replace(/\[(?:邮箱|地址)\]/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+}
+
+function findClickLabelMatches(click: GuideRequest['recentClick'], page: GuideRequest['page'],
+  reads: GuideRequest['reads']): number[] | undefined {
+  if (!click) return;
+  const name = comparableLabel(click.label);
+  if (name.length < 2) return;
+
+  // 当前轮中的同名文字只是候选线索，列表和帮助文案可能提到同一个名字。
+  const nodes = new Map<number, Evidence>();
+  for (const node of page.nodes) nodes.set(node.id, node);
+  for (const read of reads) for (const node of read.nodes) nodes.set(node.id, node);
+  const matches: number[] = [];
+  for (const node of nodes.values()) {
+    if (!node.viewport || !node.available) continue;
+    const mayShowCurrent = node.selected || node.checked
+      || ['text', 'heading', 'status', 'button', 'combobox'].includes(node.role);
+    if (!mayShowCurrent || !(' ' + comparableLabel(node.label) + ' ').includes(' ' + name + ' ')) continue;
+    matches.push(node.id);
+    if (matches.length === 4) break;
+  }
+  return matches.length ? matches : undefined;
+}
 
 export function createModelGuide(config: ModelConfig, request: typeof fetch = fetch,
   onWebSources?: (sources: VerifiedDestination[]) => void): GuideService['decide'] {
-  return async ({ goal, userAnswer, finishOnly, page, reads, previous, recentAction, feedback, requirements, reviewRequirements }, signal,
+  return async ({ goal, userAnswer, finishOnly, page, reads, previous, recentAction, recentClick, feedback, requirements, reviewRequirements }, signal,
     experience = [], destinations = [], allowPageLinks = false) => {
+    const reviewClick = requirements && (!requirements.length
+      || requirements.some(item => item.source === 'arrival' || item.source === 'page'));
+    const clickLabelMatches = reviewClick ? findClickLabelMatches(recentClick, page, reads) : undefined;
     let response: Response;
     try {
       response = await request(config.url, {
@@ -116,11 +156,12 @@ export function createModelGuide(config: ModelConfig, request: typeof fetch = fe
           messages: [
             { role: 'system', content: instruction + '\n' + (requirements ? completionInstructions : legacyCompletion)
               + (allowPageLinks ? '\n' + openPageInstruction : '')
-              + (onWebSources ? '\n' + nativeSearchInstruction : '') },
+              + (onWebSources ? '\n' + nativeSearchInstruction : '')
+              + (clickLabelMatches ? '\n' + clickReviewInstruction : '') },
             { role: 'user', content: JSON.stringify({ goal, userAnswer, finishOnly, requirements, reviewRequirements }) },
-            { role: 'user', content: JSON.stringify({ page, reads, previous, recentAction, feedback,
+            { role: 'user', content: JSON.stringify({ page, reads, previous, recentAction, recentClick, feedback,
               ...(destinations.length ? { destinations: destinations.map(({ id, title, url, snippet }) => ({ id, title, url, snippet })) } : {}),
-              experience: experience.map(({ goal, when, advice, check }) => ({ goal, when, advice, check })) }) },
+              experience: experience.map(({ goal, when, advice, check }) => ({ goal, when, advice, check })), clickLabelMatches }) },
           ],
           // DeepSeek 的内置工具使用文本模式。关闭思考启用基础搜索。
           ...(onWebSources ? { tools: [{ type: 'deepseek_web_search' }], thinking: { type: 'disabled' },

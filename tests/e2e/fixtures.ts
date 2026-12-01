@@ -31,9 +31,10 @@ export async function mockModel(panel: Page, key: string,
       // 只替代模型的 HTTPS 接口，浏览器照常拼消息、发送和验证回复。
       const { messages } = request.postDataJSON();
       const focus = JSON.parse(messages[1].content);
-      const { page, reads, previous, feedback, recentAction, destinations = [] } = JSON.parse(messages[2].content);
+      const { page, reads, previous, feedback, recentAction, recentClick, destinations = [] } = JSON.parse(messages[2].content);
       const result = await decide({ ...focus, page, reads, previous, feedback,
-        ...(recentAction === undefined ? {} : { recentAction }) }, controller.signal, destinations);
+        ...(recentAction === undefined ? {} : { recentAction }),
+        ...(recentClick === undefined ? {} : { recentClick }) }, controller.signal, destinations);
       if (controller.signal.aborted) return;
       await route.fulfill({ json: { choices: [{ message: { content: JSON.stringify(result) } }] } });
       report?.('replied');

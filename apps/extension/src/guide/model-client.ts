@@ -38,6 +38,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
   if (!isGuideRequest(input)) throw new Error('当前页面信息的格式无法用于引导，可以重新试一次。');
   const started = performance.now();
   let value: unknown;
+  let headersMs: number | undefined;
   const timeout = AbortSignal.timeout(requestTimeoutMs);
   const requestSignal = AbortSignal.any([signal, timeout]);
   const siteExperience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
@@ -58,9 +59,15 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     ? [...userDestinations(input), ...searched, ...catalogDestinations.filter(entry => !foundUrls.has(entry.url))]
     : [];
   let webSources: VerifiedDestination[] | undefined;
+  const timing = () => ({ elapsedMs: Math.round(performance.now() - started),
+    ...(headersMs === undefined ? {} : { headersMs }) });
   try {
     // 页面脚本只提供观察。模型密钥和网络请求都留在扩展侧栏。
-    const decide = createModelGuide(model, fetch, maySearch ? sources => { webSources = sources; } : undefined);
+    const decide = createModelGuide(model, async (url, init) => {
+      const response = await fetch(url, init);
+      headersMs = Math.round(performance.now() - started);
+      return response;
+    }, maySearch ? sources => { webSources = sources; } : undefined);
     value = await decide(input, requestSignal, siteExperience, destinations, allowOpenPage);
     requestSignal.throwIfAborted();
   } catch (error) {
@@ -70,13 +77,13 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       const reason: unknown = requestSignal.reason;
       const outcome = requestExpired ? 'request-deadline'
         : reason instanceof DOMException && reason.name === 'TimeoutError' ? 'round-deadline' : 'guide-interrupted';
-      console.debug('[guide]', { outcome, elapsedMs: Math.round(performance.now() - started) });
+      console.debug('[guide]', { outcome, ...timing() });
       if (requestExpired) throw new Error('等待模型响应超时，可以重试。');
       requestSignal.throwIfAborted();
     }
     if (!(error instanceof ModelRequestError)) throw error;
     const failure = error.failure;
-    console.debug('[guide]', { ...failure, elapsedMs: Math.round(performance.now() - started) });
+    console.debug('[guide]', { ...failure, ...timing() });
     if (failure.outcome === 'model-connection') throw new Error('无法连接模型服务。请检查网络和模型 API 地址。');
     if (failure.outcome === 'model-http') {
       if (failure.upstreamStatus === 401 || failure.upstreamStatus === 403) {
@@ -90,7 +97,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
   if (webSources) return { kind: 'webSources', results: webSources } as const;
   const decision = validateDecision(value, input, destinations, allowOpenPage);
   if (!decision) {
-    console.debug('[guide]', { outcome: 'decision-rejected', elapsedMs: Math.round(performance.now() - started) });
+    console.debug('[guide]', { outcome: 'decision-rejected', ...timing() });
     throw new RejectedGuideDecision();
   }
   return decision;

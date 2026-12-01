@@ -1,4 +1,5 @@
 import { expect, mockModel, test } from './fixtures.js';
+import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
 
 test('浏览器超时并重试失败后，可以沿原目标重新观察并完成', async ({ extension: { panel, activate } }) => {
@@ -545,6 +546,59 @@ test('网页报告导出成功后，由用户单独确认已经下载', async ({
   }
 });
 
+for (const outcome of ['到达新页面', '跳转取消后恢复原页面'] as const) {
+  test(`浏览器等待导航响应时先暂停观察，${outcome}`, async ({ extension: { panel } }) => {
+    const origin = 'https://workspace.example';
+    const list = origin + '/home';
+    const destination = origin + '/settings';
+    const token = 'webguide-test-token-000000';
+    const canceled = outcome === '跳转取消后恢复原页面';
+    const oldPageHint = '仍在原页面，请重新打开设置。';
+    const calls: { title: string; waiting: boolean }[] = [];
+    let waiting = false;
+    const closeMock = await mockModel(panel, token, async input => {
+      calls.push({ title: input.page.title, waiting });
+      if (calls.length === 1) {
+        const entry = input.page.nodes.find(node => node.role === 'link' && node.label === 'Open settings')!;
+        return { kind: 'highlight', targetId: entry.id, instruction: '打开设置。',
+          requirements: [{ start: null, result: '已打开设置', source: 'arrival' }] };
+      }
+      if (input.page.title === 'Home') return { kind: 'message', instruction: oldPageHint };
+      const checks = input.page.nodes.filter(node => ['Settings', 'Save'].includes(node.label))
+        .map(({ id, label }) => ({ id, field: 'label', equals: label }));
+      return { kind: 'keep', proofs: [{ index: 0, checks }] };
+    });
+    try {
+      const context = panel.context();
+      await context.route(list, route => route.fulfill({ contentType: 'text/html',
+        body: `<main><h1>Home</h1><a href="${destination}">Open settings</a></main>` }));
+      await context.route(destination, async route => {
+        waiting = true;
+        // 让导航保持未提交，时间超过扩展的点击合并窗口。
+        await new Promise(resolve => setTimeout(resolve, 750));
+        waiting = false;
+        await route.fulfill(canceled ? { status: 204 } : {
+          contentType: 'text/html', body: '<main><h1>Settings</h1><button>Save</button></main>',
+        });
+      });
+      const site = await context.newPage();
+      await site.goto(list);
+      await site.bringToFront();
+      await panel.getByLabel('我想做什么').fill('带我打开设置');
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+      const link = site.getByRole('link', { name: 'Open settings' });
+      await expect(link).toHaveClass(/driver-active-element/);
+      await link.click();
+      await expect(panel.getByRole('status')).toHaveText(canceled ? oldPageHint : '已完成。已打开设置。');
+      await expect(site).toHaveURL(canceled ? list : destination);
+      expect(calls).toEqual([{ title: 'Home', waiting: false }, { title: canceled ? 'Home' : 'Settings', waiting: false }]);
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
 test('打开侧栏后可以直接引导当前网页，无需先点工具栏授权', async ({ extension: { panel } }) => {
   const url = 'http://workspace.example/toolbar';
   const token = 'webguide-test-token-000000';
@@ -810,6 +864,134 @@ test('选择高亮区域里的选项后，整页跳转保留操作线索并用�
     await closeMock();
   }
 });
+
+test('选择尚未高亮的选项，换页和手动续跑仍保留实际点击的线索', async ({ extension: { panel } }) => {
+  const start = 'https://workspace.example/start';
+  const chooser = 'https://identity.example/chooser';
+  const settings = 'https://workspace.example/settings?ticket=example-only';
+  const token = 'webguide-test-token-000000';
+  const goal = '打开我选的工作区设置';
+  const clicks: unknown[] = [];
+  let serviceAvailable = false;
+  const closeMock = await mockModel(panel, token, async input => {
+    const switcher = input.page.nodes.find(node => node.label === 'Switch workspace');
+    if (switcher) return { kind: 'highlight', targetId: switcher.id, instruction: '打开工作区列表。' };
+    if (input.page.site === 'identity.example') {
+      return { kind: 'blocked', instruction: '暂时无法标出选择列表。',
+        requirements: [{ start: null, result: '已打开所选工作区的设置', source: 'arrival' }] };
+    }
+    clicks.push(input.recentClick);
+    if (!serviceAvailable) throw new ModelRequestError({ outcome: 'model-http', upstreamStatus: 503 });
+    if (input.recentClick?.label !== 'Workspace B [邮箱]' || input.recentAction) {
+      return { kind: 'blocked', instruction: '请再次选择工作区。' };
+    }
+    const checks = input.page.nodes.filter(node => ['Workspace B settings', 'Save'].includes(node.label))
+      .map(({ id, label }) => ({ id, field: 'label', equals: label }));
+    return { kind: 'keep', proofs: [{ index: 0, checks }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(start, route => route.fulfill({ contentType: 'text/html', body:
+      '<main><h1>Current workspace</h1><a href="' + chooser + '">Switch workspace</a></main>' }));
+    await context.route(chooser, route => route.fulfill({ contentType: 'text/html', body:
+      '<main><h1>Choose workspace</h1><ul><li><a href="' + settings
+      + '"><span>Workspace B workspace-b@example.test</span></a></li></ul></main>' }));
+    await context.route(settings, route => route.fulfill({ contentType: 'text/html',
+      body: '<main><h1>Workspace B settings</h1><button>Save</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(start);
+    await site.bringToFront();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    const switcher = site.getByRole('link', { name: 'Switch workspace' });
+    await expect(switcher).toHaveClass(/driver-active-element/);
+    await switcher.click();
+    await expect(site).toHaveURL(chooser);
+    await expect(panel.getByRole('status')).toHaveText('暂时无法标出选择列表。');
+    await expect(site.locator('.driver-active-element')).toHaveCount(0);
+    await site.locator('a span').click();
+    await expect(site).toHaveURL(settings);
+    await expect(panel.getByRole('status')).toHaveText('暂时没有取得模型指引，可以重试。');
+    serviceAvailable = true;
+    await panel.getByRole('button', { name: '继续引导' }).click();
+    await expect(panel.getByRole('status')).toHaveText('已完成。已打开所选工作区的设置。');
+    expect(clicks).toEqual(Array.from({ length: 3 }, () =>
+      ({ site: 'identity.example', role: 'link', label: 'Workspace B [邮箱]' })));
+  } finally {
+    await closeMock();
+  }
+});
+
+for (const scenario of ['重复指引', '只返回部分证明', '当前对象不符'] as const) {
+  test(`打开所选工作区后核对正文里的对象（${scenario}）`, async ({ extension: { panel } }) => {
+    const matchesChoice = scenario !== '当前对象不符';
+    const chooser = 'https://identity.example/chooser';
+    const settings = 'https://workspace.example/settings';
+    const token = 'webguide-test-token-000000';
+    const goal = '打开工作区设置，停在我选的工作区';
+    const requests: GuideRequest[] = [];
+    const currentWorkspace = matchesChoice ? 'Workspace B' : 'Workspace A';
+    const closeMock = await mockModel(panel, token, async input => {
+      const { nodes } = input.page;
+      const list = nodes.find(node => node.role === 'main');
+      if (input.page.site === 'identity.example') return { kind: 'highlight', targetId: list?.id,
+        instruction: '请选择工作区。', requirements: [
+          { start: null, result: '已打开工作区设置', source: 'arrival' },
+          { start: '停在我选的工作区', result: '已切到所选工作区', source: 'page' },
+        ] };
+      requests.push(input);
+      const title = nodes.find(node => node.role === 'heading' && node.label === 'Workspace settings')!;
+      const save = nodes.find(node => node.label === 'Save preferences')!;
+      const switcher = nodes.find(node => node.label === 'Switch workspace')!;
+      const checkLabel = ({ id, label }: typeof title) => ({ id, field: 'label', equals: label });
+      const highlight = { kind: 'highlight', targetId: switcher.id, instruction: '请切换工作区。' };
+      if (!input.feedback?.includes('待核对下标 1')) return {
+        ...(scenario === '只返回部分证明' ? { kind: 'keep' } : highlight),
+        proofs: [{ index: 0, checks: [checkLabel(title), checkLabel(save)] }],
+      };
+      // 错配时把另一面板里的同名示例提交为反例，页面必须拒绝这份证明。
+      const current = nodes.find(node => node.role === 'text' && node.label.startsWith(
+        matchesChoice ? 'Current workspace: Workspace B' : 'Example workspace: Workspace B'))!;
+      return { ...(matchesChoice ? { kind: 'keep' } : highlight),
+        proofs: [{ index: 1, checks: [checkLabel(title), checkLabel(current)] }] };
+    });
+    try {
+      const context = panel.context();
+      await context.route(chooser, route => route.fulfill({ contentType: 'text/html', body:
+        `<main><h1>Choose a workspace</h1><a href="${settings}">Workspace B</a></main>` }));
+      await context.route(settings, route => route.fulfill({ contentType: 'text/html', body: `
+        <main><h1>Workspace settings</h1>
+          <p>Current workspace: <strong>${currentWorkspace}</strong>. <a href="${chooser}">Switch workspace</a></p>
+          <button>Save preferences</button>
+        </main><aside aria-label="Help"><h2>Help</h2><p>Example workspace: <strong>Workspace B</strong>.</p></aside>` }));
+      const site = await context.newPage();
+      await site.goto(chooser);
+      await site.bringToFront();
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+      await expect(panel.getByRole('status')).toHaveText('请选择工作区。');
+      await site.getByRole('link', { name: 'Workspace B' }).click();
+      await expect(site).toHaveURL(settings);
+      if (matchesChoice) {
+        await expect(panel.getByRole('status')).toHaveText('已完成。已打开工作区设置，已切到所选工作区。');
+        await expect(site.locator('.driver-active-element')).toHaveCount(0);
+      } else {
+        await expect(panel.getByRole('status')).toHaveText('请切换工作区。');
+        await expect(site.getByRole('link', { name: 'Switch workspace' })).toHaveClass(/driver-active-element/);
+      }
+      expect(requests).toHaveLength(2);
+      expect(requests[0].page.nodes).toContainEqual(expect.objectContaining({
+        role: 'text', label: expect.stringMatching(new RegExp(`^Current workspace: ${currentWorkspace}\\s*\\. Switch workspace$`)),
+      }));
+      expect(requests[1]).toMatchObject({ recentClick: { role: 'link', label: 'Workspace B' },
+        feedback: expect.stringContaining('当前已通过下标 0，待核对下标 1') });
+    } finally {
+      await closeMock();
+    }
+  });
+}
 
 test('从 Google 首页跨域直达表单，自动接续并核对当前账号', async ({ extension: { panel } }) => {
   const home = 'https://www.google.com/';
