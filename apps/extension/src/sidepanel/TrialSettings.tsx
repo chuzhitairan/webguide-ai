@@ -43,7 +43,7 @@ export function TrialSettings({ enabled, firstUse, notice, onChange }: {
     }}>
       <h2 id="trial-consent-title">分享试用记录</h2>
       <p>开启后，WebGuide AI 会把你的任务原文、站点和页面标题、模型看到的部分控件名称、引导决定与提示、点击的控件和耗时发给项目组，用于分析卡点和整理导航经验。</p>
-      <p>这些记录可能包含你输入的任务文字或网页显示的名称。模型密钥、Cookie、表单输入值和网页截图留在本机的原使用流程里。你可随时在「组内试用」关闭。</p>
+      <p>这些记录可能包含你输入的任务文字或网页显示的名称。试用记录不包含模型 API 密钥、网站 Cookie、表单输入值或网页截图。你可随时在「组内试用」关闭。</p>
       <label className="checkbox"><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} />
         我同意自动分享上述试用记录
       </label>
