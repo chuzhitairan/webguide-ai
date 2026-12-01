@@ -60,8 +60,9 @@ export async function mockModel(panel: Page, key: string,
   };
 }
 
-export const test = base.extend<{ extension: { panel: Page; activate(site: Page): Promise<void> } }>({
-  extension: async ({}, use, testInfo) => {
+export const test = base.extend<{ showTrialConsent: boolean; extension: { panel: Page; activate(site: Page): Promise<void> } }>({
+  showTrialConsent: [false, { option: true }],
+  extension: async ({ showTrialConsent }, use, testInfo) => {
     const root = resolve(testInfo.outputDir);
     await mkdir(root, { recursive: true });
     const profile = await mkdtemp(resolve(root, 'chromium-'));
@@ -79,6 +80,7 @@ export const test = base.extend<{ extension: { panel: Page; activate(site: Page)
         const extensionId = new URL(worker.url()).hostname;
         const panel = context.pages()[0] ?? await context.newPage();
         await panel.goto('chrome-extension://' + extensionId + '/sidepanel.html');
+        if (!showTrialConsent) await panel.getByRole('button', { name: '暂不开启' }).click();
         let debuggingBrowser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
         try {
           await use({

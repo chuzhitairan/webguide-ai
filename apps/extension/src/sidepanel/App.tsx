@@ -4,14 +4,18 @@ import { browser } from 'wxt/browser';
 import { configureModel } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
 import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
-import type { TrialSummary } from '../../../api/src/trial-record.js';
+import { trialTraceLimits } from '../../../api/src/trial-record.js';
+import type { TrialEvent, TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from '../guide/browser-link.js';
 import { chooseGuide } from '../guide/model-client.js';
 import { createGuideSession, guideRequestLimit } from '../guide/session.js';
 import type { GuideProgress, GuideStatus } from '../guide/session.js';
+import { describeModelStep, trialConsentKey, trialProgressMessage } from '../guide/trial-client.js';
 import { TrialFeedback } from './TrialFeedback.js';
+import { TrialSettings } from './TrialSettings.js';
 
-type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary };
+type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
+type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun> };
 const checkpointKey = (windowId: number) => 'guide-draft:' + windowId;
 const modelSessionKey = 'webguide-model-session';
 const modelSettingsKey = 'webguide-model-settings';
@@ -31,8 +35,13 @@ export function App() {
   const [answer, setAnswer] = useState('');
   const [status, setStatus] = useState<GuideStatus>(initialStatus);
   const [canContinue, setCanContinue] = useState(false);
-  const [trial, setTrial] = useState<TrialSummary>();
-  const [reportTrial, setReportTrial] = useState<TrialSummary>();
+  const [trial, setTrial] = useState<TrialRun>();
+  const trialRun = useRef<TrialRun | undefined>(undefined);
+  const [reportTrial, setReportTrial] = useState<TrialRun>();
+  const [trialConsent, setTrialConsent] = useState<boolean>();
+  const [askTrialConsent, setAskTrialConsent] = useState(false);
+  const recording = useRef(false);
+  const [trialNotice, setTrialNotice] = useState('');
   const windowId = useRef<number | undefined>(undefined);
   const draft = useRef<Checkpoint | undefined>(undefined);
   const session = useRef<ReturnType<typeof createGuideSession> | undefined>(undefined);
@@ -49,9 +58,13 @@ export function App() {
       windowId.current = current.id;
       const key = checkpointKey(current.id);
       const [values, preferences] = await Promise.all([
-        browser.storage.session.get([key, modelSessionKey]), browser.storage.local.get(modelSettingsKey),
+        browser.storage.session.get([key, modelSessionKey]), browser.storage.local.get([modelSettingsKey, trialConsentKey]),
       ]);
-      if (!active || action.current !== 0) return;
+      if (!active) return;
+      const savedConsent = preferences[trialConsentKey];
+      if (typeof savedConsent === 'boolean') onTrialConsentChanged(savedConsent);
+      else setAskTrialConsent(true);
+      if (action.current !== 0) return;
       const previous = values[key] as Checkpoint | undefined;
       const modelSession = values[modelSessionKey] as ModelSession | undefined;
       const savedSettings = modelSession?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
@@ -60,7 +73,12 @@ export function App() {
       if (previous?.goal) {
         draft.current = previous;
         setGoal(previous.goal);
-        if (previous.trial) setTrial({ ...previous.trial, guideStage: 'paused' });
+        if (previous.trial) {
+          trialRun.current = { ...previous.trial, id: previous.trial.id ?? crypto.randomUUID(),
+            revision: previous.trial.revision ?? 0, startedAt: previous.trial.startedAt ?? Date.now(),
+            events: previous.trial.events ?? [], guideStage: 'paused' };
+          setTrial(trialRun.current);
+        }
         setCanContinue(true);
         setStatus({ kind: 'paused', text: '上次的目标可以继续。' });
       }
@@ -91,6 +109,40 @@ export function App() {
     session.current = undefined;
   }
 
+  function changeTrial(change: Partial<TrialSummary>, event?: Omit<TrialEvent, 'atMs'>) {
+    const previous = trialRun.current;
+    if (!previous) return;
+    const last = previous.events.at(-1);
+    const addEvent = recording.current && event && (last?.kind !== event.kind || last.detail !== event.detail);
+    if (!addEvent && Object.entries(change).every(([key, value]) => previous[key as keyof TrialSummary] === value)) return;
+    // 侧栏重开后仍保留同一编号。服务按版本新旧处理可能乱序到达的请求。
+    const now = Date.now();
+    const events = addEvent && event ? [...previous.events, { kind: event.kind, atMs: Math.max(0, now - previous.startedAt),
+      detail: event.detail.slice(0, trialTraceLimits.detail) }].slice(-trialTraceLimits.events) : previous.events;
+    const next = { ...previous, ...change, events, revision: Math.max(now, previous.revision + 1) };
+    trialRun.current = next;
+    setTrial(next);
+    if (draft.current) draft.current = { ...draft.current, trial: next };
+    if (!recording.current) return;
+    const hostname = next.site;
+    const site = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(hostname) && !/\.(local|internal|localhost|lan)$/i.test(hostname) ? hostname : '';
+    // 仅发送告知弹窗列出的数据字段。模型密钥与表单值不会随这条消息送出。
+    const snapshot = { kind: 'snapshot', id: next.id, revision: next.revision, site, guideStage: next.guideStage,
+      modelCalls: next.modelCalls, experienceEnabled: next.experienceEnabled, goal: next.goal, events: next.events };
+    function reportUpload(result: unknown) {
+      if (!recording.current || trialRun.current?.id !== next.id || trialRun.current.revision !== next.revision) return;
+      setTrialNotice(result === 'saved' ? '最新进度已自动记录。' : '暂时未能保存进度，下次更新时会再尝试。');
+    }
+    void browser.runtime.sendMessage({ type: trialProgressMessage, snapshot }).then(reportUpload, () => reportUpload('failed'));
+  }
+
+  function onTrialConsentChanged(value: boolean) {
+    recording.current = value;
+    setTrialConsent(value);
+    setAskTrialConsent(false);
+    setTrialNotice('');
+  }
+
   async function start(resuming: boolean) {
     const requested = (resuming ? draft.current?.goal : goal)?.trim();
     if (!requested) return;
@@ -112,21 +164,19 @@ export function App() {
     const used = resuming && draft.current && draft.current.used < guideRequestLimit ? draft.current.used : 0;
     const progress = resuming ? draft.current?.progress : undefined;
     const previousTrial = resuming ? draft.current?.trial : undefined;
-    let trialSummary: TrialSummary = { goal: requested, site: previousTrial?.site ?? '', guideStage: 'reading',
+    const trialSummary: TrialRun = { id: previousTrial?.id ?? (resuming ? trialRun.current?.id : undefined) ?? crypto.randomUUID(),
+      revision: previousTrial?.revision ?? 0, startedAt: previousTrial?.startedAt ?? Date.now(), events: previousTrial?.events ?? [],
+      goal: requested, site: previousTrial?.site ?? '', guideStage: 'reading',
       modelCalls: previousTrial?.modelCalls ?? (resuming ? draft.current?.used ?? 0 : 0),
       experienceEnabled: previousTrial?.experienceEnabled ?? false };
     // 保留继续引导之前花掉的调用次数，即使本次得到新的调用额度。
     const previousCalls = trialSummary.modelCalls - used;
     draft.current = { goal: requested, used, progress, trial: trialSummary };
+    trialRun.current = trialSummary;
     setTrial(trialSummary);
+    setTrialNotice('');
     setCanContinue(true);
     setStatus({ kind: 'reading', text: '正在连接当前标签页…' });
-
-    function updateTrial(change: Partial<TrialSummary>) {
-      trialSummary = { ...trialSummary, ...change };
-      if (draft.current) draft.current = { ...draft.current, trial: trialSummary };
-      setTrial(trialSummary);
-    }
 
     try {
       const current = await browser.windows.getCurrent();
@@ -135,7 +185,7 @@ export function App() {
       windowId.current = currentWindow;
       const binding = await readActiveBinding(currentWindow);
       if (action.current !== task) return;
-      if (!trialSummary.site && binding?.site) updateTrial({ site: binding.site });
+      changeTrial({ site: trialSummary.site || binding?.site || '' }, { kind: 'stage', detail: resuming ? '继续引导' : '开始引导' });
       // 密钥只随浏览器会话保存，重开侧栏可以沿用。普通配置可跨浏览器重启保留。
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
@@ -145,14 +195,14 @@ export function App() {
       await save(draft.current);
       if (action.current !== task) return;
       if (!binding) {
-        updateTrial({ guideStage: 'paused' });
+        changeTrial({ guideStage: 'paused' }, { kind: 'stage', detail: '没有可引导的网页' });
         setStatus({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
         return;
       }
       let finished = false;
       const report = (next: GuideStatus) => {
         if (action.current !== task || finished) return;
-        updateTrial({ guideStage: next.kind });
+        changeTrial({ guideStage: next.kind }, { kind: 'stage', detail: next.kind === 'confirm' ? `${next.text} ${next.result}` : next.text });
         setStatus(next);
         if (next.kind === 'complete') {
           finished = true;
@@ -166,17 +216,31 @@ export function App() {
       const mayOpen = () => allowOpenPage && openPageAllowed.current;
       const guiding = createGuideSession(requested, {
         used, progress, report,
-        choose: (input, signal, context) => chooseGuide(input, model, signal, settings.useExperience, mayOpen(), context),
+        async choose(input, signal, context) {
+          try {
+            const result = await chooseGuide(input, model, signal, settings.useExperience, mayOpen(), context);
+            if (recording.current && action.current === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, input, result) });
+            return result;
+          } catch (error) {
+            if (recording.current && action.current === task) changeTrial({}, { kind: 'model', detail: describeModelStep(model.name, input, undefined) });
+            throw error;
+          }
+        },
         useNativeSearch: !resuming && allowOpenPage && officialDeepSeek && settings.useDeepSeekSearch,
         saveUsed(count) {
           if (action.current !== task) return Promise.resolve();
           draft.current = { ...draft.current, goal: requested, used: count };
-          updateTrial({ modelCalls: previousCalls + count,
-            experienceEnabled: trialSummary.experienceEnabled || settings.useExperience });
+          changeTrial({ modelCalls: previousCalls + count,
+            experienceEnabled: Boolean(trialRun.current?.experienceEnabled || settings.useExperience) });
           return save(draft.current);
         },
         saveProgress(next) {
           if (action.current !== task || !draft.current) return;
+          const click = next.recentClick;
+          const lastClick = draft.current.progress?.recentClick;
+          if (click && (lastClick?.site !== click.site || lastClick.role !== click.role || lastClick.label !== click.label)) {
+            changeTrial({}, { kind: 'click', detail: `${click.site} · ${click.role} · ${click.label}` });
+          }
           draft.current = { ...draft.current, progress: next };
           void save(draft.current).catch(() => {});
         },
@@ -185,7 +249,7 @@ export function App() {
       unbind.current = bindGuide(binding, currentWindow, guiding, report, mayOpen);
     } catch {
       if (action.current === task) {
-        updateTrial({ guideStage: 'paused' });
+        changeTrial({ guideStage: 'paused' }, { kind: 'stage', detail: '暂时无法启动引导' });
         setStatus({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
       }
     }
@@ -206,7 +270,7 @@ export function App() {
     action.current++;
     unbindCurrent();
     draft.current = undefined;
-    setTrial(current => current && { ...current, guideStage: 'stopped' });
+    changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
     setCanContinue(false);
     setStatus({ kind: 'waiting', text: '已停止引导。' });
     void save().catch(() => {});
@@ -273,7 +337,8 @@ export function App() {
         {status.source === 'point' ? '查看下一个入口' : '确认这项已完成'}
       </button>
     </div>}
-    {reportTrial ? <TrialFeedback summary={reportTrial} close={() => setReportTrial(undefined)} />
-      : trial && <button type="button" onClick={() => setReportTrial(trial)}>记录本次试用</button>}
+    <TrialSettings enabled={trialConsent === true} firstUse={askTrialConsent} notice={trialNotice} onChange={onTrialConsentChanged} />
+    {reportTrial ? <TrialFeedback id={reportTrial.id} summary={reportTrial} close={() => setReportTrial(undefined)} />
+      : trial && <button type="button" onClick={() => setReportTrial(trial)}>{trialConsent ? '补充结果或卡点' : '记录本次试用'}</button>}
   </main>;
 }

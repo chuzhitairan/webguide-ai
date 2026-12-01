@@ -25,3 +25,8 @@ label.checkbox { display: flex; align-items: center; }
 .trial-record h2 { font-size: 1.15rem; margin-bottom: 0; }
 .trial-record form p { margin: 0; }
 .trial-record code { overflow-wrap: anywhere; }
+.trial-consent { box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); color: inherit; background: #fbfcf8;
+  border: 1px solid #849a92; border-radius: .6rem; padding: 1rem; }
+.trial-consent::backdrop { background: #182e3273; }
+.trial-consent h2 { margin: 0; font-size: 1.15rem; }
+.trial-consent .actions { margin-top: .75rem; }

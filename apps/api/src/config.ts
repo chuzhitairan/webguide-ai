@@ -18,16 +18,6 @@ export function readConfig(env: Record<string, string | undefined>): { host: '12
   return { host, port };
 }
 
-export function readTrialConfig(env: Record<string, string | undefined>) {
-  const database = env.WG_TRIAL_DATABASE?.trim();
-  const token = env.WG_TRIAL_TOKEN?.trim();
-  if (!database && !token) return;
-  if (!database || !token || !/^[\w-]{24,128}$/.test(token)) {
-    throw new Error('试用记录需要 WG_TRIAL_DATABASE 和 24–128 位的 WG_TRIAL_TOKEN。');
-  }
-  return { database, token };
-}
-
 export function readGuideConfig(env: Record<string, string | undefined>):
   (Pick<GuideService, 'token' | 'origins'> & { model: ModelConfig }) | undefined {
   const base = env.WG_MODEL_BASE_URL?.trim();

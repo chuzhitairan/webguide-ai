@@ -1,26 +1,24 @@
 # 组内试用记录
 
-试用记录帮助小组看出引导经常卡在哪一步，以及用户实际有没有完成任务。扩展在每次提交前展示可分享的内容。试用者可以改写任务和反馈，删掉项目名、账号等私人信息，也可以将站点域名留空。
+试用记录帮助小组看出引导经常停在哪个阶段，以及模型调用了几次。组员开启一次自动记录就可以照常试用，遇到特别有价值的卡点再补充说明。
 
-## 组员怎么提交
+## 组员怎么开启
 
-1. 加载带试用记录功能的开发版扩展，用自己的模型 API 密钥完成一次引导。
-2. 点「记录本次试用」，核对任务和起始站点，选择实际结果。卡住时可以写一句出现问题的界面或操作。
-3. 填写组长发的组内试用码，点「提交试用记录」。看到记录编号就表示服务器已保存。
+1. 加载带试用记录功能的开发版扩展。首次打开侧栏会弹出记录说明。勾选「我同意自动分享上述试用记录」并点击「同意并开启」。浏览器会记住选择。也可以选「暂不开启」，以后在「组内试用」重新选择。
+2. 照常用自己的模型 API 密钥开始引导。扩展会自动记录进度，包括暂停、完成和手动停止。
+3. 有具体反馈时，点「补充结果或卡点」，核对能分享的任务描述，选择实际结果，再提交。要停止自动收集，点「关闭自动记录」。
 
-每条记录包含任务、起始站点域名、引导停留的状态、模型调用次数、是否曾启用经验、用户选择的结果和反馈。模型报告完成与用户确认完成分开保存。扩展仅在点击提交后发送表单中的字段，密钥、页面内容、完整网址和对话留在各自原有的流程内。
+自动记录包含任务原文、起始域名、模型看到的页面标题和部分控件名称、模型判断、实际引导提示、用户点击的控件及相对用时。每条试次最多保留最近 32 个事件。同一个编号只保留最新进度。模型密钥、Cookie、表单输入值、完整网址和截图留在原有流程内。补充表单可记录实际结果，使用同一个记录编号。
 
 ## 怎么部署
 
 服务在 `https-gateway_default` 网络内运行。将仓库放在 `/opt/webguide-trials/`，从 `deploy/trials/` 执行以下操作。
 
 ```bash
-umask 077
-printf 'WG_TRIAL_TOKEN=%s\n' "$(openssl rand -hex 24)" > .env
 docker compose up -d --build --wait
 ```
 
-首次部署生成试用码。更新时保留同一个 `.env` 和 `webguide-trials_records` 数据卷。试用码由组长私下发给组员。
+更新时保留 `webguide-trials_records` 数据卷。服务器对试用请求限制大小和频率，组长从 SQLite 查看。可通过 `.env` 选择 Node 镜像来源。
 
 在 `/opt/https-gateway/caddy/sites/webguide.caddy` 的站点块中加入以下路由，保留已有的 `/healthz`。
 
@@ -43,14 +41,20 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 
 ## 怎么查数据
 
-在服务器的 `deploy/trials/` 目录执行以下命令，查看最近的 20 条记录。结果里的 `payload` 包含用户核对过的字段。
+在服务器的 `deploy/trials/` 目录执行以下命令，查看最近的 20 条记录。`progress` 是自动更新的进度，`feedback` 是组员主动填写的实际结果。
 
 ```bash
 docker compose exec -T webguide-trials node --input-type=module - <<'JS'
 import { DatabaseSync } from 'node:sqlite';
 const db = new DatabaseSync(process.env.WG_TRIAL_DATABASE, { readOnly: true });
-const rows = db.prepare('SELECT received_at, payload FROM trial_records ORDER BY received_at DESC LIMIT 20').all();
-for (const row of rows) console.log({ receivedAt: row.received_at, ...JSON.parse(row.payload) });
+const rows = db.prepare(`
+  SELECT COALESCE(p.id, r.id) AS id, MAX(COALESCE(p.updated_at, ''), COALESCE(r.received_at, '')) AS updated_at,
+    p.payload AS progress, r.payload AS feedback
+  FROM trial_progress p FULL OUTER JOIN trial_records r ON p.id = r.id
+  ORDER BY updated_at DESC LIMIT 20
+`).all();
+for (const row of rows) console.log({ id: row.id, updatedAt: row.updated_at,
+  progress: row.progress && JSON.parse(row.progress), feedback: row.feedback && JSON.parse(row.feedback) });
 db.close();
 JS
 ```

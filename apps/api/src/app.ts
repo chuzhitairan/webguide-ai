@@ -6,7 +6,7 @@ import { experienceForSite } from './experience.js';
 import { isGuideRequest } from './guide-protocol.js';
 import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
-import { parseTrialRecord, trialRecordPath } from './trial-record.js';
+import { parseTrialRecord, parseTrialSnapshot, trialRecordPath } from './trial-record.js';
 import type { TrialStore } from './trial-store.js';
 
 const guidePath = '/api/v1/guide';
@@ -34,23 +34,31 @@ function hasToken(authorization: string | undefined, token: string): boolean {
 
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
-  trials?: { token: string; store: TrialStore }): FastifyInstance {
+  trials?: TrialStore): FastifyInstance {
   const app = Fastify();
   app.get('/health', async () => ({ status: 'ok' }));
 
   if (trials) {
-    app.addHook('onClose', async () => trials.store.close());
+    app.addHook('onClose', async () => trials.close());
+    // 组内试用接口允许直接写入，每分钟最多接收 600 次，读取仍走服务器 SQLite。
+    let minute = -1;
+    let writes = 0;
     app.post(trialRecordPath, {
-      bodyLimit: 8 * 1024,
-      onRequest: async (request, reply) => {
-        if (!hasToken(request.headers.authorization, trials.token)) {
-          return reply.code(401).send({ error: '试用码不正确。' });
-        }
+      bodyLimit: 512 * 1024,
+      onRequest: async (_request, reply) => {
+        const current = Math.floor(Date.now() / 60_000);
+        if (minute !== current) { minute = current; writes = 0; }
+        if (++writes > 600) return reply.code(429).send({ error: '试用记录请求过多。' });
       },
     }, async (request, reply) => {
+      const snapshot = parseTrialSnapshot(request.body);
+      if (snapshot) {
+        trials.saveProgress(snapshot);
+        return { id: snapshot.id };
+      }
       const record = parseTrialRecord(request.body);
       if (!record) return reply.code(400).send({ error: '试用记录格式不正确。' });
-      const saved = trials.store.save(record);
+      const saved = trials.save(record);
       if (saved === 'conflict') return reply.code(409).send({ error: '试用记录编号已被使用。' });
       return reply.code(saved === 'created' ? 201 : 200).send({ id: record.id });
     });
