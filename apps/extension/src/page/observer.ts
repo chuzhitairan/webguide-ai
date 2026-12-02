@@ -28,10 +28,14 @@ export function watchPage(
   const registered = new WeakSet<Document | ShadowRoot>();
   const watchOptions = { subtree: true, childList: true, attributes: true, characterData: true };
   const observer = new view.MutationObserver(changes => {
+    let pageChanged = false;
     for (const change of changes) {
+      // 拖动悬浮球只挪动扩展的界面，别让这类位置变化触发网页复查。
+      if (change.target instanceof view.Element && isGuideUi(change.target)) continue;
+      pageChanged = true;
       for (const child of change.addedNodes) if (child instanceof view.Element) findShadowRoots(child);
     }
-    checkTarget();
+    if (pageChanged) checkTarget();
   });
 
   function observe(root: Document | ShadowRoot) {

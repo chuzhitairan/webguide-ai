@@ -6,7 +6,7 @@ import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
 import { createCompactGuide } from '../src/page/compact-guide.js';
 import { expandGuide } from '../src/guide/control-messages.js';
-import { dockGuideTag, guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
+import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
 import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
 import type { PageProof } from '../src/guide/session.js';
@@ -90,7 +90,6 @@ function connect(port: Port): () => void {
     scrollHint = undefined;
     scrolled = false;
     renderer.clear();
-    compact.avoid();
   }
 
   function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden', click?: RecentClick) {
@@ -182,17 +181,6 @@ function connect(port: Port): () => void {
     queueCheck();
   }, { capture: true, signal: events.signal });
 
-  function avoidDock(target: DOMRect) {
-    const dock = document.querySelector<HTMLElement>(dockGuideTag);
-    if (!dock || dock.hidden) return;
-    const bounds = dock.getBoundingClientRect();
-    if (bounds.left >= target.right || bounds.right <= target.left || bounds.top >= target.bottom || bounds.bottom <= target.top) return;
-    const side = target.left + target.right >= innerWidth ? 'left' : 'right';
-    const vertical = target.top + target.bottom >= innerHeight ? 'top' : 'bottom';
-    if (dock.dataset.side !== side) dock.dataset.side = side;
-    if (dock.dataset.vertical !== vertical) dock.dataset.vertical = vertical;
-  }
-
   function checkTarget(id: number): TargetCheck {
     const target = observation?.resolve(id);
     if (!target) return { failure: 'target-missing' };
@@ -210,8 +198,7 @@ function connect(port: Port): () => void {
       if (clipsOverflow(style, 'y')
         && (rect.top < box.top + parent.clientTop || rect.bottom > box.top + parent.clientTop + parent.clientHeight)) return { failure: 'clipped' };
     }
-    avoidDock(rect);
-    // 扩展的卡片即将收起。实际网页里的遮挡仍由命中检查识别。
+    // WebGuide 的悬浮控件会给高亮让位，命中检查只关心网页本身的遮挡。
     const hit = document.elementsFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
       .find(element => !isGuideUi(element));
     // 透明输入框可能正好覆盖关联的可见标签，两者都能接到这次操作。
@@ -404,7 +391,6 @@ function connect(port: Port): () => void {
         if (!target) return false;
         if (command.reveal && !command.proofs.every(proof => verifies(proof))) { record('completion-check-failed'); return false; }
         currentTarget = point.targetId;
-        compact.avoid(target.element);
         renderer.show(target.element, { title: '已找到', instruction: command.finish });
         record(target.element.classList.contains('driver-active-element') ? 'shown' : 'not-rendered');
         // 会话已完成，单独监听最后一次点击，让网站照常处理这次操作。
@@ -427,7 +413,6 @@ function connect(port: Port): () => void {
     scrollHint = undefined;
     scrolled = false;
     currentTarget = decision.targetId;
-    compact.avoid(target.element);
     renderer.show(target.element, { title: '下一步', instruction: decision.instruction });
     record(target.element.classList.contains('driver-active-element') ? 'shown' : 'not-rendered');
     signature = summarize(observation.page().nodes);

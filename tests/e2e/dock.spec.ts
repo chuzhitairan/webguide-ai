@@ -2,6 +2,80 @@ import { expect, mockModel, test } from './fixtures.js';
 
 test.use({ launchInDock: true });
 
+test('拖动悬浮球会贴边而不误展开，卡片沿用位置，刷新后仍记得', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/dock-drag';
+  const context = panel.context();
+  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>练习页面</main>' }));
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(url);
+  await page.bringToFront();
+  await activate(page);
+  const host = page.locator('webguide-dock');
+  const card = page.frameLocator('webguide-dock iframe');
+  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  await card.getByRole('button', { name: '暂不开启' }).click();
+  await card.getByLabel('我想做什么').fill('草稿仍会保留');
+  await card.getByRole('button', { name: '收起卡片' }).click();
+  await expect(ball).toBeVisible();
+  await expect(host.locator('.morph')).toBeHidden();
+
+  const start = (await ball.boundingBox())!;
+  await page.mouse.move(start.x + 21, start.y + 21);
+  await page.mouse.down();
+  await page.mouse.move(150, 255, { steps: 9 });
+  await expect(host).toHaveCSS('left', '129px');
+  await page.mouse.up();
+  await expect(host).toHaveCSS('left', '12px');
+  await expect(host).toHaveCSS('top', '234px');
+  await expect(host.locator('iframe')).toBeHidden();
+  await ball.press('ArrowDown');
+  await expect(host).toHaveCSS('top', '282px');
+  await ball.press('Enter');
+  await expect(card.getByLabel('我想做什么')).toHaveValue('草稿仍会保留');
+  await expect(host).toHaveCSS('left', '12px');
+  await expect(host.locator('.morph')).toBeHidden();
+
+  await page.goto(url);
+  await activate(page);
+  await card.getByRole('button', { name: '收起卡片' }).click();
+  await expect(host).toHaveCSS('left', '12px');
+  await expect(host).toHaveCSS('top', '282px');
+  await page.setViewportSize({ width: 300, height: 360 });
+  await expect.poll(async () => (await ball.boundingBox())?.y).toBeCloseTo(150.3, 0);
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const touch = await context.newCDPSession(page);
+  const beforeTouch = (await ball.boundingBox())!;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: beforeTouch.x + 21, y: beforeTouch.y + 21 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 245, y: 198 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(host).toHaveCSS('left', '246px');
+  await expect(host.locator('iframe')).toBeHidden();
+  await expect.poll(() => host.evaluate(element => element.getAnimations().length)).toBe(0);
+  const morph = host.locator('.morph');
+  await morph.evaluate(layer => {
+    // 定格展开的中间一帧，检查轮廓实际在变形。
+    const pause = new MutationObserver(() => {
+      const animation = layer.getAnimations()[0];
+      if (!animation) return;
+      animation.pause();
+      animation.currentTime = 110;
+      pause.disconnect();
+    });
+    pause.observe(layer, { attributeFilter: ['hidden'] });
+  });
+  const afterTouch = (await ball.boundingBox())!;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: afterTouch.x + 21, y: afterTouch.y + 21 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(morph).toBeVisible();
+  expect(await morph.evaluate(layer => getComputedStyle(layer).clipPath)).toContain('inset(');
+  await morph.evaluate(layer => layer.getAnimations()[0]?.finish());
+  await expect(morph).toBeHidden();
+  expect((await host.boundingBox())?.width).toBeLessThanOrEqual(276);
+});
+
 test('从工具栏打开卡片，收起后继续，查看结果再开始下一项', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/dock';
   const goal = '找到布局菜单里的导出按钮';
@@ -48,7 +122,14 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
     await expect(compact.getByRole('status')).toHaveText('等你操作');
     await expect(host.locator('iframe')).toBeHidden();
     await expect(ball).toBeHidden();
-    await page.getByRole('button', { name: 'Layout' }).click();
+    const target = page.getByRole('button', { name: 'Layout' });
+    // 目标就在默认停靠角，状态条给它留出点击空间。
+    await expect.poll(async () => {
+      const [bar, button] = await Promise.all([compact.boundingBox(), target.boundingBox()]);
+      return Boolean(bar && button && (bar.x + bar.width <= button.x || button.x + button.width <= bar.x
+        || bar.y + bar.height <= button.y || button.y + button.height <= bar.y));
+    }).toBe(true);
+    await target.click();
     await expect(compact.getByRole('status')).toHaveText('已完成');
     await compact.getByRole('button', { name: '查看结果' }).click();
     await expect(card.getByRole('status')).toHaveText('已完成。找到导出按钮。');
