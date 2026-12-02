@@ -403,14 +403,17 @@ test('网页内的卡片未能加载时可以打开 WebGuide 小窗口', async (
   const popup = await popupReady;
   await expect(popup.getByRole('button', { name: '暂不开启' })).toBeVisible();
   await popup.getByRole('button', { name: '暂不开启' }).click();
-  await expect(popup.getByLabel('我想做什么')).toBeVisible();
+  // 同意状态写入存储后弹窗才会退场。等它退场再模拟用户填写草稿。
+  await expect(popup.getByRole('dialog', { name: '分享试用记录' })).toBeHidden();
   await expect(page.locator('webguide-dock')).toBeHidden();
 
-  await popup.getByLabel('我想做什么').fill('保留这段草稿');
+  const goal = popup.getByLabel('我想做什么');
+  await goal.fill('保留这段草稿');
+  await expect(goal).toHaveValue('保留这段草稿');
   await popup.getByRole('button', { name: '收起卡片' }).click();
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   await expect(ball).toBeVisible();
   await ball.click();
   await expect(ball).toBeHidden();
-  await expect(popup.getByLabel('我想做什么')).toHaveValue('保留这段草稿');
+  await expect(goal).toHaveValue('保留这段草稿');
 });
