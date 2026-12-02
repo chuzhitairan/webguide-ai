@@ -1,210 +1,216 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
-import { configureModel } from '../../../api/src/guide.js';
-import type { ModelConfig } from '../../../api/src/guide.js';
 import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
-import { bindGuide, readActiveBinding } from '../guide/browser-link.js';
-import { chooseGuide } from '../guide/model-client.js';
-import { createGuideSession, guideRequestLimit } from '../guide/session.js';
-import type { GuideProgress, GuideStatus } from '../guide/session.js';
+import { controlMessage, defaultSettings, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
+import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
+import { trialConsentKey } from '../guide/trial-client.js';
+import { TrialFeedback } from './TrialFeedback.js';
+import { TrialSettings } from './TrialSettings.js';
 
-type Checkpoint = { goal: string; used: number; progress?: GuideProgress };
-const checkpointKey = (windowId: number) => 'guide-draft:' + windowId;
-const modelSessionKey = 'webguide-model-session';
-const modelSettingsKey = 'webguide-model-settings';
-const tongjiOrigin = 'https://agi.tongji.edu.cn';
-type ModelSettings = { address: string; name: string; useExperience: boolean; useDeepSeekSearch: boolean };
-const defaultSettings: ModelSettings = { address: tongjiOrigin + '/v1', name: 'DeepSeek-V4.1-Flash',
-  useExperience: false, useDeepSeekSearch: false };
-type ModelSession = { settings: ModelSettings; key: string };
-const initialStatus = { kind: 'waiting', text: '在要引导的网页打开侧栏，然后输入目标。' } as const;
+const emptyView: GuideViewState = { goal: '', status: initialStatus, active: false, compact: false, trialNotice: '' };
 
-export function App() {
+export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
   const [settings, setSettings] = useState(defaultSettings);
   const [allowOpenPage, setAllowOpenPage] = useState(true);
-  const openPageAllowed = useRef(true);
   const [modelKey, setModelKey] = useState('');
   const [answer, setAnswer] = useState('');
-  const [status, setStatus] = useState<GuideStatus>(initialStatus);
-  const [canContinue, setCanContinue] = useState(false);
+  const [view, setView] = useState(emptyView);
+  const [reportTrial, setReportTrial] = useState<GuideViewState['trial']>();
+  const [trialConsent, setTrialConsent] = useState<boolean>();
+  const [askTrialConsent, setAskTrialConsent] = useState(false);
+  const [ready, setReady] = useState(!dock);
+  const [editing, setEditing] = useState(false);
+  const [showWindowActions, setShowWindowActions] = useState(false);
+  const [hasSavedKey, setHasSavedKey] = useState(false);
   const windowId = useRef<number | undefined>(undefined);
-  const draft = useRef<Checkpoint | undefined>(undefined);
-  const session = useRef<ReturnType<typeof createGuideSession> | undefined>(undefined);
-  const unbind = useRef<(() => void) | undefined>(undefined);
-  const finishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const action = useRef(0);
-  const pendingWrite = useRef<Promise<void>>(Promise.resolve());
+  const panel = useRef<HTMLElement>(null);
+  const windowActions = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const condense = useRef<'waiting' | 'running' | null>(null);
+  const { status, active } = view;
+  const embeddedDock = dock && window.parent !== window;
+  const showForm = !dock || editing || (!active && !view.trial);
   const officialDeepSeek = URL.parse(settings.address.trim())?.origin === deepSeekOrigin;
 
+  function control(command: GuideControl): Promise<GuideViewState | undefined> {
+    if (windowId.current === undefined) return Promise.resolve(undefined);
+    return browser.runtime.sendMessage({ type: controlMessage, windowId: windowId.current, command }).catch(() => undefined);
+  }
+
   useEffect(() => {
-    let active = true;
-    void browser.windows.getCurrent().then(async current => {
-      if (!active || current.id === undefined) return;
-      windowId.current = current.id;
-      const key = checkpointKey(current.id);
-      const [values, preferences] = await Promise.all([
-        browser.storage.session.get([key, modelSessionKey]), browser.storage.local.get(modelSettingsKey),
+    let mounted = true;
+    let port: ReturnType<typeof browser.runtime.connect> | undefined;
+    function onUpdate(message: { type?: string; windowId?: number; state?: GuideViewState }) {
+      if (message.type === guideUpdate && message.windowId === windowId.current && message.state) setView(message.state);
+    }
+    browser.runtime.onMessage.addListener(onUpdate);
+    void (async () => {
+      const id = dock ? Number(new URLSearchParams(location.search).get('window')) : (await browser.windows.getCurrent()).id;
+      if (!mounted || id === undefined || !Number.isSafeInteger(id)) return;
+      windowId.current = id;
+      if (!dock) port = browser.runtime.connect({ name: nativePanelPort + id });
+      const accepted = await control({ kind: 'expand' });
+      if (!mounted || !accepted) return;
+      const [model, preferences] = await Promise.all([
+        browser.storage.session.get(modelSessionKey),
+        browser.storage.local.get([modelSettingsKey, trialConsentKey]),
       ]);
-      if (!active || action.current !== 0) return;
-      const previous = values[key] as Checkpoint | undefined;
-      const modelSession = values[modelSessionKey] as ModelSession | undefined;
-      const savedSettings = modelSession?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
+      if (!mounted) return;
+      setView(accepted);
+      setGoal(accepted.goal);
+      const session = model[modelSessionKey] as ModelSession | undefined;
+      const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings({ ...defaultSettings, ...savedSettings });
-      if (modelSession) setModelKey(modelSession.key);
-      if (previous?.goal) {
-        draft.current = previous;
-        setGoal(previous.goal);
-        setCanContinue(true);
-        setStatus({ kind: 'paused', text: '上次的目标可以继续。' });
-      }
-    }).catch(() => {});
-    return () => {
-      active = false;
-      unbind.current?.();
-      clearTimeout(finishTimer.current);
-    };
-  }, []);
+      if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
+      const consent = preferences[trialConsentKey];
+      if (typeof consent === 'boolean') setTrialConsent(consent);
+      else setAskTrialConsent(true);
+      setReady(true);
+    })().catch(() => {});
+    return () => { mounted = false; port?.disconnect(); browser.runtime.onMessage.removeListener(onUpdate); };
+  }, [dock]);
 
-  // 顺序写入已经发出的请求次数，避免停止时旧任务的记录覆盖新任务。
-  function save(value?: Checkpoint) {
-    const id = windowId.current;
-    if (id === undefined) return Promise.resolve();
-    const key = checkpointKey(id);
-    pendingWrite.current = pendingWrite.current.catch(() => {}).then(async () => {
-      if (value) await browser.storage.session.set({ [key]: value });
-      else await browser.storage.session.remove(key);
-    });
-    return pendingWrite.current;
-  }
-
-  function unbindCurrent() {
-    clearTimeout(finishTimer.current);
-    unbind.current?.();
-    unbind.current = undefined;
-    session.current = undefined;
-  }
-
-  async function start(resuming: boolean) {
-    const requested = (resuming ? draft.current?.goal : goal)?.trim();
-    if (!requested) return;
-    let model: ModelConfig;
-    try {
-      model = configureModel(settings.address, settings.name, modelKey);
-      // 同济 Flash 试用低强度。其他提供方仍按其模型默认值运行。
-      if (new URL(model.url).origin === tongjiOrigin && model.name.toLowerCase() === defaultSettings.name.toLowerCase()) {
-        model.reasoningEffort = 'low';
-      }
-    } catch (error) {
-      setStatus({ kind: 'waiting', text: error instanceof Error ? error.message : '请检查模型设置。' });
-      return;
+  useEffect(() => {
+    if (!dock || !ready || !panel.current) return;
+    const card = panel.current;
+    const dragTitle = card.querySelector('.dock-brand');
+    let size = '';
+    function resize() {
+      const dialog = card.querySelector('dialog[open]');
+      if (dialog) observer.observe(dialog);
+      const cardHeight = card.getBoundingClientRect().height;
+      if (!cardHeight) return;
+      const height = Math.ceil(Math.max(cardHeight, dialog ? dialog.scrollHeight + 24 : 0)) + 2;
+      const rect = !dialog && dragTitle ? dragTitle.getBoundingClientRect() : undefined;
+      const grip: DockGrip | undefined = rect && [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
+      const measurement = [height, ...(grip ?? [])].join(',');
+      if (measurement !== size) { size = measurement; void control({ kind: 'dock-size', height, grip }); }
     }
-    const task = action.current + 1;
-    action.current = task;
-    unbindCurrent();
+    const observer = new ResizeObserver(resize);
+    observer.observe(card);
+    if (dragTitle) observer.observe(dragTitle);
+    const dialogs = new MutationObserver(resize);
+    dialogs.observe(card, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    window.addEventListener('scroll', resize);
+    resize();
+    return () => { observer.disconnect(); dialogs.disconnect(); window.removeEventListener('scroll', resize); };
+  }, [dock, ready, askTrialConsent, trialConsent]);
+
+  function foldCard() {
+    condense.current = null;
+    setShowWindowActions(false);
+    void control({ kind: 'fold-ball' });
+  }
+
+  useEffect(() => {
+    if (!dock) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || panel.current?.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      if (showWindowActions) {
+        setShowWindowActions(false);
+        moreButton.current?.focus();
+      } else foldCard();
+    }
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [dock, showWindowActions]);
+
+  useEffect(() => {
+    if (!showWindowActions) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !windowActions.current?.contains(event.target)) setShowWindowActions(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [showWindowActions]);
+
+  useEffect(() => {
+    if (!dock || !condense.current) return;
+    if (status.kind === 'reading') {
+      condense.current = 'running';
+      setEditing(false);
+    } else if (condense.current === 'running') {
+      condense.current = null;
+      // 首次有了可执行指引再收成状态球。需要输入或确认时留在卡片里。
+      if (active && (status.kind === 'guiding' || status.kind === 'waiting')) {
+        setShowWindowActions(false);
+        void control({ kind: 'minimize' });
+      }
+    }
+  }, [dock, active, status.kind]);
+
+  function start(resume: boolean) {
     setAnswer('');
-    const used = resuming && draft.current && draft.current.used < guideRequestLimit ? draft.current.used : 0;
-    const progress = resuming ? draft.current?.progress : undefined;
-    draft.current = { goal: requested, used, progress };
-    setCanContinue(true);
-    setStatus({ kind: 'reading', text: '正在连接当前标签页…' });
-
-    try {
-      const current = await browser.windows.getCurrent();
-      if (action.current !== task || current.id === undefined) return;
-      const currentWindow = current.id;
-      windowId.current = currentWindow;
-      const binding = await readActiveBinding(currentWindow);
-      if (action.current !== task) return;
-      // 密钥只随浏览器会话保存，重开侧栏可以沿用。普通配置可跨浏览器重启保留。
-      await Promise.all([
-        browser.storage.local.set({ [modelSettingsKey]: settings }),
-        browser.storage.session.set({ [modelSessionKey]: { settings, key: model.key } satisfies ModelSession }),
-      ]);
-      if (action.current !== task) return;
-      await save(draft.current);
-      if (action.current !== task) return;
-      if (!binding) {
-        setStatus({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
-        return;
-      }
-      let finished = false;
-      const report = (next: GuideStatus) => {
-        if (action.current !== task || finished) return;
-        setStatus(next);
-        if (next.kind === 'complete') {
-          finished = true;
-          draft.current = undefined;
-          setCanContinue(false);
-          void save().catch(() => {});
-          finishTimer.current = setTimeout(unbindCurrent, 4_200);
-        }
-      };
-      // 只在开始时授权。任务进行中取消勾选会直接阻止尚未发出的跳转。
-      const mayOpen = () => allowOpenPage && openPageAllowed.current;
-      const guiding = createGuideSession(requested, {
-        used, progress, report,
-        choose: (input, signal, context) => chooseGuide(input, model, signal, settings.useExperience, mayOpen(), context),
-        useNativeSearch: !resuming && allowOpenPage && officialDeepSeek && settings.useDeepSeekSearch,
-        saveUsed(count) {
-          if (action.current !== task) return Promise.resolve();
-          draft.current = { ...draft.current, goal: requested, used: count };
-          return save(draft.current);
-        },
-        saveProgress(next) {
-          if (action.current !== task || !draft.current) return;
-          draft.current = { ...draft.current, progress: next };
-          void save(draft.current).catch(() => {});
-        },
-      });
-      session.current = guiding;
-      unbind.current = bindGuide(binding, currentWindow, guiding, report, mayOpen);
-    } catch {
-      if (action.current === task) setStatus({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
-    }
+    if (dock) condense.current = 'waiting';
+    void control({ kind: 'start', goal, settings, key: modelKey, allowOpenPage, resume });
   }
 
-  function begin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void start(false);
-  }
+  const pauseOrContinue = active && (status.kind === 'paused'
+    ? <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>
+    : <button className="quiet" type="button" onClick={() => void control({ kind: 'pause' })}>暂停</button>);
 
   function changeModelAddress(address: string) {
     // 切换服务时重新填写对应的密钥，避免把上一个服务的密钥带过去。
-    if (URL.parse(address)?.origin !== URL.parse(settings.address)?.origin) setModelKey('');
+    if (URL.parse(address)?.origin !== URL.parse(settings.address)?.origin) { setModelKey(''); setHasSavedKey(false); }
     setSettings({ ...settings, address });
-  }
-
-  function stop() {
-    action.current++;
-    unbindCurrent();
-    draft.current = undefined;
-    setCanContinue(false);
-    setStatus({ kind: 'waiting', text: '已停止引导。' });
-    void save().catch(() => {});
   }
 
   function reply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!answer.trim()) return;
-    void session.current?.reply(answer.trim());
+    void control({ kind: 'reply', text: answer.trim() });
     setAnswer('');
   }
 
-  return <main className="panel">
-    <h1>WebGuide AI</h1>
-    <p>输入你想完成的网页操作。扩展会把目标和必要的页面线索发给已配置的模型。开启联网后，模型可以查找公开入口。</p>
-    <form onSubmit={begin}>
+  const heading = <header className="panel-heading">
+    <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
+    {dock ? <div className="dock-window-actions" ref={windowActions}>
+      <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
+      <button className="quiet dock-more" type="button" aria-label="更多操作" title="更多操作" ref={moreButton}
+        aria-expanded={showWindowActions} aria-controls="dock-window-menu"
+        onClick={() => setShowWindowActions(open => !open)}>⋯</button>
+      <div className="dock-window-menu" id="dock-window-menu" hidden={!showWindowActions}>
+        <button className="quiet dock-close" type="button" onClick={() => {
+          condense.current = null;
+          setShowWindowActions(false);
+          void control({ kind: 'close-dock' });
+        }}>{active ? '关闭并结束引导' : '关闭 WebGuide AI'}</button>
+      </div>
+    </div>
+      : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
+  </header>;
+
+  if (!ready) return <main className="panel" aria-busy="true"><p>正在打开 WebGuide AI…</p></main>;
+
+  if (!dock && view.compact) return <main className="panel">
+    {heading}
+    <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>
+    <div className="actions">
+      <button type="button" onClick={() => void control({ kind: 'expand' })}>展开详情</button>
+      {active && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
+    </div>
+  </main>;
+
+  return <main className={dock ? 'panel dock-panel' : 'panel'} ref={panel}>
+    {heading}
+    {showForm && <>
+    {!dock && <p className="intro">说出你想在当前网页完成的事。扩展会把目标和必要的页面线索发给你配置的模型。</p>}
+    <form className="task-form" onSubmit={event => { event.preventDefault(); start(false); }}>
       <label>我想做什么
-        <textarea value={goal} onChange={event => setGoal(event.target.value)} rows={3} maxLength={500}
+        <textarea value={goal} onChange={event => setGoal(event.target.value)} rows={dock ? 2 : 3} maxLength={500}
           placeholder="例如：带我找到这个页面的导出设置" />
       </label>
-      <label>模型 API 密钥
+      {(!dock || !hasSavedKey) && <label>模型 API 密钥
         <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
-      </label>
-      <details>
+      </label>}
+      <details className="settings">
         <summary>模型设置</summary>
+        {dock && hasSavedKey && <label>模型 API 密钥
+          <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
+        </label>}
         <label>模型 API 地址
           <input value={settings.address} onChange={event => changeModelAddress(event.target.value)} />
         </label>
@@ -223,28 +229,44 @@ export function App() {
         </label>
         <label className="checkbox">
           <input type="checkbox" checked={allowOpenPage} onChange={event => {
-            openPageAllowed.current = event.target.checked;
             setAllowOpenPage(event.target.checked);
+            void control({ kind: 'allow-open', allowed: event.target.checked });
           }} />
           允许引导直接打开网页
         </label>
       </details>
       <div className="actions">
         <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>开始引导</button>
-        {canContinue && <button type="button" onClick={stop}>停止</button>}
-        {canContinue && status.kind === 'paused' && <button type="button" onClick={() => void start(true)}>继续引导</button>}
+        {pauseOrContinue}
+        {active && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
       </div>
     </form>
-    <p role="status">{status.text}</p>
+    </>}
+    {dock && !showForm && view.goal && <h2 className="current-goal">{view.goal}</h2>}
+    {(!dock || status.text !== initialStatus.text && (active || !editing)) && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
     {status.kind === 'asking' && <form onSubmit={reply}>
       <label>补充说明<input value={answer} onChange={event => setAnswer(event.target.value)} maxLength={500} /></label>
       <button type="submit" disabled={!answer.trim()}>回答并继续</button>
     </form>}
     {status.kind === 'confirm' && <div className="actions">
       <p>{status.result}</p>
-      <button type="button" onClick={() => void session.current?.confirm(status.index)}>
+      <button type="button" onClick={() => void control({ kind: 'confirm', index: status.index })}>
         {status.source === 'point' ? '查看下一个入口' : '确认这项已完成'}
       </button>
     </div>}
+    {dock && !showForm && <div className="actions task-actions">
+      {pauseOrContinue}
+      {active && status.kind === 'paused' && !view.pausedByUser && <button className="quiet" type="button"
+        onClick={() => { setGoal(view.goal); setEditing(true); }}>修改目标</button>}
+      {active ? <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止引导</button>
+        : <button className="primary" type="button" onClick={() => { setGoal(''); setEditing(true); setHasSavedKey(Boolean(modelKey)); }}>新任务</button>}
+    </div>}
+    <TrialSettings enabled={trialConsent === true} firstUse={askTrialConsent} notice={view.trialNotice} onChange={enabled => {
+      setTrialConsent(enabled);
+      setAskTrialConsent(false);
+      void control({ kind: 'consent', enabled });
+    }} />
+    {reportTrial ? <TrialFeedback id={reportTrial.id} summary={reportTrial} close={() => setReportTrial(undefined)} />
+      : view.trial && (!dock || !showForm) && <button className="quiet trial-feedback" type="button" onClick={() => setReportTrial(view.trial)}>{trialConsent ? '补充结果或卡点' : '记录本次试用'}</button>}
   </main>;
 }

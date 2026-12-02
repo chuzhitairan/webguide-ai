@@ -32,6 +32,16 @@ afterEach(async () => {
 });
 
 describe('引导接口', () => {
+  it('模型省略可选范围时可以用 null，实际目标仍需当前页面提供编号', async () => {
+    const modelReply = { kind: 'highlight', targetId: 1, scopeId: null, instruction: '查看属性栏。' };
+    const app = service(async () => modelReply);
+    const result = await app.inject({ method: 'POST', url, headers, payload });
+    expect(result.json()).toEqual({ kind: 'highlight', targetId: 1, instruction: '查看属性栏。' });
+    modelReply.targetId = 42;
+    const invalid = await app.inject({ method: 'POST', url, headers, payload });
+    expect(invalid.statusCode).not.toBe(200);
+  });
+
   it('按开关和主机名只给模型发送本站的经验摘要，控件仍要用当前编号', async () => {
     const catalog = loadExperienceCatalog();
     const messages: { role: string; content: string }[][] = [];

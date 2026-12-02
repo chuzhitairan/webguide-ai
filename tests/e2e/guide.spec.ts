@@ -722,14 +722,14 @@ test('属性栏按钮没变时，选中对象变化也会使在途回复失效',
     await expect(site.locator('.webguide-popover')).toContainText('Export Layer B');
     await expect(site.locator('body')).not.toHaveAttribute('data-stale-guide', 'shown');
 
-    // 销毁侧栏页面会关闭旧端口，目标通过浏览器会话存储恢复。
+    // 侧栏是界面。卸载侧栏页面时，同一个后台会话继续持有网页和高亮。
     const panelUrl = panel.url();
     await panel.goto('about:blank');
-    await expect(site.locator('.webguide-popover')).toHaveCount(0);
+    await expect(site.locator('.webguide-popover')).toContainText('Export Layer B');
     await panel.goto(panelUrl);
     await expect(panel.getByLabel('我想做什么')).toHaveValue('找到当前选中对象的导出按钮');
     await expect(panel.getByLabel('模型 API 密钥')).toHaveValue(token);
-    await expect(panel.getByRole('button', { name: '继续引导' })).toBeVisible();
+    await expect(panel.getByRole('status')).toHaveText('Export Layer B');
     await panel.getByText('模型设置', { exact: true }).click();
     await panel.getByLabel('模型 API 地址').fill('https://another-model.example/v1');
     await expect(panel.getByLabel('模型 API 密钥')).toHaveValue('');

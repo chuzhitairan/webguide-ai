@@ -1,4 +1,5 @@
 import type { Evidence, Observation, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
+import { isGuideUi } from '../guide/page-messages.js';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
 
 const pageLimit = 40;
@@ -186,6 +187,7 @@ function* descendants(root: Element | Document): Iterable<Element> {
   const children = slot?.assignedNodes().length
     ? slot.assignedElements({ flatten: true }) : ((root as Element).shadowRoot ?? root).children;
   for (const child of children) {
+    if (isGuideUi(child)) continue;
     yield child;
     yield* descendants(child);
   }

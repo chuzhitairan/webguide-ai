@@ -1,4 +1,5 @@
 import { driver } from 'driver.js';
+import { guideLayoutChanged } from './dock-layout.js';
 
 export interface Renderer {
   show(element: Element, copy: { title: string; instruction: string }): void;
@@ -23,6 +24,7 @@ export function createRenderer(): Renderer {
         // 目标相同但模型换了措辞时，直接更新文字，保留正在显示的提示框。
         labels.title.textContent = copy.title;
         labels.description.textContent = copy.instruction;
+        ownerDocument?.dispatchEvent(new Event(guideLayoutChanged));
         return;
       }
       ownerDocument = element.ownerDocument;
@@ -54,6 +56,7 @@ export function createRenderer(): Renderer {
           },
         },
       }));
+      ownerDocument.dispatchEvent(new Event(guideLayoutChanged));
       focused?.focus({ preventScroll: true });
     },
     clear() {
@@ -62,6 +65,7 @@ export function createRenderer(): Renderer {
       stopCheckingPlacement = undefined;
       guide.destroy();
       ownerDocument?.documentElement.classList.remove('webguide-guiding');
+      ownerDocument?.dispatchEvent(new Event(guideLayoutChanged));
       focused?.focus({ preventScroll: true });
       ownerDocument = undefined;
       activeElement = undefined;
@@ -89,7 +93,10 @@ function watchSidebarPlacement(popover: HTMLElement, sidebar: Element): () => vo
     const panel = sidebar.getBoundingClientRect();
     const overlaps = card.left < panel.right && card.right > panel.left
       && card.top < panel.bottom && card.bottom > panel.top;
-    popover.classList.toggle('webguide-popover-obstructing', overlaps);
+    if (popover.classList.contains('webguide-popover-obstructing') !== overlaps) {
+      popover.classList.toggle('webguide-popover-obstructing', overlaps);
+      popover.ownerDocument.dispatchEvent(new Event(guideLayoutChanged));
+    }
   };
   // 窄窗口里 Driver 可能把气泡移回栏内。检查实际位置，文字仍可在扩展侧栏查看。
   const position = new MutationObserver(update);

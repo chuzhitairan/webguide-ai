@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, test as base } from '@playwright/test';
-import type { Page, Request, Route } from '@playwright/test';
+import type { FrameLocator, Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
 import type { VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
@@ -13,7 +13,8 @@ const mockEndpoint = mockOrigin + '/v1/chat/completions';
 
 export async function mockModel(panel: Page, key: string,
   decide: (input: GuideRequest, signal: AbortSignal, destinations: VerifiedDestination[]) => Promise<unknown>,
-  report?: (outcome: 'replied' | 'client-disconnected') => void, useExperience = false, endpoint = mockEndpoint) {
+  report?: (outcome: 'replied' | 'client-disconnected') => void, useExperience = false, endpoint = mockEndpoint,
+  controls: Page | FrameLocator = panel) {
   const context = panel.context();
   const pending = new Map<Request, AbortController>();
   function disconnected(request: Request) {
@@ -48,11 +49,11 @@ export async function mockModel(panel: Page, key: string,
   }
   context.on('requestfailed', disconnected);
   await context.route(endpoint, reply);
-  await panel.getByText('模型设置', { exact: true }).click();
-  await panel.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
-  await panel.getByLabel('模型名称').fill('test-model');
-  await panel.getByLabel('启用导航经验（试验）').setChecked(useExperience);
-  await panel.getByText('模型设置', { exact: true }).click();
+  await controls.getByText('模型设置', { exact: true }).click();
+  await controls.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
+  await controls.getByLabel('模型名称').fill('test-model');
+  await controls.getByLabel('启用导航经验（试验）').setChecked(useExperience);
+  await controls.getByText('模型设置', { exact: true }).click();
   return async () => {
     for (const controller of pending.values()) controller.abort();
     context.off('requestfailed', disconnected);
@@ -60,8 +61,10 @@ export async function mockModel(panel: Page, key: string,
   };
 }
 
-export const test = base.extend<{ extension: { panel: Page; activate(site: Page): Promise<void> } }>({
-  extension: async ({}, use, testInfo) => {
+export const test = base.extend<{ showTrialConsent: boolean; launchInDock: boolean; extension: { panel: Page; activate(site: Page): Promise<void> } }>({
+  showTrialConsent: [false, { option: true }],
+  launchInDock: [false, { option: true }],
+  extension: async ({ showTrialConsent, launchInDock }, use, testInfo) => {
     const root = resolve(testInfo.outputDir);
     await mkdir(root, { recursive: true });
     const profile = await mkdtemp(resolve(root, 'chromium-'));
@@ -78,7 +81,10 @@ export const test = base.extend<{ extension: { panel: Page; activate(site: Page)
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
         const extensionId = new URL(worker.url()).hostname;
         const panel = context.pages()[0] ?? await context.newPage();
-        await panel.goto('chrome-extension://' + extensionId + '/sidepanel.html');
+        if (!launchInDock) {
+          await panel.goto('chrome-extension://' + extensionId + '/sidepanel.html');
+          if (!showTrialConsent) await panel.getByRole('button', { name: '暂不开启' }).click();
+        }
         let debuggingBrowser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
         try {
           await use({

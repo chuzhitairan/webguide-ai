@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { chooseGuide } from '../model-client.js';
+import { chooseGuide, RejectedGuideDecision } from '../model-client.js';
 import { createGuideSession, guideRequestLimit } from '../session.js';
 import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
 import type { Decision, Evidence, GuideRequest, ReadQuery } from '../../../../api/src/guide-protocol.js';
@@ -8,6 +8,93 @@ const button: Evidence = { id: 2, label: 'Publish settings', role: 'button', vie
 const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', viewport: true, available: true };
 const search: ReadQuery = { type: 'search', query: 'Publish' };
 const inspect: ReadQuery = { type: 'inspect', id: 1 };
+
+it('设置入口分岔时等用户回答，网页点击和重连不会重开判断', async () => {
+  const question = '你要找 DNS 管理、域名信息，还是安全设置？';
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'ask', instruction: question })
+    .mockResolvedValueOnce({ kind: 'highlight', targetId: 7, instruction: '打开 DNS 管理。' });
+  const apply = vi.fn().mockResolvedValue(true);
+  const report = vi.fn();
+  const view: GuidePage = {
+    async snapshot() { return { site: 'console.example', title: '域名管理', truncated: false,
+      nodes: ['DNS 管理', '域名信息', '安全设置'].map((label, index) => ({
+        id: index + 7, label, role: 'button', viewport: true, available: true,
+      })) }; },
+    async read() { return []; }, apply, async verify() { return true; }, trackScroll() {}, clear() {},
+  };
+  const session = createGuideSession('带我找到域名设置', { choose, report });
+  await session.attach(view);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'asking', text: question });
+  session.invalidate(false, { site: 'console.example', label: '查看帮助', role: 'button' });
+  await session.refresh('user');
+  session.detach('navigation');
+  await session.attach(view);
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'asking', text: question });
+  await session.reply('DNS 管理');
+  expect(choose.mock.lastCall?.[0]).toMatchObject({ goal: '带我找到域名设置', userAnswer: 'DNS 管理' });
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'highlight', targetId: 7, instruction: '打开 DNS 管理。', reveal: true });
+});
+
+it('重复补看无结果时只用已有证据收尾，普通点击不会重启本轮', async () => {
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'observe', queries: [search] })
+    .mockResolvedValueOnce({ kind: 'observe', queries: [{ type: 'search', query: '  publish  ' }] })
+    .mockRejectedValueOnce(new RejectedGuideDecision())
+    .mockResolvedValueOnce({ kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' });
+  const read = vi.fn<GuidePage['read']>().mockResolvedValue([{ query: search, nodes: [], status: 'empty', truncated: false }]);
+  const report = vi.fn();
+  const view: GuidePage = {
+    async snapshot() { return { site: 'example.test', title: 'Project', nodes: [button], truncated: false }; },
+    read, async apply() { return true; }, async verify() { return true; }, trackScroll() {}, clear() {},
+  };
+  const session = createGuideSession('找到发布设置', { choose, report });
+  await session.attach(view);
+  expect(read).toHaveBeenCalledExactlyOnceWith([search]);
+  expect(choose.mock.calls.map(([input]) => input.finishOnly)).toEqual([false, false, true]);
+  expect(choose.mock.lastCall?.[0].feedback).toContain('本轮已经执行过');
+  expect(report).toHaveBeenLastCalledWith({ kind: 'paused', text: expect.stringContaining('本轮已结束') });
+  session.invalidate(false, { site: 'example.test', label: '更多', role: 'button' });
+  await session.refresh('user');
+  await session.refresh('soft');
+  expect(choose).toHaveBeenCalledTimes(3);
+  session.detach('navigation');
+  await session.attach(view);
+  expect(choose).toHaveBeenCalledTimes(4);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '打开发布设置。' });
+});
+
+it('人工暂停会取消正在等待的判断，继续时保留已用额度', async () => {
+  let reply!: (decision: Decision) => void;
+  const previous = new Promise<Decision>(resolve => { reply = resolve; });
+  const decision: Decision = { kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' };
+  const choose = vi.fn<(input: GuideRequest, signal: AbortSignal) => Promise<Decision>>()
+    .mockReturnValueOnce(previous).mockResolvedValueOnce(decision);
+  const saveUsed = vi.fn().mockResolvedValue(undefined);
+  const apply = vi.fn().mockResolvedValue(true);
+  const clear = vi.fn();
+  const session = createGuideSession('找到发布设置', { choose, saveUsed, report() {}, used: 3 });
+  const first = session.attach({
+    async snapshot() { return { site: 'example.test', title: 'Project', nodes: [button], truncated: false }; },
+    async read() { return []; }, apply, async verify() { return true; }, trackScroll() {}, clear,
+  });
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(1));
+  const signal = choose.mock.calls[0][1];
+  session.pause();
+  expect(signal.reason).toMatchObject({ name: 'AbortError', trigger: 'user-pause' });
+  expect(clear).toHaveBeenCalledWith(true);
+  await session.refresh('user');
+  reply(decision);
+  await first;
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(apply).not.toHaveBeenCalled();
+
+  await session.resume();
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(saveUsed.mock.calls).toEqual([[4], [5]]);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
 
 it('继续引导时沿用已经收到的公开来源，不再次联网', async () => {
   const source = { id: 'web-search-1', url: 'https://docs.example.test/help', title: 'Help' };

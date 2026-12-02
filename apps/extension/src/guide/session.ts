@@ -3,6 +3,8 @@ import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestinatio
 import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
+import { GuideInterrupted } from './diagnostics.js';
+import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
 
 export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true };
 export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
@@ -22,7 +24,7 @@ export interface GuidePage {
   apply(decision: PageDecision): Promise<boolean>;
   verify(proofs: PageProof[], finish?: string, reveal?: true): Promise<boolean>;
   trackScroll(id?: number): void;
-  clear(): void;
+  clear(invalidate?: boolean): void;
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
@@ -31,6 +33,7 @@ interface SessionOptions {
     Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
   useNativeSearch?: boolean;
   report(status: GuideStatus): void;
+  highlight?(event: HighlightDiagnostic, site: string, call: number): void;
   used?: number;
   saveUsed?(used: number): Promise<void>;
   progress?: GuideProgress;
@@ -41,6 +44,15 @@ const maxJudgments = 3;
 export const guideRequestLimit = 12;
 // 一轮内可能多次补看和询问模型。用户看完指引再操作的时间另计。
 const roundTimeMs = 45_000;
+const noEvidence = '本轮已结束。当前页面还没有足够的线索确定下一步。可以补充想找的具体入口，或切到相关页面后再试。';
+
+function queryKey(query: ReadQuery) {
+  switch (query.type) {
+    case 'search': return JSON.stringify([query.type, query.region, query.query.trim().replace(/\s+/g, ' ').toLowerCase()]);
+    case 'region': return JSON.stringify([query.type, query.id, Boolean(query.includeOffscreen)]);
+    case 'inspect': return JSON.stringify([query.type, query.id]);
+  }
+}
 
 export function createGuideSession(goal: string, options: SessionOptions) {
   let page: GuidePage | undefined;
@@ -52,7 +64,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let recentClick = options.progress?.recentClick;
   let softPending = false;
   let pausedAfterError = false;
-  let asking = false;
+  let pausedByUser = false;
+  let halted: { kind: 'asking' | 'paused'; text: string } | undefined;
   let completed = false;
   let webResults = options.progress?.webSources ?? [];
   let answer = options.progress?.answer;
@@ -89,14 +102,26 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     saveProgress();
   }
 
-  function cancel() {
+  function cancel(trigger: Interruption) {
     revision++;
-    inFlight?.abort();
+    inFlight?.abort(new GuideInterrupted(trigger));
     inFlight = undefined;
     softPending = false;
     pending = undefined;
     confirming = false;
     proofs.clear();
+  }
+
+  function halt(kind: 'asking' | 'paused', text: string) {
+    page?.clear(true);
+    shown = undefined;
+    halted = { kind, text };
+    options.report(halted);
+  }
+
+  function acceptNavigation(trigger: Interruption) {
+    // 结束本轮后，普通点击和页面更新不重启模型。真正到达下一页时可以继续核对。
+    if (trigger === 'navigation' && halted?.kind === 'paused') halted = undefined;
   }
 
   function hasConflictingTargets(result: Decision): boolean {
@@ -153,28 +178,27 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   }
 
   async function refresh(reason: 'user' | 'soft' | 'lost') {
-    if (!page || completed || (asking && reason !== 'user') || ((pending || confirming) && reason === 'soft')) return;
+    if (!page || completed || pausedByUser || halted || ((pending || confirming) && reason === 'soft')) return;
     if (reason === 'soft' && inFlight) {
       softPending = true;
       return;
     }
     if (reason === 'user') {
-      cancel();
+      cancel('new-round');
       round = { judgments: 0, elapsed: 0, retried: false };
       pausedAfterError = false;
-      asking = false;
     }
     if (reason === 'lost') {
-      cancel();
+      cancel('target-lost');
       shown = undefined;
     }
     if (inFlight || pausedAfterError) return;
     if (used >= guideRequestLimit) {
-      options.report({ kind: 'paused', text: '本次引导已用完调用额度。可以继续尝试。' });
+      halt('paused', '本次引导已用完调用额度。可以继续尝试。');
       return;
     }
     if (round.judgments >= maxJudgments || round.elapsed >= roundTimeMs) {
-      if (!shown) options.report({ kind: 'paused', text: '还缺少能继续的页面线索。可以调整页面后再试。' });
+      if (!shown) halt('paused', noEvidence);
       return;
     }
     const targetPage = page;
@@ -185,6 +209,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const deadline = AbortSignal.timeout(roundTimeMs - round.elapsed);
     const signal = AbortSignal.any([controller.signal, deadline]);
     const current = () => inFlight === controller && !signal.aborted;
+    let finishWithKnownEvidence = false;
     if (!shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
     async function decide(input: Omit<GuideRequest, 'finishOnly'>) {
@@ -193,9 +218,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
         // 只有新任务的第一条模型请求可以联网。网络重试沿用普通指引。
         const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
-        used++;
+        const call = ++used;
         // 重试也占一次额度。最后一次请求必须用手头的证据给出可交付的判断。
-        const finishOnly = runningRound.judgments === maxJudgments || used === guideRequestLimit;
+        const finishOnly = finishWithKnownEvidence || runningRound.judgments === maxJudgments || used === guideRequestLimit;
         await options.saveUsed?.(used);
         signal.throwIfAborted();
         const request = { ...input, finishOnly, ...(correction ? {
@@ -205,12 +230,12 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const result = options.useNativeSearch || webResults.length
           ? await options.choose(request, signal, { available: canSearch, results: webResults })
           : await options.choose(request, signal);
-        return { result, finishOnly };
+        return { result, finishOnly, call };
       }
       try {
         return await send();
       } catch (error) {
-        if (signal.aborted || runningRound.retried || used >= guideRequestLimit) throw error;
+        if (signal.aborted || finishWithKnownEvidence || runningRound.retried || used >= guideRequestLimit) throw error;
         runningRound.retried = true;
         return await send(error instanceof RejectedGuideDecision
           ? '上次决定未通过核对。请重新给出协议规定的一步，使用 kind 字段和本轮有效编号。requirements 为空时要在同一回复给出完整的终点条件。'
@@ -221,6 +246,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     try {
       let snapshot = await targetPage.snapshot(reason === 'user');
       const reads: ReadResult[] = [];
+      const queried = new Set<string>();
       const evidence = new Map(snapshot.nodes.map(node => [node.id, node]));
       // 只有用户开始或推进引导时才移动视口，后台复查沿用用户当前的位置。
       const canReveal = (proof: PageProof) => reason === 'user' && proof.source === 'point';
@@ -233,6 +259,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。') {
         snapshot = await targetPage.snapshot(false);
         reads.length = 0;
+        queried.clear();
         evidence.clear();
         proofs.clear();
         for (const node of snapshot.nodes) evidence.set(node.id, node);
@@ -244,11 +271,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const confirmationHint = arrivalConfirmation
           ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若已有实际选择线索，目的页也显示对应对象，请提交到达证明，由侧栏确认。'
           : undefined;
-        const { result, finishOnly } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
+        const { result, finishOnly, call } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
           ...(recentClick === undefined ? {} : { recentClick }),
           feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined });
-        if (!current()) return;
+        function skipHighlight(outcome: HighlightOutcome) {
+          if (result.kind === 'highlight') options.highlight?.({ targetId: result.targetId, phase: 'next', outcome }, snapshot.site, call);
+        }
+        if (!current()) { skipHighlight('stale-decision'); return; }
         if (result.kind === 'webSources') {
           webResults = result.results;
           saveProgress();
@@ -268,6 +298,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           saveProgress();
         }
         reviewRequirements = false;
+        if (result.kind === 'ask' || result.kind === 'blocked') {
+          halt(result.kind === 'ask' ? 'asking' : 'paused', result.instruction);
+          return;
+        }
         if (result.kind === 'openPage') {
           // 后台页面变化只触发复查。用户开始或推进的回合才可能直接开页。
           if (reason !== 'user') return;
@@ -290,6 +324,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (hasConflictingTargets(result)) {
+          skipHighlight('conflicting-proof');
           if (finishOnly) break;
           await reread('同一入口的完成证明指向多个控件。请核对唯一的最终控件，把所属对象放在同一条证明的 checks 中。');
           continue;
@@ -306,7 +341,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           submitted.add(index);
           // 单项任务由收尾请求核对一次；组合任务先积累当前轮已复查的证据。
           if (pageRequirements.length === 1 || await verifyObservedProof(proof)) proofs.set(index, proof);
-          if (!current()) return;
+          if (!current()) { skipHighlight('stale-decision'); return; }
         }
         // 已有一部分通过时先核对缺项。用户点选后已经到达目的页，也给可能重复的指引一次复核机会。
         const checkBeforeHighlight = result.kind === 'highlight' && recentClick && !shown
@@ -314,6 +349,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           && [...proofs.values()].some(proof => proof.source === 'arrival');
         if (!finishOnly && !followedUpOnProofs && (result.kind === 'keep' || checkBeforeHighlight)
           && proofs.size > 0 && proofs.size < pageRequirements.length) {
+          skipHighlight('checking-proof-first');
           followedUpOnProofs = true;
           reviewRequirements = result.kind === 'keep' && submitted.size === requirements.length && canReviewRequirements(requirements);
           if (reviewRequirements) {
@@ -336,6 +372,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (requirements.length && proofs.size === pageRequirements.length) {
+          skipHighlight('checking-proof-first');
           if (await settle(targetPage, current, [...proofs.values()].some(canReveal)) || !current()) return;
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
           if (finishOnly) break;
@@ -347,15 +384,33 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (result.kind === 'observe' && !finishOnly) {
-          const queryResults = await targetPage.read(result.queries);
+          const fresh = result.queries.filter(query => {
+            const key = queryKey(query);
+            if (queried.has(key)) return false;
+            queried.add(key);
+            return true;
+          });
+          if (!fresh.length) {
+            finishWithKnownEvidence = true;
+            feedback = '本轮已经执行过这些补看。请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
+            continue;
+          }
+          const queryResults = await targetPage.read(fresh);
           if (!current()) return;
           reads.push(...queryResults);
           for (const item of queryResults) for (const node of item.nodes) evidence.set(node.id, node);
+          if (queryResults.every(item => item.status !== 'ok' || !item.nodes.length)) {
+            feedback = '刚才的补看没有找到可用线索。区分需要用户补充的目标和页面缺少的入口，只在能明确指出新线索时再补看。';
+          }
           continue;
         }
         if (result.kind === 'highlight') {
           const target = evidence.get(result.targetId);
-          if (reason === 'soft' && shown?.target && shown.target.id !== target?.id) return;
+          if (reason === 'soft' && shown?.target && shown.target.id !== target?.id) {
+            skipHighlight('kept-current-highlight');
+            return;
+          }
+          if (!target) skipHighlight('missing-evidence');
           const applied = target && await targetPage.apply({ kind: 'highlight', targetId: result.targetId, instruction: result.instruction,
             ...(result.scopeId === undefined ? {} : { scopeIds: [result.scopeId] }),
             ...(reason === 'user' ? { reveal: true } : {}) });
@@ -383,18 +438,22 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           rememberAction();
         }
         shown = { instruction: result.instruction };
-        asking = result.kind === 'ask';
         options.report({
-          kind: asking ? 'asking' : result.kind === 'blocked' ? 'paused' : result.kind === 'wait' ? 'waiting' : 'guiding',
+          kind: result.kind === 'wait' ? 'waiting' : 'guiding',
           text: result.instruction,
         });
         return;
       }
       if (inFlight === controller && !shown) {
-        options.report({ kind: 'paused', text: deadline.aborted ? '等待模型超时，可以重试。' : '当前证据不足，请调整页面后再试。' });
+        if (deadline.aborted) options.report({ kind: 'paused', text: '等待模型超时，可以重试。' });
+        else halt('paused', noEvidence);
       }
     } catch (error) {
       if (inFlight === controller) {
+        if (finishWithKnownEvidence && error instanceof RejectedGuideDecision) {
+          halt('paused', noEvidence);
+          return;
+        }
         // 页面可能仍在更新。暂停后等用户继续或实际操作，避免后台悄悄开启下一次判断。
         pausedAfterError = true;
         const text = deadline.aborted ? '等待模型超时，可以重试。'
@@ -414,14 +473,28 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   }
 
   return {
+    pause() {
+      pausedByUser = true;
+      cancel('user-pause');
+      page?.clear(true);
+      shown = undefined;
+    },
+    resume() {
+      pausedByUser = false;
+      if (halted) { options.report(halted); return; }
+      return refresh('user');
+    },
     attach(next: GuidePage) {
       page?.clear();
       page = next;
       shown = undefined;
-      asking = false;
+      if (halted && !pausedByUser) options.report(halted);
       return refresh('user');
     },
-    invalidate(followedGuide = false, click?: RecentClick) {
+    invalidate(followedGuide = false, click?: RecentClick, trigger: Interruption = 'page-action') {
+      acceptNavigation(trigger);
+      if (pausedByUser) return;
+      if (halted?.kind === 'asking') return;
       // 新点击可以推进用户自己的路线。只有同一次点击确实命中高亮，才一起保留那条指引。
       const instruction = followedGuide && shown?.target ? shown.instruction : undefined;
       if (click) {
@@ -429,18 +502,20 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         recentAction = instruction;
         saveProgress();
       } else if (instruction) rememberAction(instruction);
-      cancel();
+      cancel(trigger);
       page?.clear();
       shown = undefined;
     },
-    detach() {
-      cancel();
+    detach(trigger: Interruption = 'connection-lost') {
+      acceptNavigation(trigger);
+      cancel(trigger);
       page?.clear();
       page = undefined;
       shown = undefined;
     },
     refresh,
     reply(value: string) {
+      if (pausedByUser || halted?.kind !== 'asking') return;
       answer = value;
       recentAction = undefined;
       recentClick = undefined;
@@ -449,7 +524,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       pointed.clear();
       arrivalConfirmation = undefined;
       saveProgress();
-      asking = false;
+      halted = undefined;
       return refresh('user');
     },
     async confirm(index: number) {

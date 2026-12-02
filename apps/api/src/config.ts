@@ -7,13 +7,15 @@ export function isExtensionOrigin(origin: unknown): origin is string {
   return typeof origin === 'string' && extensionOrigin.test(origin);
 }
 
-export function readConfig(env: Record<string, string | undefined>): { host: '127.0.0.1'; port: number } {
+export function readConfig(env: Record<string, string | undefined>): { host: '127.0.0.1' | '0.0.0.0'; port: number } {
   const rawPort = env.WG_PORT ?? '43130';
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('WG_PORT 必须是 1 到 65535 之间的端口号');
   }
-  return { host: '127.0.0.1', port };
+  const host = env.WG_HOST ?? '127.0.0.1';
+  if (host !== '127.0.0.1' && host !== '0.0.0.0') throw new Error('WG_HOST 需要 127.0.0.1 或 0.0.0.0。');
+  return { host, port };
 }
 
 export function readGuideConfig(env: Record<string, string | undefined>):

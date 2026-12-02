@@ -4,12 +4,17 @@ import { createObservation, describeClick } from '../src/page/snapshot.js';
 import { clipsOverflow, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
-import { guidePort } from '../src/guide/page-messages.js';
-import type { PageCommand, PageRequest, PageSignal } from '../src/guide/page-messages.js';
+import { createCompactGuide } from '../src/page/compact-guide.js';
+import { dockClose, expandGuide } from '../src/guide/control-messages.js';
+import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
+import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
 import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
 import type { PageProof } from '../src/guide/session.js';
+import type { HighlightOutcome } from '../src/guide/diagnostics.js';
 
 type Port = ReturnType<typeof browser.runtime.connect>;
+type PageTarget = NonNullable<ReturnType<ReturnType<typeof createObservation>['resolve']>>;
+type TargetCheck = { target: PageTarget; failure?: undefined } | { target?: undefined; failure: HighlightOutcome };
 
 const pointRoles = new Set(['button', 'link', 'row', 'gridcell', 'treeitem', 'option', 'tab', 'menuitem',
   'menuitemcheckbox', 'menuitemradio', 'checkbox', 'radio', 'switch', 'textbox', 'combobox', 'searchbox']);
@@ -51,6 +56,15 @@ function connect(port: Port): () => void {
   let scrollHint: { id: number; element: Element; key: string } | 'any' | undefined;
   const events = new AbortController();
   const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
+  const compact = createCompactGuide(document, {
+    expand: () => { void browser.runtime.sendMessage({ type: expandGuide }).catch(() => {}); },
+    close: () => { void browser.runtime.sendMessage({ type: dockClose }).catch(() => {}); },
+    pause: () => notify('pause-guide'),
+    resume: () => notify('resume-guide'),
+    stop: () => notify('stop-guide'),
+  });
+  // 有引导连接时发一条轻量消息，让 MV3 后台在等待用户操作时继续持有任务。
+  const alive = setInterval(() => { try { notify('alive'); } catch { clearInterval(alive); } }, 20_000);
 
   function linkAddress(id: number) {
     const target = observation?.resolve(id);
@@ -170,26 +184,33 @@ function connect(port: Port): () => void {
     queueCheck();
   }, { capture: true, signal: events.signal });
 
-  function visibleTarget(id: number) {
+  function checkTarget(id: number): TargetCheck {
     const target = observation?.resolve(id);
-    if (!target?.evidence.viewport || !target.evidence.available) return;
+    if (!target) return { failure: 'target-missing' };
+    if (!target.evidence.available) return { failure: 'target-unavailable' };
+    if (!target.evidence.viewport) return { failure: 'not-in-viewport' };
     const { element, control } = target;
     const rect = element.getBoundingClientRect();
     // 先核对完整视口和实际命中点，再让 Driver 绘制。
-    if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) return;
+    if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) return { failure: 'not-in-viewport' };
     for (let parent = pageParent(element); parent; parent = pageParent(parent)) {
       const style = getComputedStyle(parent);
       const box = parent.getBoundingClientRect();
       if (clipsOverflow(style, 'x')
-        && (rect.left < box.left + parent.clientLeft || rect.right > box.left + parent.clientLeft + parent.clientWidth)) return;
+        && (rect.left < box.left + parent.clientLeft || rect.right > box.left + parent.clientLeft + parent.clientWidth)) return { failure: 'clipped' };
       if (clipsOverflow(style, 'y')
-        && (rect.top < box.top + parent.clientTop || rect.bottom > box.top + parent.clientTop + parent.clientHeight)) return;
+        && (rect.top < box.top + parent.clientTop || rect.bottom > box.top + parent.clientTop + parent.clientHeight)) return { failure: 'clipped' };
     }
-    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+    // WebGuide 的悬浮控件会给高亮让位，命中检查只关心网页本身的遮挡。
+    const hit = document.elementsFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
+      .find(element => !isGuideUi(element));
     // 透明输入框可能正好覆盖关联的可见标签，两者都能接到这次操作。
     if (hit && (hit === control || element.contains(hit) || (element.getRootNode() instanceof ShadowRoot
-      && (element.getRootNode() as ShadowRoot).host === hit))) return target;
+      && (element.getRootNode() as ShadowRoot).host === hit))) return { target };
+    return { failure: 'hit-test-mismatch' };
   }
+
+  function visibleTarget(id: number) { return checkTarget(id).target; }
 
   function scrollKey(id: number) {
     return JSON.stringify(observation?.read({ type: 'region', id }).nodes
@@ -220,15 +241,21 @@ function connect(port: Port): () => void {
     });
   }
 
-  async function targetForDisplay(id: number, scopeIds: number[] = [], reveal = false) {
-    const visible = visibleTarget(id);
-    if (visible) return !pointRoles.has(visible.evidence.role) || provesScope(visible.element, visible.evidence.label, scopeIds)
-      ? visible : undefined;
-    if (!reveal || revealing) return;
+  async function targetForDisplay(id: number, scopeIds: number[] | undefined, reveal: boolean | undefined,
+    record: (outcome: HighlightOutcome) => void) {
+    const visible = checkTarget(id);
+    if (visible.target) {
+      const { target } = visible;
+      if (!pointRoles.has(target.evidence.role) || provesScope(target.element, target.evidence.label, scopeIds)) return target;
+      record('scope-unverified');
+      return;
+    }
+    if (!reveal || revealing) { record(visible.failure); return; }
     const source = observation;
     const before = source?.resolve(id);
-    if (!source || !before?.evidence.available || !pointRoles.has(before.evidence.role)
-      || !provesScope(before.element, before.evidence.label, scopeIds, false) || !revealVertically(before.element)) return;
+    if (!source || !before?.evidence.available || !pointRoles.has(before.evidence.role)) { record(visible.failure); return; }
+    if (!provesScope(before.element, before.evidence.label, scopeIds, false)) { record('scope-unverified'); return; }
+    if (!revealVertically(before.element)) { record(visible.failure); return; }
 
     clear();
     revealing = true;
@@ -237,9 +264,11 @@ function connect(port: Port): () => void {
     await new Promise(resolve => setTimeout(resolve, 80));
     revealing = false;
     if (stopped || document.visibilityState === 'hidden' || observation !== source || generation !== startedIn
-      || observed !== generation || !sameContext(source.page())) return;
-    const target = visibleTarget(id);
-    return target && provesScope(target.element, target.evidence.label, scopeIds) ? target : undefined;
+      || observed !== generation || !sameContext(source.page())) { record('stale-page'); return; }
+    const checked = checkTarget(id);
+    if (!checked.target) { record(checked.failure); return; }
+    if (!provesScope(checked.target.element, checked.target.evidence.label, scopeIds)) { record('scope-unverified'); return; }
+    return checked.target;
   }
 
   function arrivalScope(identity: Evidence) {
@@ -303,12 +332,17 @@ function connect(port: Port): () => void {
       (content, element) => content.role === 'text' && element.localName === 'p');
   }
 
-  async function handle(command: PageCommand) {
+  async function handle(command: PageCommand, record: (outcome: HighlightOutcome) => void) {
+    if (command.kind === 'compact') { compact.show(command.state); return true; }
     if (command.kind === 'clear') {
+      if (command.invalidate) generation++;
       clear();
       return true;
     }
-    if (stopped || document.visibilityState === 'hidden') return null;
+    if (stopped || document.visibilityState === 'hidden') {
+      record(stopped ? 'stale-page' : 'page-hidden');
+      return null;
+    }
     if (command.kind === 'snapshot') {
       if (command.newRound || !observation) {
         // 等页面稳定后重新解析原目标。脱离文档或被复用的控件会自然失效。
@@ -327,8 +361,10 @@ function connect(port: Port): () => void {
       return page;
     }
     // 用户操作之后、侧栏收到事件之前到达的回复也必须作废。
-    if (!observation || observed !== generation) return null;
-    if (!sameContext(observation.page())) return null;
+    if (!observation || observed !== generation || !sameContext(observation.page())) {
+      record('stale-page');
+      return null;
+    }
     if (command.kind === 'check-open-context') {
       // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
       if (location.href !== addressAtRead) return false;
@@ -351,14 +387,16 @@ function connect(port: Port): () => void {
     }
 
     if (command.kind === 'verify') {
-      if (!command.proofs.every(proof => verifies(proof, command.reveal))) return false;
+      if (!command.proofs.every(proof => verifies(proof, command.reveal))) { record('completion-check-failed'); return false; }
       if (!command.finish) return true;
       const point = command.proofs.find(proof => proof.source === 'point');
       if (point) {
-        const target = await targetForDisplay(point.targetId, pointScopes(point), command.reveal);
-        if (!target || (command.reveal && !command.proofs.every(proof => verifies(proof)))) return false;
+        const target = await targetForDisplay(point.targetId, pointScopes(point), command.reveal, record);
+        if (!target) return false;
+        if (command.reveal && !command.proofs.every(proof => verifies(proof))) { record('completion-check-failed'); return false; }
         currentTarget = point.targetId;
         renderer.show(target.element, { title: '已找到', instruction: command.finish });
+        record(target.element.classList.contains('driver-active-element') ? 'shown' : 'not-rendered');
         // 会话已完成，单独监听最后一次点击，让网站照常处理这次操作。
         finishClick = new AbortController();
         document.addEventListener('click', event => {
@@ -374,22 +412,25 @@ function connect(port: Port): () => void {
     }
 
     const decision = command.decision;
-    const target = await targetForDisplay(decision.targetId, decision.scopeIds, decision.reveal);
+    const target = await targetForDisplay(decision.targetId, decision.scopeIds, decision.reveal, record);
     if (!target) return false;
     scrollHint = undefined;
     scrolled = false;
     currentTarget = decision.targetId;
     renderer.show(target.element, { title: '下一步', instruction: decision.instruction });
+    record(target.element.classList.contains('driver-active-element') ? 'shown' : 'not-rendered');
     signature = summarize(observation.page().nodes);
     return true;
   }
 
   port.onMessage.addListener(async ({ id, command }: PageRequest) => {
-    const value = await handle(command).catch(() => null);
+    let highlight: HighlightOutcome | undefined;
+    const value = await handle(command, outcome => { highlight = outcome; }).catch(() => null);
     try {
-      port.postMessage({ id, value });
+      const response: PageResponse = { id, value, ...(highlightTarget(command) ? { highlight: highlight ?? 'page-error' } : {}) };
+      port.postMessage(response);
     } catch {
-      // 等待滚动期间可能切换标签页或关闭了侧栏。
+      // 等待滚动期间可能切换标签页或结束了引导。
     }
   });
   function close() {
@@ -397,6 +438,8 @@ function connect(port: Port): () => void {
     stopWatch();
     events.abort();
     clearTimeout(checkTimer);
+    clearInterval(alive);
+    compact.show();
     clear();
   }
   port.onDisconnect.addListener(close);

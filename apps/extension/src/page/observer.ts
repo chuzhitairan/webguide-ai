@@ -1,3 +1,5 @@
+import { isGuideUi } from '../guide/page-messages.js';
+
 type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';
 
 const actionable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"],'
@@ -18,6 +20,7 @@ export function watchPage(
   const userAction = (event: Event) => {
     if (!event.isTrusted) return;
     const path = event.composedPath();
+    if (path.some(node => node instanceof view.Element && isGuideUi(node))) return;
     if (path.some(node => node instanceof view.Element && node.matches(actionable))) {
       notify(event.type === 'click' ? 'user-click' : 'user-action', path);
     }
@@ -25,10 +28,14 @@ export function watchPage(
   const registered = new WeakSet<Document | ShadowRoot>();
   const watchOptions = { subtree: true, childList: true, attributes: true, characterData: true };
   const observer = new view.MutationObserver(changes => {
+    let pageChanged = false;
     for (const change of changes) {
+      // 拖动悬浮球只挪动扩展的界面，别让这类位置变化触发网页复查。
+      if (change.target instanceof view.Element && isGuideUi(change.target)) continue;
+      pageChanged = true;
       for (const child of change.addedNodes) if (child instanceof view.Element) findShadowRoots(child);
     }
-    checkTarget();
+    if (pageChanged) checkTarget();
   });
 
   function observe(root: Document | ShadowRoot) {
@@ -39,8 +46,8 @@ export function watchPage(
   }
 
   function findShadowRoots(root: Document | ShadowRoot | Element) {
-    if (root instanceof view!.Element && root.shadowRoot) observe(root.shadowRoot);
-    for (const element of root.querySelectorAll('*')) if (element.shadowRoot) observe(element.shadowRoot);
+    if (root instanceof view!.Element && root.shadowRoot && !isGuideUi(root)) observe(root.shadowRoot);
+    for (const element of root.querySelectorAll('*')) if (element.shadowRoot && !isGuideUi(element)) observe(element.shadowRoot);
   }
   observe(document);
 

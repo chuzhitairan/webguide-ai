@@ -231,8 +231,10 @@ function parseProof(value: unknown): RequirementProof | undefined {
 }
 
 function parseTarget({ targetId, scopeId }: Record<string, unknown>): Target | undefined {
-  if (!isId(targetId) || (scopeId !== undefined && !isId(scopeId))) return;
-  return { targetId, ...(scopeId === undefined ? {} : { scopeId }) };
+  // 模型偶尔用 null 表示省略可选区域。浏览器仍会照常核对同名控件的归属。
+  const scope = scopeId ?? undefined;
+  if (!isId(targetId) || (scope !== undefined && !isId(scope))) return;
+  return { targetId, ...(scope === undefined ? {} : { scopeId: scope }) };
 }
 
 // 只从允许的字段重建决定。编号是否属于当前轮由调用方根据现场证据核对。
