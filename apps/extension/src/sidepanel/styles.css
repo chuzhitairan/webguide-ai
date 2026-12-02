@@ -68,7 +68,9 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
 .dock-brand::before { content: ''; flex: 0 0 8px; height: 12px; border-radius: 2px;
   background: radial-gradient(circle at 2px 2px, #648374 1px, transparent 1.3px) 0 0 / 4px 4px; }
 .dock-panel .task-form { background: transparent; border: 0; padding: 0; gap: 8px; }
-.dock-panel .dock-close { min-height: 28px; padding: 2px 7px; }
+.dock-window-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dock-window-actions button { min-height: 28px; padding: 2px 7px; }
+.dock-window-actions .dock-close { min-width: 28px; font-size: 19px; line-height: 1; }
 .dock-panel .guide-state { margin: 7px 0; }
 .dock-panel .trial-record { margin-top: 8px; padding-top: 6px; }
 .dock-panel .current-goal { font-size: 1rem; line-height: 1.45; margin: 0 0 5px; overflow-wrap: anywhere; }

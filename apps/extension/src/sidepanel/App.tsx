@@ -148,7 +148,12 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   const heading = <header className="panel-heading">
     <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
-    {dock ? <button className="quiet dock-close" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
+    {dock ? <div className="dock-window-actions">
+      <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
+      <button className="quiet dock-close" type="button" aria-label="关闭 WebGuide AI"
+        title={active ? '关闭并停止引导' : '关闭 WebGuide AI'}
+        onClick={() => { condense.current = null; void control({ kind: 'close-dock' }); }}>×</button>
+    </div>
       : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
   </header>;
 

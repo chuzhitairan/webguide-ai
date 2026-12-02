@@ -7,6 +7,7 @@ export const expandGuide = 'webguide-expand';
 export const dockMessage = 'webguide-dock';
 export const dockFallback = 'webguide-dock-fallback';
 export const dockRestore = 'webguide-dock-restore';
+export const dockClose = 'webguide-dock-close';
 export const nativePanelPort = 'webguide-native:';
 export const modelSessionKey = 'webguide-model-session';
 export const modelSettingsKey = 'webguide-model-settings';
@@ -36,6 +37,6 @@ export type GuideControl =
   | { kind: 'allow-open'; allowed: boolean }
   | { kind: 'consent'; enabled: boolean }
   | { kind: 'dock-size'; height: number; grip?: DockGrip }
-  | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'minimize' | 'fold-ball' | 'expand' };
+  | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'minimize' | 'fold-ball' | 'expand' | 'close-dock' };
 
 export type CompactState = { kind: GuideStatus['kind']; text: string; active: boolean; pausedByUser?: boolean };

@@ -1,7 +1,7 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { bindingKey } from '../src/guide/browser-link.js';
-import { controlMessage, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
+import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
 
@@ -36,13 +36,25 @@ export default defineBackground(() => {
     await browser.storage.session.set({ [dockKey(windowId)]: dock });
   }
 
-  function hideDockPage(tabId?: number) {
-    if (tabId !== undefined) void browser.tabs.sendMessage(tabId, { type: dockMessage, kind: 'hide' }).catch(() => {});
+  function hideDockPage(tabId?: number, kind: 'hide' | 'close' = 'hide') {
+    if (tabId !== undefined) void browser.tabs.sendMessage(tabId, { type: dockMessage, kind }).catch(() => {});
   }
 
-  function discardDock(dock: Dock) {
-    hideDockPage(dock.tabId);
+  function discardDock(dock: Dock, kind: 'hide' | 'close' = 'hide') {
+    hideDockPage(dock.tabId, kind);
     if (dock.popup?.id !== undefined) void browser.windows.remove(dock.popup.id).catch(() => {});
+  }
+
+  async function closeDock(windowId: number, dock: Dock | undefined) {
+    if (dock && docks.get(windowId) !== dock) return;
+    const closed = controllers.get(windowId)?.control({ kind: 'close-dock' });
+    if (dock) {
+      // 先忘掉停靠状态，换页回调就不会重新挂出球。
+      docks.delete(windowId);
+      discardDock(dock, 'close');
+      await browser.storage.session.remove(dockKey(windowId));
+    }
+    await closed;
   }
 
   function dockUrl(windowId: number, dock: Dock) {
@@ -169,12 +181,16 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, sender, respond) => {
     const pageWindow = sender.tab?.windowId;
     const pageTab = sender.tab?.id;
-    if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore) && sender.id === browser.runtime.id
+    if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore || message?.type === dockClose)
+      && sender.id === browser.runtime.id
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
       void (async () => {
         // 状态球由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
         const dock = message.type === expandGuide ? docks.get(pageWindow) : await getDock(pageWindow);
-        if (message.type === dockFallback) {
+        if (message.type === dockClose) {
+          if (dock && dock.tabId !== pageTab) return respond(false);
+          await closeDock(pageWindow, dock);
+        } else if (message.type === dockFallback) {
           if (dock?.tabId !== pageTab || dock.popup || dock.folded) return respond(false);
           await showDockWindow(pageWindow, pageTab);
         } else if (message.type === dockRestore) {
@@ -196,6 +212,10 @@ export default defineBackground(() => {
         && (dock.popup ? pageWindow === dock.popup.id || dock.popup.id === undefined
           : pageTab === dock.tabId && pageWindow === windowId);
       if (!isDock && sender.url !== nativeUrl) return respond(null);
+      if (command.kind === 'close-dock') {
+        if (isDock) await closeDock(windowId, dock);
+        return respond(null);
+      }
       if (command.kind === 'dock-size') {
         if (isDock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
           void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'size',

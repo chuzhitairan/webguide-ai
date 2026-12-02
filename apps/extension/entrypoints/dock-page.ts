@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { dockFallback, dockMessage, dockRestore } from '../src/guide/control-messages.js';
+import { dockClose, dockFallback, dockMessage, dockRestore } from '../src/guide/control-messages.js';
 import type { DockGrip } from '../src/guide/control-messages.js';
 import { compactGuideTag, dockGuideTag } from '../src/guide/page-messages.js';
 import { clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from '../src/page/dock-layout.js';
@@ -27,14 +27,22 @@ export default defineUnlistedScript(() => {
       border: 1px solid #cfded5; border-radius: 14px; box-shadow: 0 14px 40px #223a3330; background: #fff; }
     .fallback { display: grid; gap: 7px; padding: 12px; border-radius: 10px; background: #183b33; color: #fff;
       font: 500 13px/1.4 system-ui, sans-serif; }
+    .fallback-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .fallback button { width: max-content; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
     ${dockBallStyle}
     .ball::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 4px; }
+    .ball-close { position: absolute; top: -4px; right: -4px; z-index: 1; width: 20px; height: 20px;
+      border: 1px solid #a3c9b7; padding: 0; border-radius: 50%; background: #f4faf6; color: #1d503f;
+      font: 600 15px/18px system-ui, sans-serif; cursor: pointer; }
+    @media (hover: hover) {
+      .ball-close { opacity: 0; pointer-events: none; }
+      :host(:hover) .ball-close, .ball-close:focus-visible { opacity: 1; pointer-events: auto; }
+    }
     .grip { position: absolute; display: block; z-index: 1; appearance: none; padding: 0; border: 0;
       border-radius: 5px; background: transparent; cursor: grab; touch-action: none; max-width: calc(100% - 62px); }
     .grip.dragging { cursor: grabbing; }
     .grip:focus-visible { outline: 2px solid #1d684f; outline-offset: 3px; }
-    iframe[hidden], .fallback[hidden], .ball[hidden], .grip[hidden] { display: none !important; }
+    [hidden] { display: none !important; }
   `;
   const frame = document.createElement('iframe');
   frame.title = 'WebGuide AI';
@@ -44,20 +52,37 @@ export default defineUnlistedScript(() => {
   const open = document.createElement('button');
   open.type = 'button';
   open.textContent = '打开小窗口';
-  fallback.append(open);
+  function requestClose(event: Event) {
+    if (event.isTrusted) void browser.runtime.sendMessage({ type: dockClose }).catch(() => {});
+  }
+  const fallbackActions = document.createElement('div');
+  fallbackActions.className = 'fallback-actions';
+  const closeFallback = document.createElement('button');
+  closeFallback.type = 'button';
+  closeFallback.textContent = '关闭';
+  closeFallback.addEventListener('click', requestClose);
+  fallbackActions.append(open, closeFallback);
+  fallback.append(fallbackActions);
   const ball = document.createElement('button');
   ball.className = 'ball';
   ball.type = 'button';
   ball.title = '点击展开，拖动调整位置';
   ball.setAttribute('aria-label', '展开 WebGuide AI');
   ball.setAttribute('aria-description', '可以拖动，或用方向键调整位置');
+  const closeBall = document.createElement('button');
+  closeBall.type = 'button';
+  closeBall.className = 'ball-close';
+  closeBall.textContent = '×';
+  closeBall.title = '关闭 WebGuide AI';
+  closeBall.setAttribute('aria-label', closeBall.title);
+  closeBall.addEventListener('click', requestClose);
   const grip = document.createElement('button');
   grip.type = 'button';
   grip.className = 'grip';
   grip.title = '拖动标题栏移动卡片';
   grip.setAttribute('aria-label', '移动 WebGuide 卡片');
   grip.setAttribute('aria-description', '也可以使用方向键移动');
-  root.append(style, frame, fallback, ball, grip);
+  root.append(style, frame, fallback, ball, closeBall, grip);
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let previousUrl = '';
   let folded = false;
@@ -121,6 +146,7 @@ export default defineUnlistedScript(() => {
     frame.hidden = next?.element !== frame;
     fallback.hidden = next?.element !== fallback;
     ball.hidden = next?.element !== ball;
+    closeBall.hidden = ball.hidden;
     layout();
     updateGrip();
     if (changed) {
@@ -164,11 +190,16 @@ export default defineUnlistedScript(() => {
         gripBounds = Array.isArray(bounds) && bounds.length === 4 && bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0
           ? [bounds[0], bounds[1], bounds[2], bounds[3]] : undefined;
         frame.style.height = `${Math.round(message.height)}px`;
-      } else if (message.kind === 'hide') {
+      } else if (message.kind === 'hide' || message.kind === 'close') {
         host.hidden = true;
         observeStatus.disconnect();
         stopLayout?.();
         stopLayout = undefined;
+        if (message.kind === 'close') {
+          clearTimeout(fallbackTimer);
+          previousUrl = '';
+          frame.removeAttribute('src');
+        }
       }
       render();
       respond(true);

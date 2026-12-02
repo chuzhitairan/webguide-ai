@@ -256,6 +256,11 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       switch (command.kind) {
         case 'start': void start(command); break;
         case 'stop': stop(); break;
+        case 'close-dock':
+          setCompact(false);
+          if (view.active) stop();
+          else detach('user-stop');
+          break;
         case 'pause': pause(); break;
         case 'resume': resumePaused(); break;
         case 'reply': void session?.reply(command.text); break;

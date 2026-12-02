@@ -5,7 +5,7 @@ import { clipsOverflow, pageParent, revealVertically } from '../src/page/locator
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
 import { createCompactGuide } from '../src/page/compact-guide.js';
-import { expandGuide } from '../src/guide/control-messages.js';
+import { dockClose, expandGuide } from '../src/guide/control-messages.js';
 import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
 import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
@@ -58,6 +58,7 @@ function connect(port: Port): () => void {
   const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
   const compact = createCompactGuide(document, {
     expand: () => { void browser.runtime.sendMessage({ type: expandGuide }).catch(() => {}); },
+    close: () => { void browser.runtime.sendMessage({ type: dockClose }).catch(() => {}); },
     pause: () => notify('pause-guide'),
     resume: () => notify('resume-guide'),
     stop: () => notify('stop-guide'),
