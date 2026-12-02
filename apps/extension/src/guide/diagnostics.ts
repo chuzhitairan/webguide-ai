@@ -1,7 +1,7 @@
 import type { ModelFailure } from '../../../api/src/guide.js';
 
 export type Interruption = 'page-action' | 'navigation' | 'tab-switch' | 'page-hidden' | 'tab-closed'
-  | 'connection-lost' | 'target-lost' | 'new-round' | 'user-stop' | 'task-replaced' | 'window-closed' | 'task-complete';
+  | 'connection-lost' | 'target-lost' | 'new-round' | 'user-pause' | 'user-stop' | 'task-replaced' | 'window-closed' | 'task-complete';
 
 export class GuideInterrupted extends DOMException {
   constructor(readonly trigger: Interruption) {

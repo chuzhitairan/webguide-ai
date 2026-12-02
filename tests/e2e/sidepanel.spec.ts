@@ -109,7 +109,7 @@ test('开启一次后后台自动记录进度，关闭后开始的新任务不�
   }
 });
 
-test('收起并关闭侧栏页面后，网页状态条仍跟随同一次引导', async ({ extension: { panel, activate } }) => {
+test('收起并关闭侧栏页面后，网页状态球仍跟随同一次引导', async ({ extension: { panel, activate } }) => {
   await panel.getByRole('button', { name: '暂不开启' }).click();
   const url = 'https://workspace.example/compact';
   const token = 'model-key-for-compact-test';
@@ -142,6 +142,7 @@ test('收起并关闭侧栏页面后，网页状态条仍跟随同一次引导',
     await site.getByRole('button', { name: 'Layout' }).click();
     await expect(compact.getByRole('status')).toHaveText('已暂停');
     expect(modelCalls).toBe(2);
+    await compact.getByRole('button', { name: '引导操作' }).click();
     await compact.getByRole('button', { name: '展开' }).click();
     await expect(compact).toHaveCount(0);
     await panel.goto(panelUrl);
@@ -149,6 +150,7 @@ test('收起并关闭侧栏页面后，网页状态条仍跟随同一次引导',
     await expect(panel.getByRole('status')).toHaveText('布局菜单里没有导出设置。');
     expect(modelCalls).toBe(2);
     await panel.getByRole('button', { name: '收起侧栏' }).evaluate(button => (button as HTMLButtonElement).click());
+    await compact.getByRole('button', { name: '引导操作' }).click();
     await compact.getByRole('button', { name: '停止' }).click();
     await expect(compact).toHaveCount(0);
     await expect(panel.getByRole('status')).toHaveText('已停止引导。');

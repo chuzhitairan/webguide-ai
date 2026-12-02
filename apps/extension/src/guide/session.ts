@@ -24,7 +24,7 @@ export interface GuidePage {
   apply(decision: PageDecision): Promise<boolean>;
   verify(proofs: PageProof[], finish?: string, reveal?: true): Promise<boolean>;
   trackScroll(id?: number): void;
-  clear(): void;
+  clear(invalidate?: boolean): void;
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
@@ -55,6 +55,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let recentClick = options.progress?.recentClick;
   let softPending = false;
   let pausedAfterError = false;
+  let pausedByUser = false;
   let asking = false;
   let completed = false;
   let webResults = options.progress?.webSources ?? [];
@@ -156,7 +157,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   }
 
   async function refresh(reason: 'user' | 'soft' | 'lost') {
-    if (!page || completed || (asking && reason !== 'user') || ((pending || confirming) && reason === 'soft')) return;
+    if (!page || completed || pausedByUser || (asking && reason !== 'user') || ((pending || confirming) && reason === 'soft')) return;
     if (reason === 'soft' && inFlight) {
       softPending = true;
       return;
@@ -427,6 +428,16 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   }
 
   return {
+    pause() {
+      pausedByUser = true;
+      cancel('user-pause');
+      page?.clear(true);
+      shown = undefined;
+    },
+    resume() {
+      pausedByUser = false;
+      return refresh('user');
+    },
     attach(next: GuidePage) {
       page?.clear();
       page = next;
@@ -435,6 +446,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       return refresh('user');
     },
     invalidate(followedGuide = false, click?: RecentClick, trigger: Interruption = 'page-action') {
+      if (pausedByUser) return;
       // 新点击可以推进用户自己的路线。只有同一次点击确实命中高亮，才一起保留那条指引。
       const instruction = followedGuide && shown?.target ? shown.instruction : undefined;
       if (click) {

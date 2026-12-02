@@ -24,6 +24,7 @@ export type GuideViewState = {
   status: GuideStatus;
   active: boolean;
   compact: boolean;
+  pausedByUser?: boolean;
   trial?: TrialSummary & { id: string };
   trialNotice: string;
 };
@@ -35,7 +36,6 @@ export type GuideControl =
   | { kind: 'allow-open'; allowed: boolean }
   | { kind: 'consent'; enabled: boolean }
   | { kind: 'dock-size'; height: number; grip?: DockGrip }
-  | { kind: 'state' | 'stop' | 'minimize' | 'expand' | 'fold-ball' };
+  | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'minimize' | 'fold-ball' | 'expand' };
 
-export type CompactState = { kind: GuideStatus['kind']; text: string; active: boolean };
-export type DockFold = 'ball' | 'status';
+export type CompactState = { kind: GuideStatus['kind']; text: string; active: boolean; pausedByUser?: boolean };

@@ -8,7 +8,8 @@ import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diag
 
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
-type GuideControls = { stop(): void; refresh(tabId: number): void; call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
+type GuideControls = { stop(): void; pause(): void; resume(): void; refresh(tabId: number): void;
+  call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
 
 export type Binding = { tabId: number };
 export const bindingKey = (windowId: number) => 'tool-tab:' + windowId;
@@ -66,7 +67,7 @@ function connectPage(port: PagePort, site: string, controls: GuideControls,
     apply: decision => send({ kind: 'apply', decision }),
     verify: (proofs, finish, reveal) => send({ kind: 'verify', proofs, finish, reveal }),
     trackScroll: id => { void send({ kind: 'track-scroll', id }).catch(() => {}); },
-    clear: () => { void send({ kind: 'clear' }).catch(() => {}); },
+    clear: invalidate => { void send({ kind: 'clear', invalidate }).catch(() => {}); },
   };
   return { page, checkOpenContext: (targetId?: number) =>
     send<{ source: string; url?: string } | false>({ kind: 'check-open-context', targetId }) };
@@ -119,6 +120,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   function onSignal(event: PageSignal, click?: RecentClick) {
     if (event === 'alive') return;
     if (event === 'stop-guide') { controls.stop(); return; }
+    if (event === 'pause-guide') { cancelRefresh(); controls.pause(); return; }
+    if (event === 'resume-guide') { cancelRefresh(); controls.resume(); return; }
     if (event === 'hidden') {
       // 窗口退到后台时废弃旧观察，等同一页面重新可见后再读取。
       session.invalidate(false, undefined, 'page-hidden');

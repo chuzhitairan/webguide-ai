@@ -58,6 +58,8 @@ function connect(port: Port): () => void {
   const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
   const compact = createCompactGuide(document, {
     expand: () => { void browser.runtime.sendMessage({ type: expandGuide }).catch(() => {}); },
+    pause: () => notify('pause-guide'),
+    resume: () => notify('resume-guide'),
     stop: () => notify('stop-guide'),
   });
   // 有引导连接时发一条轻量消息，让 MV3 后台在等待用户操作时继续持有任务。
@@ -332,6 +334,7 @@ function connect(port: Port): () => void {
   async function handle(command: PageCommand, record: (outcome: HighlightOutcome) => void) {
     if (command.kind === 'compact') { compact.show(command.state); return true; }
     if (command.kind === 'clear') {
+      if (command.invalidate) generation++;
       clear();
       return true;
     }

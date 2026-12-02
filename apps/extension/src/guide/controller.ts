@@ -17,7 +17,7 @@ type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number
 type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun>;
   finished?: GuideStatus };
 
-// 每个窗口只有一个引导。侧栏和网页状态条只发布操作或读取这一份状态。
+// 每个窗口只有一个引导。卡片和悬浮球共用这一份状态。
 export function createGuideController(windowId: number, publish: (state: GuideViewState) => void, onConnected: (tabId: number) => void) {
   const key = 'guide-draft:' + windowId;
   let view: GuideViewState = { goal: '', status: initialStatus, active: false, compact: false, trialNotice: '' };
@@ -45,7 +45,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
 
   function refreshCompact() {
     connection?.showCompact(view.compact && (view.active || view.status.kind === 'complete')
-      ? { kind: view.status.kind, text: view.status.text, active: view.active } : undefined);
+      ? { kind: view.status.kind, text: view.status.text, active: view.active, pausedByUser: view.pausedByUser } : undefined);
   }
 
   const ready = Promise.all([browser.storage.session.get(key), browser.storage.local.get(trialConsentKey)])
@@ -116,8 +116,23 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     draft = undefined;
     changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
     const status: GuideStatus = { kind: 'waiting', text: '已停止引导。' };
-    update({ active: false, status });
+    update({ active: false, status, pausedByUser: false });
     void save(view.goal ? { goal: view.goal, trial, used, finished: status } : undefined).catch(() => {});
+  }
+
+  function pause() {
+    if (!session || !view.active || view.status.kind === 'paused') return;
+    session.pause();
+    const status: GuideStatus = { kind: 'paused', text: '已暂停引导。可以随时继续。' };
+    changeTrial({ guideStage: 'paused' }, { kind: 'stage', detail: '用户暂停引导' });
+    update({ status, pausedByUser: true });
+  }
+
+  function resumePaused() {
+    if (!session || !view.pausedByUser) return;
+    changeTrial({ guideStage: 'reading' }, { kind: 'stage', detail: '用户恢复引导' });
+    update({ status: { kind: 'reading', text: '正在继续引导…' }, pausedByUser: false });
+    void session.resume();
   }
 
   async function start(input: Extract<GuideControl, { kind: 'start' }>) {
@@ -153,11 +168,12 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     }
     draft = { goal, used, progress, trial };
     mayOpenPage = allowOpenPage;
-    update({ goal, active: true, trial: visibleTrial(), trialNotice: '', status: { kind: 'reading', text: '正在连接当前标签页…' } });
+    update({ goal, active: true, pausedByUser: false, trial: visibleTrial(), trialNotice: '',
+      status: { kind: 'reading', text: '正在连接当前标签页…' } });
 
     let finished = false;
     function report(next: GuideStatus) {
-      if (action !== task || finished) return;
+      if (action !== task || finished || view.pausedByUser) return;
       changeTrial({ guideStage: next.kind }, { kind: 'stage', detail: next.kind === 'confirm' ? `${next.text} ${next.result}` : next.text });
       update({ status: next, active: next.kind !== 'complete' });
       if (next.kind === 'complete') {
@@ -220,7 +236,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       });
       session = guiding;
       connection = bindGuide(binding, windowId, guiding, report, mayOpen, {
-        stop, refresh(tabId) { refreshCompact(); onConnected(tabId); },
+        stop, pause, resume: resumePaused, refresh(tabId) { refreshCompact(); onConnected(tabId); },
         call: () => trial?.modelCalls ?? 0, highlight: logHighlight,
       });
     } catch {
@@ -240,12 +256,15 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       switch (command.kind) {
         case 'start': void start(command); break;
         case 'stop': stop(); break;
+        case 'pause': pause(); break;
+        case 'resume': resumePaused(); break;
         case 'reply': void session?.reply(command.text); break;
         case 'confirm': void session?.confirm(command.index); break;
         case 'allow-open': mayOpenPage = command.allowed; break;
         case 'consent': recording = command.enabled; update({ trialNotice: '' }); break;
         case 'minimize': setCompact(true); break;
-        case 'expand': case 'fold-ball': setCompact(false); break;
+        case 'fold-ball': setCompact(view.active); break;
+        case 'expand': setCompact(false); break;
         case 'state': break;
       }
       return view;

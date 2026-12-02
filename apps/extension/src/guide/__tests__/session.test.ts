@@ -9,6 +9,37 @@ const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', 
 const search: ReadQuery = { type: 'search', query: 'Publish' };
 const inspect: ReadQuery = { type: 'inspect', id: 1 };
 
+it('人工暂停会取消正在等待的判断，继续时保留已用额度', async () => {
+  let reply!: (decision: Decision) => void;
+  const previous = new Promise<Decision>(resolve => { reply = resolve; });
+  const decision: Decision = { kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' };
+  const choose = vi.fn<(input: GuideRequest, signal: AbortSignal) => Promise<Decision>>()
+    .mockReturnValueOnce(previous).mockResolvedValueOnce(decision);
+  const saveUsed = vi.fn().mockResolvedValue(undefined);
+  const apply = vi.fn().mockResolvedValue(true);
+  const clear = vi.fn();
+  const session = createGuideSession('找到发布设置', { choose, saveUsed, report() {}, used: 3 });
+  const first = session.attach({
+    async snapshot() { return { site: 'example.test', title: 'Project', nodes: [button], truncated: false }; },
+    async read() { return []; }, apply, async verify() { return true; }, trackScroll() {}, clear,
+  });
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(1));
+  const signal = choose.mock.calls[0][1];
+  session.pause();
+  expect(signal.reason).toMatchObject({ name: 'AbortError', trigger: 'user-pause' });
+  expect(clear).toHaveBeenCalledWith(true);
+  await session.refresh('user');
+  reply(decision);
+  await first;
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(apply).not.toHaveBeenCalled();
+
+  await session.resume();
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(saveUsed.mock.calls).toEqual([[4], [5]]);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
 it('继续引导时沿用已经收到的公开来源，不再次联网', async () => {
   const source = { id: 'web-search-1', url: 'https://docs.example.test/help', title: 'Help' };
   const view: GuidePage = {

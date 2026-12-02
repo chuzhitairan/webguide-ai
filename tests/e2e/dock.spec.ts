@@ -137,12 +137,14 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
   const host = page.locator('webguide-dock');
   const card = page.frameLocator('webguide-dock iframe');
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  let calls = 0;
   await card.getByRole('button', { name: '暂不开启' }).click();
   expect(await page.evaluate(() => innerWidth)).toBe(width);
   expect((await host.boundingBox())?.width).toBeLessThanOrEqual(330);
   await expect(card.getByRole('status')).toHaveCount(0);
 
   const closeMock = await mockModel(page, token, async input => {
+    calls++;
     expect(input.page.nodes.some(node => node.label.includes('开始引导'))).toBe(false);
     const target = input.page.nodes.find(node => node.label === 'Export');
     if (target) return { kind: 'point', targetId: target.id,
@@ -159,6 +161,8 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
     await expect(ball).toHaveCSS('width', '42px');
     await expect(ball).toHaveCSS('height', '42px');
     await ball.click();
+    await expect(host.locator('iframe')).toBeVisible();
+    await expect(host.locator('iframe')).toHaveCSS('clip-path', 'none');
     await expect(card.getByLabel('我想做什么')).toHaveValue(goal);
     await expect(card.getByLabel('模型 API 密钥')).toHaveValue(token);
     await card.getByRole('button', { name: '开始引导' }).click();
@@ -166,6 +170,7 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
     await expect(compact.getByRole('status')).toHaveText('等你操作');
     await expect(host.locator('iframe')).toBeHidden();
     await expect(ball).toBeHidden();
+    await expect(compact.getByRole('button', { name: '暂停' })).toBeHidden();
     const target = page.getByRole('button', { name: 'Layout' });
     // 目标就在默认停靠角，状态条给它留出点击空间。
     await expect.poll(async () => {
@@ -173,7 +178,17 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
       return Boolean(bar && button && (bar.x + bar.width <= button.x || button.x + button.width <= bar.x
         || bar.y + bar.height <= button.y || button.y + button.height <= bar.y));
     }).toBe(true);
+    const actions = compact.getByRole('button', { name: '引导操作' });
+    await actions.click();
+    await compact.getByRole('button', { name: '暂停' }).click();
+    await expect(compact.getByRole('status')).toHaveText('已暂停');
+    await expect(page.locator('.driver-active-element')).toHaveCount(0);
+    const pauseCalls = calls;
     await target.click();
+    await expect(compact.getByRole('status')).toHaveText('已暂停');
+    expect(calls).toBe(pauseCalls);
+    await actions.click();
+    await compact.getByRole('button', { name: '继续' }).click();
     await expect(compact.getByRole('status')).toHaveText('已完成');
     await compact.getByRole('button', { name: '查看结果' }).click();
     await expect(card.getByRole('status')).toHaveText('已完成。找到导出按钮。');
@@ -192,7 +207,7 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
   }
 });
 
-test('状态条沿用原任务换页，在新页面展开并回答追问', async ({ extension: { panel, activate } }) => {
+test('状态球沿用原任务换页，在新页面展开并回答追问', async ({ extension: { panel, activate } }) => {
   const origin = 'https://workspace.example';
   const token = 'test-model-key-for-navigation';
   const goal = '找到报告的导出入口';
@@ -223,6 +238,7 @@ test('状态条沿用原任务换页，在新页面展开并回答追问', async
     await expect(page).toHaveURL(origin + '/report');
     const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
     await expect(compact.getByRole('status')).toHaveText('待补充');
+    await compact.getByRole('button', { name: '引导操作' }).click();
     await compact.getByRole('button', { name: '补充' }).click();
     await expect(card.getByRole('heading', { name: goal })).toBeVisible();
     await card.getByLabel('补充说明').fill('是的，导出当前报告');
@@ -247,7 +263,6 @@ test('进行中的引导手动收成悬浮球，换页后仍能展开同一任�
   await activate(page);
   const card = page.frameLocator('webguide-dock iframe');
   const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
-  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   await card.getByRole('button', { name: '暂不开启' }).click();
   const closeMock = await mockModel(page, token, async input => {
     const link = input.page.nodes.find(node => node.label === 'Open report');
@@ -258,13 +273,16 @@ test('进行中的引导手动收成悬浮球，换页后仍能展开同一任�
     await card.getByLabel('我想做什么').fill(goal);
     await card.getByLabel('模型 API 密钥').fill(token);
     await card.getByRole('button', { name: '开始引导' }).click();
+    await compact.getByRole('button', { name: '引导操作' }).click();
     await compact.getByRole('button', { name: '展开' }).click();
     await card.getByRole('button', { name: '收起卡片' }).click();
-    await expect(ball).toBeVisible();
-    await expect(compact).toBeHidden();
+    await expect(compact.getByRole('status')).toHaveText('等你操作');
+    await expect(card.getByRole('button', { name: '收起卡片' })).toBeHidden();
     await page.getByRole('link', { name: 'Open report' }).click();
     await expect(page).toHaveURL(origin + '/report');
-    await ball.click();
+    await expect(compact.getByRole('status')).toHaveText('待补充');
+    await compact.getByRole('button', { name: '引导操作' }).click();
+    await compact.getByRole('button', { name: '补充' }).click();
     await expect(card.getByRole('heading', { name: goal })).toBeVisible();
     await expect(card.getByLabel('补充说明')).toBeVisible();
   } finally {

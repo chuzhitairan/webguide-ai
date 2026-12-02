@@ -1,13 +1,14 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { dockFallback, dockMessage, dockRestore } from '../src/guide/control-messages.js';
-import type { DockFold, DockGrip } from '../src/guide/control-messages.js';
+import type { DockGrip } from '../src/guide/control-messages.js';
 import { compactGuideTag, dockGuideTag } from '../src/guide/page-messages.js';
-import { ballSize, clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from '../src/page/dock-layout.js';
+import { clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from '../src/page/dock-layout.js';
 import type { DockPosition } from '../src/page/dock-layout.js';
 import { wireDockDrag } from '../src/page/dock-drag.js';
 import { createDockMotion } from '../src/page/dock-motion.js';
 import type { DockSurface } from '../src/page/dock-motion.js';
+import { dockBallStyle } from '../src/page/dock-ball.js';
 
 export default defineUnlistedScript(() => {
   const page = globalThis as typeof globalThis & { webGuideDockInstalled?: boolean };
@@ -27,22 +28,12 @@ export default defineUnlistedScript(() => {
     .fallback { display: grid; gap: 7px; padding: 12px; border-radius: 10px; background: #183b33; color: #fff;
       font: 500 13px/1.4 system-ui, sans-serif; }
     .fallback button { width: max-content; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
-    .ball { display: grid; place-items: center; width: ${ballSize}px; height: ${ballSize}px; box-sizing: border-box;
-      padding: 0; border-radius: 50%; color: #f1fff7;
-      background: radial-gradient(ellipse at 36% 15%, #518f76, #1d503f 56%, #14382e);
-      border: 1px solid #a3c9b7; box-shadow: 0 5px 16px #1a372b55, inset 0 1px 1px #ffffff4d;
-      cursor: grab; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    ${dockBallStyle}
     .ball::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 4px; }
-    .ball:hover { box-shadow: 0 5px 16px #1a372b55, 0 0 0 4px #6ac3a33d, inset 0 1px 1px #ffffff4d; }
     .grip { position: absolute; display: block; z-index: 1; appearance: none; padding: 0; border: 0;
       border-radius: 5px; background: transparent; cursor: grab; touch-action: none; max-width: calc(100% - 62px); }
-    :is(.ball,.grip).dragging { cursor: grabbing; }
-    :is(.ball,.grip):focus-visible { outline: 2px solid #1d684f; outline-offset: 3px; }
-    @media (prefers-reduced-motion: no-preference) {
-      .ball { transition: box-shadow 140ms, scale 150ms cubic-bezier(.2,.8,.2,1); }
-      .ball:active { scale: .92; }
-      .ball.dragging { scale: 1.06; }
-    }
+    .grip.dragging { cursor: grabbing; }
+    .grip:focus-visible { outline: 2px solid #1d684f; outline-offset: 3px; }
     iframe[hidden], .fallback[hidden], .ball[hidden], .grip[hidden] { display: none !important; }
   `;
   const frame = document.createElement('iframe');
@@ -69,7 +60,7 @@ export default defineUnlistedScript(() => {
   root.append(style, frame, fallback, ball, grip);
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let previousUrl = '';
-  let folded: DockFold | undefined;
+  let folded = false;
   let frameFailed = false;
   let position = defaultDockPosition;
   let visible: DockSurface | undefined;
@@ -116,7 +107,7 @@ export default defineUnlistedScript(() => {
   }
 
   function render() {
-    const status = folded === 'status' ? document.querySelector<HTMLElement>(compactGuideTag) : null;
+    const status = folded ? document.querySelector<HTMLElement>(compactGuideTag) : null;
     const before = visible;
     const next: DockSurface | undefined = host.hidden ? undefined : status ? { element: status, shape: 'status' }
       : folded ? { element: ball, shape: 'ball' } : { element: frameFailed ? fallback : frame, shape: 'card' };
@@ -151,13 +142,13 @@ export default defineUnlistedScript(() => {
     if (sender.id !== browser.runtime.id || message?.type !== dockMessage) return;
     void ready.then(() => {
       if (message.kind === 'show' || message.kind === 'fold') {
-        folded = message.kind === 'fold' ? message.mode : undefined;
+        folded = message.kind === 'fold';
         if (!host.isConnected) document.documentElement.append(host);
         host.hidden = false;
         stopLayout ??= watchDockLayout(layout);
         observeStatus.disconnect();
-        // 状态条撤掉后回到原先的球形入口。
-        if (folded === 'status') observeStatus.observe(document.documentElement, { childList: true });
+        // 任务结束、状态球撤走以后，仍然留一个球可以打开结果。
+        if (folded) observeStatus.observe(document.documentElement, { childList: true });
         if (message.kind === 'show' && previousUrl !== message.url) {
           previousUrl = message.url;
           clearTimeout(fallbackTimer);
@@ -183,5 +174,11 @@ export default defineUnlistedScript(() => {
       respond(true);
     });
     return true;
+  });
+
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[dockPositionKey]) return;
+    position = readDockPosition(changes[dockPositionKey].newValue);
+    layout();
   });
 });

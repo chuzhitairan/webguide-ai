@@ -18,10 +18,10 @@ export type PageCommand =
   | { kind: 'check-open-context'; targetId?: number }
   | { kind: 'track-scroll'; id?: number }
   | { kind: 'compact'; state?: CompactState }
-  | { kind: 'clear' };
+  | { kind: 'clear'; invalidate?: boolean };
 
 export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'hidden' | 'visible' | 'changed' | 'scroll' | 'lost'
-  | 'alive' | 'stop-guide';
+  | 'alive' | 'pause-guide' | 'resume-guide' | 'stop-guide';
 
 export type PageRequest = { id: number; command: PageCommand };
 export type PageResponse = { id: number; value: unknown; highlight?: HighlightOutcome } | { event: PageSignal; click?: RecentClick };

@@ -118,7 +118,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       setEditing(false);
     } else if (condense.current === 'running') {
       condense.current = null;
-      // 首次有了可执行指引再交给状态条。需要输入或确认时留在卡片里。
+      // 首次有了可执行指引再收成状态球。需要输入或确认时留在卡片里。
       if (active && (status.kind === 'guiding' || status.kind === 'waiting')) void control({ kind: 'minimize' });
     }
   }, [dock, active, status.kind]);
@@ -128,6 +128,10 @@ export function App({ dock = false }: { dock?: boolean }) {
     if (dock) condense.current = 'waiting';
     void control({ kind: 'start', goal, settings, key: modelKey, allowOpenPage, resume });
   }
+
+  const pauseOrContinue = active && (status.kind === 'paused'
+    ? <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>
+    : <button className="quiet" type="button" onClick={() => void control({ kind: 'pause' })}>暂停</button>);
 
   function changeModelAddress(address: string) {
     // 切换服务时重新填写对应的密钥，避免把上一个服务的密钥带过去。
@@ -202,7 +206,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       </details>
       <div className="actions">
         <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>开始引导</button>
-        {active && status.kind === 'paused' && <button type="button" onClick={() => start(true)}>继续引导</button>}
+        {pauseOrContinue}
         {active && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
       </div>
     </form>
@@ -220,7 +224,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       </button>
     </div>}
     {dock && !showForm && <div className="actions task-actions">
-      {active && status.kind === 'paused' && <button type="button" onClick={() => start(true)}>继续引导</button>}
+      {pauseOrContinue}
       {active ? <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止引导</button>
         : <button className="primary" type="button" onClick={() => { setGoal(''); setEditing(true); setHasSavedKey(Boolean(modelKey)); }}>新任务</button>}
     </div>}

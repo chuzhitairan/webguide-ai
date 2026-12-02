@@ -2,14 +2,14 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { bindingKey } from '../src/guide/browser-link.js';
 import { controlMessage, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
-import type { DockFold, GuideControl } from '../src/guide/control-messages.js';
+import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
 
 type SidePanel = typeof browser.sidePanel & {
   close?: (options: { windowId: number }) => Promise<void>;
   onClosed?: { addListener(listener: (info: { windowId: number }) => void): void };
 };
-type Dock = { tabId?: number; token: string; popup?: { id?: number }; folded?: DockFold };
+type Dock = { tabId?: number; token: string; popup?: { id?: number }; folded?: boolean };
 
 export default defineBackground(() => {
   const sidePanel: SidePanel = browser.sidePanel;
@@ -53,7 +53,7 @@ export default defineBackground(() => {
     const { tabId, folded } = dock;
     if (tabId === undefined) return;
     const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded;
-    const message = folded ? { type: dockMessage, kind: 'fold', mode: folded }
+    const message = folded ? { type: dockMessage, kind: 'fold' }
       : { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) };
     if (isCurrent() && !await browser.tabs.sendMessage(tabId, message).catch(() => false)) {
       if (!isCurrent()) return;
@@ -70,7 +70,7 @@ export default defineBackground(() => {
       dock.tabId = tabId;
       await rememberDock(windowId, dock);
     }
-    // 引导可能换到新文档。先放回悬浮球或状态条，点开后再加载卡片。
+    // 引导换到新文档时先恢复球形入口，点开后再加载卡片。
     if (dock.folded) await renderDockPage(windowId, dock);
   }
 
@@ -145,12 +145,12 @@ export default defineBackground(() => {
     }
   }
 
-  async function foldDock(windowId: number, dock: Dock, mode: DockFold) {
-    dock.folded = mode;
+  async function foldDock(windowId: number, dock: Dock) {
+    dock.folded = true;
     await rememberDock(windowId, dock);
-    if (docks.get(windowId) !== dock || dock.folded !== mode) return;
+    if (docks.get(windowId) !== dock || !dock.folded) return;
     if (dock.popup?.id !== undefined) await browser.windows.update(dock.popup.id, { state: 'minimized' });
-    if (dock.folded === mode) await renderDockPage(windowId, dock);
+    if (dock.folded) await renderDockPage(windowId, dock);
   }
 
   browser.runtime.onConnect.addListener(port => {
@@ -172,7 +172,7 @@ export default defineBackground(() => {
     if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore) && sender.id === browser.runtime.id
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
       void (async () => {
-        // 状态条由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
+        // 状态球由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
         const dock = message.type === expandGuide ? docks.get(pageWindow) : await getDock(pageWindow);
         if (message.type === dockFallback) {
           if (dock?.tabId !== pageTab || dock.popup || dock.folded) return respond(false);
@@ -208,7 +208,7 @@ export default defineBackground(() => {
       if (command.kind === 'minimize' || command.kind === 'fold-ball') {
         if (!isDock) void sidePanel.close?.({ windowId }).catch(() => {});
         else if (docks.get(windowId) === dock) {
-          void foldDock(windowId, dock, command.kind === 'fold-ball' ? 'ball' : 'status').catch(() => {});
+          void foldDock(windowId, dock).catch(() => {});
         }
       }
     })().catch(() => respond(null));

@@ -7,6 +7,7 @@ export function wireDockDrag(host: HTMLElement, handle: HTMLButtonElement, actio
   pin(position: DockPosition, save?: boolean): void;
   open?(keyboard: boolean): void;
   cancelMotion(): void;
+  onDragStart?(): void;
 }) {
   const floating = !actions.open;
   let press: { id: number; x: number; y: number; bounds: DOMRect; moved: boolean } | undefined;
@@ -51,6 +52,7 @@ export function wireDockDrag(host: HTMLElement, handle: HTMLButtonElement, actio
     const dx = event.clientX - press.x;
     const dy = event.clientY - press.y;
     if (!press.moved && Math.hypot(dx, dy) < 6) return;
+    if (!press.moved) actions.onDragStart?.();
     press.moved = true;
     handle.classList.add('dragging');
     move(press.bounds, dx, dy);
