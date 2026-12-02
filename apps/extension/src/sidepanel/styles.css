@@ -68,9 +68,14 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
 .dock-brand::before { content: ''; flex: 0 0 8px; height: 12px; border-radius: 2px;
   background: radial-gradient(circle at 2px 2px, #648374 1px, transparent 1.3px) 0 0 / 4px 4px; }
 .dock-panel .task-form { background: transparent; border: 0; padding: 0; gap: 8px; }
-.dock-window-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.dock-window-actions { position: relative; display: flex; align-items: center; gap: 4px; flex: none; }
 .dock-window-actions button { min-height: 28px; padding: 2px 7px; }
-.dock-window-actions .dock-close { min-width: 28px; font-size: 19px; line-height: 1; }
+.dock-window-actions .dock-more { min-width: 30px; font-size: 19px; line-height: 1; }
+.dock-more[aria-expanded="true"] { background: #e8f3eb; }
+.dock-window-menu { position: absolute; z-index: 1; inset-inline-end: 0; top: calc(100% + 5px); padding: 4px;
+  min-width: max-content; border: 1px solid #cddfd4; border-radius: 9px; background: #fff; box-shadow: 0 7px 22px #223e3026; }
+.dock-window-menu .dock-close { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; color: #823e39; }
+.dock-window-menu .dock-close:hover { background: #fbefeb; }
 .dock-panel .guide-state { margin: 7px 0; }
 .dock-panel .trial-record { margin-top: 8px; padding-top: 6px; }
 .dock-panel .current-goal { font-size: 1rem; line-height: 1.45; margin: 0 0 5px; overflow-wrap: anywhere; }

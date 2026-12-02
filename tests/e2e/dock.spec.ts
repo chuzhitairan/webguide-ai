@@ -2,7 +2,37 @@ import { expect, mockModel, test } from './fixtures.js';
 
 test.use({ launchInDock: true });
 
-test('关闭卡片或悬浮球后，网页上不留浮层，工具栏可以重新打开', async ({ extension: { panel, activate } }) => {
+test('卡片内容就绪后淡入，不显示未就绪的窗口', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/dock-entrance';
+  const page = await panel.context().newPage();
+  await page.context().route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>Workspace</main>' }));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const detectDock = new MutationObserver(() => {
+      const frame = document.querySelector('webguide-dock')?.shadowRoot?.querySelector('iframe');
+      if (!frame) return;
+      detectDock.disconnect();
+      function inspectFrame() {
+        if (!frame || !frame.getClientRects().length || getComputedStyle(frame).visibility === 'hidden') return;
+        if (!frame.style.height) document.documentElement.dataset.dockFlashed = 'true';
+        if (frame.getAnimations().length) document.documentElement.dataset.dockAnimated = 'true';
+      }
+      new MutationObserver(inspectFrame).observe(frame, { attributes: true });
+      inspectFrame();
+    });
+    detectDock.observe(document.documentElement, { childList: true });
+  });
+  await activate(page);
+  const card = page.frameLocator('webguide-dock iframe');
+  await expect(card.getByRole('button', { name: '暂不开启' })).toBeVisible();
+  const html = page.locator('html');
+  await expect(html).not.toHaveAttribute('data-dock-flashed', 'true');
+  await expect(html).toHaveAttribute('data-dock-animated', 'true');
+});
+
+test('关闭需要先展开更多操作，收起和拖动球时不会误关', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/close-dock';
   const page = await panel.context().newPage();
   await page.context().route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>Workspace</main>' }));
@@ -10,15 +40,24 @@ test('关闭卡片或悬浮球后，网页上不留浮层，工具栏可以重�
   await page.bringToFront();
   const host = page.locator('webguide-dock');
   const card = host.locator('iframe').contentFrame();
+  const more = card.getByRole('button', { name: '更多操作' });
+  const close = card.getByRole('button', { name: '关闭 WebGuide AI' });
   await activate(page);
   await card.getByRole('button', { name: '暂不开启' }).click();
-  await card.getByRole('button', { name: '关闭 WebGuide AI' }).click({ timeout: 3_000 });
-  await expect(host).toBeHidden();
-
-  await activate(page);
+  await expect(close).toBeHidden();
   await card.getByRole('button', { name: '收起卡片' }).click();
-  await page.getByRole('button', { name: '展开 WebGuide AI' }).hover();
-  await page.getByRole('button', { name: '关闭 WebGuide AI' }).click();
+  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  await ball.hover();
+  await expect(page.getByRole('button', { name: '关闭 WebGuide AI' })).toBeHidden();
+  await ball.click();
+  await expect(host.locator('iframe')).toHaveCSS('clip-path', 'none');
+  await more.click();
+  await expect(close).toBeVisible();
+  await more.press('Escape');
+  await expect(close).toBeHidden();
+  await expect(more).toBeVisible();
+  await more.click();
+  await close.click();
   await expect(host).toBeHidden();
 
   await activate(page);
@@ -45,7 +84,7 @@ test('关闭运行中的悬浮球会结束引导并撤掉网页高亮', async ({
     const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
     await expect(page.getByRole('button', { name: 'Layout' })).toHaveClass(/driver-active-element/);
     await compact.getByRole('button', { name: '引导操作' }).click();
-    await compact.getByRole('button', { name: '关闭 WebGuide AI' }).click();
+    await compact.getByRole('button', { name: '关闭并结束引导' }).click();
     await expect(compact).toHaveCount(0);
     await expect(host).toBeHidden();
     await expect(page.locator('.driver-active-element')).toHaveCount(0);
@@ -166,8 +205,7 @@ test('标题栏可以自由拖动，收起时旧位置立即可以点击，展�
   await expect(grip).toBeHidden();
   await expect(ball).toBeVisible();
   expect(await host.evaluate(element => [...element.shadowRoot!.children]
-    .filter(child => child.getClientRects().length > 0 && child !== element.shadowRoot!.querySelector('.ball-close'))
-    .map(child => child.className))).toEqual(['ball']);
+    .filter(child => child.getClientRects().length > 0).map(child => child.className))).toEqual(['ball']);
   await page.getByRole('button', { name: '原页面操作' }).click();
   await expect(page.getByRole('button', { name: '已点击原页面' })).toBeVisible();
 

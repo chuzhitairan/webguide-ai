@@ -46,10 +46,10 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       color: inherit; font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
     .actions button:hover { background: #e7f3eb; }
     .actions button:focus-visible { outline: 2px solid #27805d; outline-offset: 1px; }
-    .controls-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .close { width: 22px; height: 22px; padding: 0; flex: none; border: 0; border-radius: 5px;
-      background: transparent; color: inherit; font: 600 16px/1 system-ui, sans-serif; cursor: pointer; }
-    .close:hover { background: #e7f3eb; }
+    .controls-footer { border-top: 1px solid #dbe6de; padding-top: 4px; }
+    .close { padding: 5px 7px; min-height: 28px; border: 0; border-radius: 5px;
+      background: transparent; color: #823e39; font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
+    .close:hover { background: #fbefeb; }
     .actions .toggle { background: #205d48; color: #fff; border-color: #205d48; }
     .actions .toggle:hover { background: #174733; }
     [hidden] { display: none !important; }
@@ -77,15 +77,13 @@ export function createCompactGuide(document: Document, actions: { expand(): void
   controls.className = 'controls';
   controls.hidden = true;
   const label = document.createElement('strong');
-  const heading = document.createElement('div');
-  heading.className = 'controls-heading';
+  const footer = document.createElement('div');
+  footer.className = 'controls-footer';
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'close';
-  close.textContent = '×';
-  close.setAttribute('aria-label', '关闭 WebGuide AI');
   close.addEventListener('click', event => { if (event.isTrusted) actions.close(); });
-  heading.append(label, close);
+  footer.append(close);
   const text = document.createElement('p');
   const row = document.createElement('div');
   row.className = 'actions';
@@ -105,7 +103,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
   expand.addEventListener('click', event => { if (event.isTrusted) actions.expand(); });
   stop.addEventListener('click', event => { if (event.isTrusted) actions.stop(); });
   row.append(toggle, expand, stop);
-  controls.append(heading, text, row);
+  controls.append(label, text, row, footer);
   group.append(status, ball, controls);
   root.append(style, group);
 
@@ -202,7 +200,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       icon.textContent = appearance.icon;
       if (status.textContent !== appearance.label) status.textContent = appearance.label;
       label.textContent = appearance.label;
-      close.title = state.active ? '关闭并停止引导' : '关闭 WebGuide AI';
+      close.textContent = state.active ? '关闭并结束引导' : '关闭 WebGuide AI';
       text.textContent = state.text;
       toggle.hidden = !state.active || (state.kind === 'paused' && !state.pausedByUser);
       toggle.textContent = state.pausedByUser ? '继续' : '暂停';

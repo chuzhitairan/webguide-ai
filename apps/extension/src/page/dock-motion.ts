@@ -14,6 +14,12 @@ export function createDockMotion() {
 
   return {
     clear,
+    enter(element: HTMLElement) {
+      clear();
+      if (!motion.matches) return;
+      // 初次展开只淡入，让跨 iframe 的点击位置从第一帧起就固定。
+      effect = element.animate([{ opacity: .05 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+    },
     between(from: DockSurface, start: DOMRect, to: DockSurface) {
       clear();
       const end = to.element.getBoundingClientRect();

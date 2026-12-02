@@ -25,19 +25,13 @@ export default defineUnlistedScript(() => {
     :host([hidden]) { display: none; }
     iframe { display: block; width: 100%; height: 236px; max-height: calc(100dvh - 24px); box-sizing: border-box;
       border: 1px solid #cfded5; border-radius: 14px; box-shadow: 0 14px 40px #223a3330; background: #fff; }
+    iframe[data-loading] { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
     .fallback { display: grid; gap: 7px; padding: 12px; border-radius: 10px; background: #183b33; color: #fff;
       font: 500 13px/1.4 system-ui, sans-serif; }
     .fallback-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .fallback button { width: max-content; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
     ${dockBallStyle}
     .ball::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 4px; }
-    .ball-close { position: absolute; top: -4px; right: -4px; z-index: 1; width: 20px; height: 20px;
-      border: 1px solid #a3c9b7; padding: 0; border-radius: 50%; background: #f4faf6; color: #1d503f;
-      font: 600 15px/18px system-ui, sans-serif; cursor: pointer; }
-    @media (hover: hover) {
-      .ball-close { opacity: 0; pointer-events: none; }
-      :host(:hover) .ball-close, .ball-close:focus-visible { opacity: 1; pointer-events: auto; }
-    }
     .grip { position: absolute; display: block; z-index: 1; appearance: none; padding: 0; border: 0;
       border-radius: 5px; background: transparent; cursor: grab; touch-action: none; max-width: calc(100% - 62px); }
     .grip.dragging { cursor: grabbing; }
@@ -46,6 +40,7 @@ export default defineUnlistedScript(() => {
   `;
   const frame = document.createElement('iframe');
   frame.title = 'WebGuide AI';
+  frame.hidden = true;
   const fallback = document.createElement('div');
   fallback.className = 'fallback';
   fallback.textContent = '此页面无法嵌入 WebGuide 卡片。';
@@ -69,24 +64,17 @@ export default defineUnlistedScript(() => {
   ball.title = '点击展开，拖动调整位置';
   ball.setAttribute('aria-label', '展开 WebGuide AI');
   ball.setAttribute('aria-description', '可以拖动，或用方向键调整位置');
-  const closeBall = document.createElement('button');
-  closeBall.type = 'button';
-  closeBall.className = 'ball-close';
-  closeBall.textContent = '×';
-  closeBall.title = '关闭 WebGuide AI';
-  closeBall.setAttribute('aria-label', closeBall.title);
-  closeBall.addEventListener('click', requestClose);
   const grip = document.createElement('button');
   grip.type = 'button';
   grip.className = 'grip';
   grip.title = '拖动标题栏移动卡片';
   grip.setAttribute('aria-label', '移动 WebGuide 卡片');
   grip.setAttribute('aria-description', '也可以使用方向键移动');
-  root.append(style, frame, fallback, ball, closeBall, grip);
+  root.append(style, frame, fallback, ball, grip);
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let previousUrl = '';
   let folded = false;
-  let frameFailed = false;
+  let frameState: 'loading' | 'ready' | 'failed' = 'loading';
   let position = defaultDockPosition;
   let visible: DockSurface | undefined;
   let lastBounds: DOMRect | undefined;
@@ -115,7 +103,7 @@ export default defineUnlistedScript(() => {
   }).catch(() => {});
 
   function layout() {
-    if (host.hidden || ballDrag.dragging || cardDrag.dragging || visible?.shape === 'status') return;
+    if (host.hidden || ballDrag.dragging || cardDrag.dragging || !visible || visible.shape === 'status') return;
     placeDock(host, position, visible?.shape === 'card');
   }
 
@@ -134,8 +122,10 @@ export default defineUnlistedScript(() => {
   function render() {
     const status = folded ? document.querySelector<HTMLElement>(compactGuideTag) : null;
     const before = visible;
+    const loading = !host.hidden && !folded && Boolean(previousUrl) && frameState === 'loading';
     const next: DockSurface | undefined = host.hidden ? undefined : status ? { element: status, shape: 'status' }
-      : folded ? { element: ball, shape: 'ball' } : { element: frameFailed ? fallback : frame, shape: 'card' };
+      : folded ? { element: ball, shape: 'ball' }
+        : !loading ? { element: frameState === 'failed' ? fallback : frame, shape: 'card' } : undefined;
     const changed = before?.element !== next?.element;
     const from = changed && before?.element.getBoundingClientRect();
     const start = from && from.width ? from : lastBounds;
@@ -143,14 +133,16 @@ export default defineUnlistedScript(() => {
     if (changed) { ballDrag.reset(); cardDrag.reset(); }
     visible = next;
     host.toggleAttribute('data-folded', Boolean(folded));
-    frame.hidden = next?.element !== frame;
+    // iframe 先在不可见状态完成布局，收到内部尺寸后才显示。
+    frame.toggleAttribute('data-loading', loading);
+    frame.hidden = next?.element !== frame && !loading;
     fallback.hidden = next?.element !== fallback;
     ball.hidden = next?.element !== ball;
-    closeBall.hidden = ball.hidden;
     layout();
     updateGrip();
     if (changed) {
       if (start && before && next && before.shape !== next.shape) motion.between(before, start, next);
+      else if (!before && next?.shape === 'card') motion.enter(next.element);
       else motion.clear();
       if (next?.element === ball && focusWasInCard) ball.focus({ preventScroll: true });
       if (next?.element === frame && keyboardRestore) frame.focus({ preventScroll: true });
@@ -178,14 +170,14 @@ export default defineUnlistedScript(() => {
         if (message.kind === 'show' && previousUrl !== message.url) {
           previousUrl = message.url;
           clearTimeout(fallbackTimer);
-          frameFailed = false;
+          frameState = 'loading';
           gripBounds = undefined;
           frame.src = message.url;
-          fallbackTimer = setTimeout(() => { frameFailed = true; render(); }, 2_000);
+          fallbackTimer = setTimeout(() => { frameState = 'failed'; render(); }, 2_000);
         }
       } else if (message.kind === 'size') {
         clearTimeout(fallbackTimer);
-        frameFailed = false;
+        frameState = 'ready';
         const bounds = message.grip;
         gripBounds = Array.isArray(bounds) && bounds.length === 4 && bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0
           ? [bounds[0], bounds[1], bounds[2], bounds[3]] : undefined;

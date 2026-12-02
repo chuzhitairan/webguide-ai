@@ -22,9 +22,12 @@ export function App({ dock = false }: { dock?: boolean }) {
   const [askTrialConsent, setAskTrialConsent] = useState(false);
   const [ready, setReady] = useState(!dock);
   const [editing, setEditing] = useState(false);
+  const [showWindowActions, setShowWindowActions] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
   const windowId = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLElement>(null);
+  const windowActions = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const condense = useRef<'waiting' | 'running' | null>(null);
   const { status, active } = view;
   const embeddedDock = dock && window.parent !== window;
@@ -97,6 +100,7 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   function foldCard() {
     condense.current = null;
+    setShowWindowActions(false);
     void control({ kind: 'fold-ball' });
   }
 
@@ -105,11 +109,23 @@ export function App({ dock = false }: { dock?: boolean }) {
     function onEscape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || panel.current?.querySelector('dialog[open]')) return;
       event.preventDefault();
-      foldCard();
+      if (showWindowActions) {
+        setShowWindowActions(false);
+        moreButton.current?.focus();
+      } else foldCard();
     }
     document.addEventListener('keydown', onEscape);
     return () => document.removeEventListener('keydown', onEscape);
-  }, [dock]);
+  }, [dock, showWindowActions]);
+
+  useEffect(() => {
+    if (!showWindowActions) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !windowActions.current?.contains(event.target)) setShowWindowActions(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [showWindowActions]);
 
   useEffect(() => {
     if (!dock || !condense.current) return;
@@ -119,7 +135,10 @@ export function App({ dock = false }: { dock?: boolean }) {
     } else if (condense.current === 'running') {
       condense.current = null;
       // 首次有了可执行指引再收成状态球。需要输入或确认时留在卡片里。
-      if (active && (status.kind === 'guiding' || status.kind === 'waiting')) void control({ kind: 'minimize' });
+      if (active && (status.kind === 'guiding' || status.kind === 'waiting')) {
+        setShowWindowActions(false);
+        void control({ kind: 'minimize' });
+      }
     }
   }, [dock, active, status.kind]);
 
@@ -148,11 +167,18 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   const heading = <header className="panel-heading">
     <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
-    {dock ? <div className="dock-window-actions">
+    {dock ? <div className="dock-window-actions" ref={windowActions}>
       <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
-      <button className="quiet dock-close" type="button" aria-label="关闭 WebGuide AI"
-        title={active ? '关闭并停止引导' : '关闭 WebGuide AI'}
-        onClick={() => { condense.current = null; void control({ kind: 'close-dock' }); }}>×</button>
+      <button className="quiet dock-more" type="button" aria-label="更多操作" title="更多操作" ref={moreButton}
+        aria-expanded={showWindowActions} aria-controls="dock-window-menu"
+        onClick={() => setShowWindowActions(open => !open)}>⋯</button>
+      <div className="dock-window-menu" id="dock-window-menu" hidden={!showWindowActions}>
+        <button className="quiet dock-close" type="button" onClick={() => {
+          condense.current = null;
+          setShowWindowActions(false);
+          void control({ kind: 'close-dock' });
+        }}>{active ? '关闭并结束引导' : '关闭 WebGuide AI'}</button>
+      </div>
     </div>
       : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
   </header>;
