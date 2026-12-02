@@ -225,6 +225,8 @@ export function App({ dock = false }: { dock?: boolean }) {
     </div>}
     {dock && !showForm && <div className="actions task-actions">
       {pauseOrContinue}
+      {active && status.kind === 'paused' && !view.pausedByUser && <button className="quiet" type="button"
+        onClick={() => { setGoal(view.goal); setEditing(true); }}>修改目标</button>}
       {active ? <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止引导</button>
         : <button className="primary" type="button" onClick={() => { setGoal(''); setEditing(true); setHasSavedKey(Boolean(modelKey)); }}>新任务</button>}
     </div>}

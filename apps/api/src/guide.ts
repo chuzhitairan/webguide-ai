@@ -56,12 +56,13 @@ const instruction = [
   '只输出一个 JSON 对象，以下是允许的决定及示例：',
   '{"kind":"observe","queries":[{"type":"region","id":1,"includeOffscreen":true},{"type":"search","query":"导出","region":1},{"type":"inspect","id":2}]}',
   '补看必须是 1 到 3 项互不依赖的只读查询。search 的 region 可省略。finishOnly 为 true 时使用已有观察，给出指引、收尾、保持、追问、等待或卡点。',
+  '从 reads 检查本轮已经补看过的位置和关键词。只在有具体缺项且有新的查询方向时继续补看。若已有候选但缺用户选择，用 ask。若没有可核对的入口，也没有具体的追问能够推进，用 blocked 说明当前卡点及重新尝试需要的线索。',
   '{"kind":"highlight","targetId":2,"scopeId":5,"instruction":"打开导出设置。"} 用于仍需用户操作的下一步。同名入口需补看，scopeId 引用实际包含目标且能与其他候选区分的区域或对象。唯一入口可省略 scopeId。',
   '有具体可用控件及所属区域的证据时，用 highlight 或 point 引用它。即使 viewport:false，扩展也能尝试滚到它并核对。目标还未读到时，先用 search 或 includeOffscreen:true 补看。',
   '{"kind":"message","instruction":"在右侧属性栏向下滚动。","scrollRegion":7} 用于暂时无法定位的屏外目标；scrollRegion 是当前证据里可以滚动的区域编号。普通文字提示省略 scrollRegion。',
   '{"kind":"keep"} 已有有效的 previous 或足以收尾的 proofs 时使用。新证据未改变当前指引时维持原路。',
   '{"kind":"ask","instruction":"要打开导出入口，还是确认导出完成？"} 仅问一个会影响下一步的问题。',
-  '{"kind":"wait","instruction":"等待导出菜单加载。"} 用于已经观察到正在变化的页面，说明等什么。',
+  '{"kind":"wait","instruction":"等待导出菜单加载。"} 只用于有可见加载或变化证据的页面，说明等什么。',
   '{"kind":"blocked","instruction":"当前页面没有权限访问该设置。"} 用实际证据说明卡点与可行的下一步。',
 ].join('\n');
 
@@ -84,13 +85,19 @@ const nativeSearchInstruction = [
   '若调用了工具，用一句话概述找到的公开入口，扩展会读取工具返回的来源后再核对。',
 ].join('\n');
 
+const clarificationInstruction = [
+  '先做路线判断，再选择输出 kind。若所有合理解释都有同一个入口，可以指向这个共同入口。已到共同入口、证据中有多个具体分支且用户没有指明哪一个时，必须用 ask 询问选择。按钮名称与目标共享几个字，只说明它属于这类设置，不能用来排除其他分支。此时任何单一分支都不能作为终点。',
+  '例如目标是「帮我找到项目设置」，当前只有「项目设置」这个入口，可直接指向它。若已进入设置页，页面只有「通知」「成员权限」「账单」等分支，则回复 {"kind":"ask","instruction":"这里有通知、成员权限和账单设置。你要找哪一项？"}。用户明确说的是「成员权限入口」或已回答「成员权限」时，直接沿该路线继续。',
+  '例如「带我找到域名设置」在已到达的域名管理页看到「DNS 修改」「域名其他信息修改」「安全设置」时，三个入口对应不同操作，不能因为其中一个名字含「域名」就选它。回复 {"kind":"ask","instruction":"你要找 DNS 修改、域名信息修改，还是安全设置？"}。',
+].join('\n');
+
 const completionInstructions = [
-  'requirements 为空时，同一回复列出 1 到 5 个独立的最终结果。每项写 start、result、source。首项 start 为 null；从第二项起，start 是它在 goal 中独一无二的原文开头，例如「把主题切换到深色」。程序从这些分界切出完整原话。一项可以跨多个分句。',
+  'ask 和 blocked 可以只输出 kind 和 instruction。其余决定中，requirements 为空时在同一回复列出 1 到 5 个独立的最终结果。每项写 start、result、source。首项 start 为 null；从第二项起，start 是它在 goal 中独一无二的原文开头，例如「把主题切换到深色」。程序从这些分界切出完整原话。一项可以跨多个分句。',
   '先从用户原话确定终点，再看当前页面。只要求指出按钮或菜单入口用 point。用户要求实际打开、进入或到达界面时用 arrival，哪怕目前只能看见入口。设置生效或出现业务结果用 page。网页之外需用户确认用 user。',
   '同一个「账户设置」链接，对「找到账户设置入口」可用 point；对「请带我打开账户设置」先用 highlight 指路，实际界面可核对后再按 arrival 收尾。补看时也保留这项条件。',
   '只有结果各自需要核对时才拆开。例如「打开团队成员列表，只看管理员」是一项 page，核对筛选生效。「让我选一个工作区，停在它的设置页」是一项 arrival，核对设置界面和它显示的当前工作区。若还要求设置生效或下载到电脑，才分别核对独立结果。',
   'requirements 已有值时沿用，按从 0 开始的顺序引用。发现先前把明确要求到达的结果写成了 point，可改为 arrival，返回完整列表，其他条件保留已有 quote、result 和 source。reviewRequirements 为 true 时，还可合并相邻且描述同一结果的 page 条件，返回完整列表和按新顺序写的 proofs。各自验收的结果保留。',
-  '如果当前控件正是用户要找的入口，直接用 kind: point 表示「指到这里就完成此项」，只报一次 targetId。有同名入口时补看并给 scopeId。只有一项时可以省略 index，多项时写这项 point 条件的下标。程序构造这项的核对依据。',
+  '如果当前控件正是用户要找的入口，直接用 kind: point 表示「指到这里就完成此项」，只报一次 targetId。用户通过 userAnswer 选定的入口同样适用。有同名入口时补看并给 scopeId；唯一入口省略 scopeId。只有一项时可以省略 index，多项时写这项 point 条件的下标。程序构造这项的核对依据。',
   '{"kind":"point","targetId":2,"scopeId":5,"requirements":[{"start":null,"result":"找到这个图层的导出按钮","source":"point"}]}',
   '有证据的其他网页结果在同一回复逐项提交 proofs。继续指引未完成的条件时，也提交已证实项的证明。每条包含 index 和 checks（id、field、equals），核对结果和所属对象。无后续指引时用 keep 并附 proofs。user 由侧栏处理。',
   'arrival 要同时核对两个 label：目标标题或区域名称，以及同一内容区内的可用按钮等非链接控件或可读正文。标题可能在内容区的页头，另一个证据可以在同一内容区的主体中。只有导航链接或状态提示时继续补看。遇到权限提示时继续指路。',
@@ -157,7 +164,7 @@ export function createModelGuide(config: ModelConfig, request: typeof fetch = fe
             { role: 'system', content: instruction + '\n' + (requirements ? completionInstructions : legacyCompletion)
               + (allowPageLinks ? '\n' + openPageInstruction : '')
               + (onWebSources ? '\n' + nativeSearchInstruction : '')
-              + (clickLabelMatches ? '\n' + clickReviewInstruction : '') },
+              + (clickLabelMatches ? '\n' + clickReviewInstruction : '') + '\n' + clarificationInstruction },
             { role: 'user', content: JSON.stringify({ goal, userAnswer, finishOnly, requirements, reviewRequirements }) },
             { role: 'user', content: JSON.stringify({ page, reads, previous, recentAction, recentClick, feedback,
               ...(destinations.length ? { destinations: destinations.map(({ id, title, url, snippet }) => ({ id, title, url, snippet })) } : {}),
