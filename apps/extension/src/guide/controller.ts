@@ -18,7 +18,7 @@ type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?
   finished?: GuideStatus };
 
 // 每个窗口只有一个引导。侧栏和网页状态条只发布操作或读取这一份状态。
-export function createGuideController(windowId: number, publish: (state: GuideViewState) => void) {
+export function createGuideController(windowId: number, publish: (state: GuideViewState) => void, onConnected: (tabId: number) => void) {
   const key = 'guide-draft:' + windowId;
   let view: GuideViewState = { goal: '', status: initialStatus, active: false, compact: false, trialNotice: '' };
   let draft: Checkpoint | undefined;
@@ -220,7 +220,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       });
       session = guiding;
       connection = bindGuide(binding, windowId, guiding, report, mayOpen, {
-        stop, refresh: refreshCompact, call: () => trial?.modelCalls ?? 0, highlight: logHighlight,
+        stop, refresh(tabId) { refreshCompact(); onConnected(tabId); },
+        call: () => trial?.modelCalls ?? 0, highlight: logHighlight,
       });
     } catch {
       report({ kind: 'paused', text: '暂时无法启动引导，请重试。' });
@@ -243,8 +244,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         case 'confirm': void session?.confirm(command.index); break;
         case 'allow-open': mayOpenPage = command.allowed; break;
         case 'consent': recording = command.enabled; update({ trialNotice: '' }); break;
-        case 'minimize': case 'dismiss': setCompact(true); break;
-        case 'expand': setCompact(false); break;
+        case 'minimize': setCompact(true); break;
+        case 'expand': case 'fold-ball': setCompact(false); break;
         case 'state': break;
       }
       return view;

@@ -75,7 +75,9 @@ export function App({ dock = false }: { dock?: boolean }) {
     function resize() {
       const dialog = card.querySelector('dialog[open]');
       if (dialog) observer.observe(dialog);
-      const height = Math.ceil(Math.max(card.getBoundingClientRect().height, (dialog?.scrollHeight ?? 0) + 24)) + 2;
+      const cardHeight = card.getBoundingClientRect().height;
+      if (!cardHeight) return;
+      const height = Math.ceil(Math.max(cardHeight, dialog ? dialog.scrollHeight + 24 : 0)) + 2;
       if (height !== size) { size = height; void control({ kind: 'dock-size', height }); }
     }
     const observer = new ResizeObserver(resize);
@@ -86,16 +88,21 @@ export function App({ dock = false }: { dock?: boolean }) {
     return () => { observer.disconnect(); dialogs.disconnect(); };
   }, [dock, ready, askTrialConsent, trialConsent]);
 
+  function foldCard() {
+    condense.current = null;
+    void control({ kind: 'fold-ball' });
+  }
+
   useEffect(() => {
     if (!dock) return;
     function onEscape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || panel.current?.querySelector('dialog[open]')) return;
       event.preventDefault();
-      void control({ kind: active ? 'minimize' : 'dismiss' });
+      foldCard();
     }
     document.addEventListener('keydown', onEscape);
     return () => document.removeEventListener('keydown', onEscape);
-  }, [dock, active]);
+  }, [dock]);
 
   useEffect(() => {
     if (!dock || !condense.current) return;
@@ -130,8 +137,7 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   const heading = <header className="panel-heading">
     <div className="brand"><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
-    {dock ? <button className="quiet dock-close" type="button" aria-label={active ? '收起卡片' : '关闭卡片'}
-      onClick={() => void control({ kind: active ? 'minimize' : 'dismiss' })}>{active ? '收起' : '关闭'}</button>
+    {dock ? <button className="quiet dock-close" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
       : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
   </header>;
 

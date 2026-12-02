@@ -8,7 +8,7 @@ import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diag
 
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
-type GuideControls = { stop(): void; refresh(): void; call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
+type GuideControls = { stop(): void; refresh(tabId: number): void; call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
 
 export type Binding = { tabId: number };
 export const bindingKey = (windowId: number) => 'tool-tab:' + windowId;
@@ -182,7 +182,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           queueReconnect();
         }
       });
-      controls.refresh();
+      controls.refresh(tabId);
       void session.attach({
         ...page,
         async open(entry, signal) {

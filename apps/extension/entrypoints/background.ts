@@ -1,15 +1,15 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { bindingKey } from '../src/guide/browser-link.js';
-import { controlMessage, dockFallback, dockMessage, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
-import type { GuideControl } from '../src/guide/control-messages.js';
+import { controlMessage, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
+import type { DockFold, GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
 
 type SidePanel = typeof browser.sidePanel & {
   close?: (options: { windowId: number }) => Promise<void>;
   onClosed?: { addListener(listener: (info: { windowId: number }) => void): void };
 };
-type Dock = { tabId?: number; token: string; popupId?: number };
+type Dock = { tabId?: number; token: string; popup?: { id?: number }; folded?: DockFold };
 
 export default defineBackground(() => {
   const sidePanel: SidePanel = browser.sidePanel;
@@ -36,13 +36,42 @@ export default defineBackground(() => {
     await browser.storage.session.set({ [dockKey(windowId)]: dock });
   }
 
-  function hideDock(dock: Dock) {
-    if (dock.tabId !== undefined) void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'hide' }).catch(() => {});
-    if (dock.popupId !== undefined) void browser.windows.remove(dock.popupId).catch(() => {});
+  function hideDockPage(tabId?: number) {
+    if (tabId !== undefined) void browser.tabs.sendMessage(tabId, { type: dockMessage, kind: 'hide' }).catch(() => {});
+  }
+
+  function discardDock(dock: Dock) {
+    hideDockPage(dock.tabId);
+    if (dock.popup?.id !== undefined) void browser.windows.remove(dock.popup.id).catch(() => {});
   }
 
   function dockUrl(windowId: number, dock: Dock) {
     return `${extensionOrigin}/dock.html?window=${windowId}&token=${dock.token}`;
+  }
+
+  async function renderDockPage(windowId: number, dock: Dock) {
+    const { tabId, folded } = dock;
+    if (tabId === undefined) return;
+    const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded;
+    const message = folded ? { type: dockMessage, kind: 'fold', mode: folded }
+      : { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) };
+    if (isCurrent() && !await browser.tabs.sendMessage(tabId, message).catch(() => false)) {
+      if (!isCurrent()) return;
+      await browser.scripting.executeScript({ target: { tabId }, files: ['dock-page.js'] });
+      if (isCurrent()) await browser.tabs.sendMessage(tabId, message);
+    }
+  }
+
+  async function followFoldedDock(windowId: number, tabId: number) {
+    const dock = await getDock(windowId);
+    if (!dock?.folded) return;
+    if (dock.tabId !== tabId) {
+      hideDockPage(dock.tabId);
+      dock.tabId = tabId;
+      await rememberDock(windowId, dock);
+    }
+    // 引导可能换到新文档。先放回悬浮球或状态条，点开后再加载卡片。
+    if (dock.folded) await renderDockPage(windowId, dock);
   }
 
   function getController(windowId: number) {
@@ -50,7 +79,7 @@ export default defineBackground(() => {
     if (!controller) {
       controller = createGuideController(windowId, state => {
         void browser.runtime.sendMessage({ type: guideUpdate, windowId, state }).catch(() => {});
-      });
+      }, tabId => { void followFoldedDock(windowId, tabId).catch(() => {}); });
       controllers.set(windowId, controller);
     }
     return controller;
@@ -61,36 +90,67 @@ export default defineBackground(() => {
     return sidePanel.open({ windowId }).then(() => controllers.get(windowId)?.setCompact(false));
   }
 
-  async function showDockWindow(windowId: number) {
-    const previous = await getDock(windowId);
-    if (previous?.popupId !== undefined) {
-      if (await browser.windows.update(previous.popupId, { focused: true }).catch(() => undefined)) return;
+  async function restoreDockWindow(windowId: number, dock: Dock) {
+    const popupId = dock.popup?.id;
+    if (popupId === undefined) return false;
+    if (!await browser.windows.update(popupId, { state: 'normal', focused: true }).catch(() => undefined)) return false;
+    if (docks.get(windowId) === dock) {
+      dock.folded = undefined;
+      hideDockPage(dock.tabId);
+      await rememberDock(windowId, dock);
+      getController(windowId).setCompact(false);
     }
-    if (previous) hideDock(previous);
-    const dock: Dock = { token: crypto.randomUUID() };
+    return true;
+  }
+
+  async function showDockWindow(windowId: number, tabId?: number) {
+    const previous = await getDock(windowId);
+    if (previous?.popup) {
+      if (previous.popup.id === undefined || await restoreDockWindow(windowId, previous)) return;
+    }
+    if (previous) discardDock(previous);
+    const popup: NonNullable<Dock['popup']> = {};
+    const dock: Dock = { tabId, token: crypto.randomUUID(), popup };
     await rememberDock(windowId, dock);
-    const popup = await browser.windows.create({ type: 'popup', url: dockUrl(windowId, dock), width: 372, height: 500 });
-    dock.popupId = popup?.id;
-    if (docks.get(windowId) === dock) await rememberDock(windowId, dock);
-    getController(windowId).setCompact(false);
+    try {
+      const opened = await browser.windows.create({ type: 'popup', url: dockUrl(windowId, dock), width: 372, height: 500 });
+      popup.id = opened?.id;
+      if (docks.get(windowId) === dock) {
+        await rememberDock(windowId, dock);
+        getController(windowId).setCompact(false);
+      } else if (popup.id !== undefined) {
+        await browser.windows.remove(popup.id).catch(() => {});
+      }
+    } catch (error) {
+      if (docks.get(windowId) === dock) {
+        docks.delete(windowId);
+        await browser.storage.session.remove(dockKey(windowId));
+      }
+      throw error;
+    }
   }
 
   async function showDock(windowId: number, tabId: number) {
     const previous = await getDock(windowId);
-    const dock = previous?.tabId === tabId ? previous : { tabId, token: crypto.randomUUID() };
-    if (previous && previous !== dock) hideDock(previous);
+    if (previous?.tabId === tabId && previous.popup && await restoreDockWindow(windowId, previous)) return;
+    const dock = previous?.tabId === tabId && !previous.popup ? previous : { tabId, token: crypto.randomUUID() };
+    if (previous && previous !== dock) discardDock(previous);
+    dock.folded = undefined;
     await rememberDock(windowId, dock);
-    const message = { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) };
     try {
-      if (!await browser.tabs.sendMessage(tabId, message).catch(() => false)) {
-        await browser.scripting.executeScript({ target: { tabId }, files: ['dock-page.js'] });
-        if (docks.get(windowId) !== dock) return;
-        await browser.tabs.sendMessage(tabId, message);
-      }
-      if (docks.get(windowId) === dock) getController(windowId).setCompact(false);
+      await renderDockPage(windowId, dock);
+      if (docks.get(windowId) === dock && !dock.folded) getController(windowId).setCompact(false);
     } catch {
-      if (docks.get(windowId) === dock) await showDockWindow(windowId);
+      if (docks.get(windowId) === dock && !dock.folded) await showDockWindow(windowId, tabId);
     }
+  }
+
+  async function foldDock(windowId: number, dock: Dock, mode: DockFold) {
+    dock.folded = mode;
+    await rememberDock(windowId, dock);
+    if (docks.get(windowId) !== dock || dock.folded !== mode) return;
+    if (dock.popup?.id !== undefined) await browser.windows.update(dock.popup.id, { state: 'minimized' });
+    if (dock.folded === mode) await renderDockPage(windowId, dock);
   }
 
   browser.runtime.onConnect.addListener(port => {
@@ -109,12 +169,21 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, sender, respond) => {
     const pageWindow = sender.tab?.windowId;
     const pageTab = sender.tab?.id;
-    if ((message?.type === expandGuide || message?.type === dockFallback) && sender.id === browser.runtime.id
+    if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore) && sender.id === browser.runtime.id
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
-      const dock = docks.get(pageWindow);
-      const opened = message.type === dockFallback && dock?.tabId === pageTab ? showDockWindow(pageWindow)
-        : dock ? showDock(pageWindow, pageTab) : showPanel(pageWindow);
-      void opened.then(() => respond(true), () => respond(false));
+      void (async () => {
+        // 状态条由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
+        const dock = message.type === expandGuide ? docks.get(pageWindow) : await getDock(pageWindow);
+        if (message.type === dockFallback) {
+          if (dock?.tabId !== pageTab || dock.popup || dock.folded) return respond(false);
+          await showDockWindow(pageWindow, pageTab);
+        } else if (message.type === dockRestore) {
+          if (dock?.tabId !== pageTab || !dock.folded) return respond(false);
+          await showDock(pageWindow, pageTab);
+        } else if (dock) await showDock(pageWindow, pageTab);
+        else await showPanel(pageWindow);
+        respond(true);
+      })().catch(() => respond(false));
       return true;
     }
     if (message?.type !== controlMessage || typeof message.windowId !== 'number') return;
@@ -124,20 +193,22 @@ export default defineBackground(() => {
     void (async () => {
       const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`) ? await getDock(windowId) : undefined;
       const isDock = dock && sender.url === dockUrl(windowId, dock)
-        && (dock.tabId !== undefined ? pageTab === dock.tabId && pageWindow === windowId
-          : dock.popupId === undefined || pageWindow === dock.popupId);
+        && (dock.popup ? pageWindow === dock.popup.id || dock.popup.id === undefined
+          : pageTab === dock.tabId && pageWindow === windowId);
       if (!isDock && sender.url !== nativeUrl) return respond(null);
       if (command.kind === 'dock-size') {
-        if (isDock && dock.tabId !== undefined && Number.isFinite(command.height)) {
+        if (isDock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
           void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'size', height: Math.max(120, Math.min(900, command.height)) }).catch(() => {});
         }
         return respond(null);
       }
       const state = await getController(windowId).control(command);
       respond(state);
-      if (command.kind === 'minimize' || command.kind === 'dismiss') {
-        if (isDock) hideDock(dock);
-        else void sidePanel.close?.({ windowId }).catch(() => {});
+      if (command.kind === 'minimize' || command.kind === 'fold-ball') {
+        if (!isDock) void sidePanel.close?.({ windowId }).catch(() => {});
+        else if (docks.get(windowId) === dock) {
+          void foldDock(windowId, dock, command.kind === 'fold-ball' ? 'ball' : 'status').catch(() => {});
+        }
       }
     })().catch(() => respond(null));
     return true;
@@ -149,13 +220,14 @@ export default defineBackground(() => {
     controllers.delete(windowId);
     nativePanels.delete(windowId);
     const dock = docks.get(windowId);
-    if (dock) hideDock(dock);
+    if (dock) discardDock(dock);
     docks.delete(windowId);
     void browser.storage.session.remove(dockKey(windowId)).catch(() => {});
     for (const [owner, opened] of docks) {
-      if (opened.popupId === windowId) {
-        opened.popupId = undefined;
-        void rememberDock(owner, opened).catch(() => {});
+      if (opened.popup?.id === windowId) {
+        hideDockPage(opened.tabId);
+        docks.delete(owner);
+        void browser.storage.session.remove(dockKey(owner)).catch(() => {});
         controllers.get(owner)?.setCompact(true);
       }
     }

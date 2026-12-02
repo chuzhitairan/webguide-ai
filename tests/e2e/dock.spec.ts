@@ -17,6 +17,7 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
   await activate(page);
   const host = page.locator('webguide-dock');
   const card = page.frameLocator('webguide-dock iframe');
+  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   await card.getByRole('button', { name: '暂不开启' }).click();
   expect(await page.evaluate(() => innerWidth)).toBe(width);
   expect((await host.boundingBox())?.width).toBeLessThanOrEqual(330);
@@ -33,10 +34,20 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
   try {
     await card.getByLabel('我想做什么').fill(goal);
     await card.getByLabel('模型 API 密钥').fill(token);
+    await card.getByRole('button', { name: '收起卡片' }).click();
+    await expect(host.locator('iframe')).toBeHidden();
+    await expect(ball).toBeVisible();
+    const ballBounds = await ball.boundingBox();
+    expect(ballBounds?.width).toBe(42);
+    expect(ballBounds?.height).toBe(42);
+    await ball.click();
+    await expect(card.getByLabel('我想做什么')).toHaveValue(goal);
+    await expect(card.getByLabel('模型 API 密钥')).toHaveValue(token);
     await card.getByRole('button', { name: '开始引导' }).click();
     const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
     await expect(compact.getByRole('status')).toHaveText('等你操作');
-    await expect(host).toBeHidden();
+    await expect(host.locator('iframe')).toBeHidden();
+    await expect(ball).toBeHidden();
     await page.getByRole('button', { name: 'Layout' }).click();
     await expect(compact.getByRole('status')).toHaveText('已完成');
     await compact.getByRole('button', { name: '查看结果' }).click();
@@ -48,8 +59,8 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
     await card.getByRole('button', { name: '新任务' }).click();
     await expect(card.getByLabel('我想做什么')).toHaveValue('');
     await expect(card.getByRole('button', { name: '开始引导' })).toBeDisabled();
-    await card.getByRole('button', { name: '关闭卡片' }).click();
-    await expect(host).toBeHidden();
+    await card.getByLabel('我想做什么').press('Escape');
+    await expect(ball).toBeVisible();
     expect(await page.evaluate(() => innerWidth)).toBe(width);
   } finally {
     await closeMock();
@@ -82,7 +93,7 @@ test('状态条沿用原任务换页，在新页面展开并回答追问', async
     await card.getByLabel('我想做什么').fill(goal);
     await card.getByLabel('模型 API 密钥').fill(token);
     await card.getByRole('button', { name: '开始引导' }).click();
-    await expect(page.locator('webguide-dock')).toBeHidden();
+    await expect(page.locator('webguide-dock iframe')).toBeHidden();
     await page.getByRole('link', { name: 'Open report' }).click();
     await expect(page).toHaveURL(origin + '/report');
     const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
@@ -92,6 +103,45 @@ test('状态条沿用原任务换页，在新页面展开并回答追问', async
     await card.getByLabel('补充说明').fill('是的，导出当前报告');
     await card.getByRole('button', { name: '回答并继续' }).click();
     await expect(card.getByRole('status')).toHaveText('已完成。找到报告的导出入口。');
+  } finally {
+    await closeMock();
+  }
+});
+
+test('进行中的引导手动收成悬浮球，换页后仍能展开同一任务', async ({ extension: { panel, activate } }) => {
+  const origin = 'https://workspace.example';
+  const token = 'test-model-key-for-fold';
+  const goal = '找到报告的导出入口';
+  const context = panel.context();
+  await context.route(origin + '/**', route => route.fulfill({ contentType: 'text/html',
+    body: route.request().url().endsWith('/reports') ? '<!doctype html><main><a href="/report">Open report</a></main>'
+      : '<!doctype html><main><button>Export</button></main>' }));
+  const page = await context.newPage();
+  await page.goto(origin + '/reports');
+  await page.bringToFront();
+  await activate(page);
+  const card = page.frameLocator('webguide-dock iframe');
+  const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
+  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  await card.getByRole('button', { name: '暂不开启' }).click();
+  const closeMock = await mockModel(page, token, async input => {
+    const link = input.page.nodes.find(node => node.label === 'Open report');
+    return link ? { kind: 'highlight', targetId: link.id, instruction: '打开报告。' }
+      : { kind: 'ask', instruction: '你要导出当前报告吗？' };
+  }, undefined, false, undefined, card);
+  try {
+    await card.getByLabel('我想做什么').fill(goal);
+    await card.getByLabel('模型 API 密钥').fill(token);
+    await card.getByRole('button', { name: '开始引导' }).click();
+    await compact.getByRole('button', { name: '展开' }).click();
+    await card.getByRole('button', { name: '收起卡片' }).click();
+    await expect(ball).toBeVisible();
+    await expect(compact).toBeHidden();
+    await page.getByRole('link', { name: 'Open report' }).click();
+    await expect(page).toHaveURL(origin + '/report');
+    await ball.click();
+    await expect(card.getByRole('heading', { name: goal })).toBeVisible();
+    await expect(card.getByLabel('补充说明')).toBeVisible();
   } finally {
     await closeMock();
   }
@@ -117,4 +167,12 @@ test('网页内的卡片未能加载时可以打开 WebGuide 小窗口', async (
   await popup.getByRole('button', { name: '暂不开启' }).click();
   await expect(popup.getByLabel('我想做什么')).toBeVisible();
   await expect(page.locator('webguide-dock')).toBeHidden();
+
+  await popup.getByLabel('我想做什么').fill('保留这段草稿');
+  await popup.getByRole('button', { name: '收起卡片' }).click();
+  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  await expect(ball).toBeVisible();
+  await ball.click();
+  await expect(ball).toBeHidden();
+  await expect(popup.getByLabel('我想做什么')).toHaveValue('保留这段草稿');
 });
