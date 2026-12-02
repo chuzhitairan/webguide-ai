@@ -16,6 +16,7 @@ export type ModelSettings = { address: string; name: string; useExperience: bool
 export const defaultSettings: ModelSettings = { address: tongjiOrigin + '/v1', name: 'DeepSeek-V4.1-Flash',
   useExperience: false, useDeepSeekSearch: false };
 export type ModelSession = { settings: ModelSettings; key: string };
+export type DockGrip = [left: number, top: number, width: number, height: number];
 export const initialStatus: GuideStatus = { kind: 'waiting', text: '输入你想在当前网页完成的事。' };
 
 export type GuideViewState = {
@@ -33,7 +34,7 @@ export type GuideControl =
   | { kind: 'confirm'; index: number }
   | { kind: 'allow-open'; allowed: boolean }
   | { kind: 'consent'; enabled: boolean }
-  | { kind: 'dock-size'; height: number }
+  | { kind: 'dock-size'; height: number; grip?: DockGrip }
   | { kind: 'state' | 'stop' | 'minimize' | 'expand' | 'fold-ball' };
 
 export type CompactState = { kind: GuideStatus['kind']; text: string; active: boolean };

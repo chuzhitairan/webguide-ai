@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { compactGuideTag } from '../guide/page-messages.js';
 import type { CompactState } from '../guide/control-messages.js';
-import { defaultDockPosition, dockPositionKey, placeDock, readDockPosition, setDockPosition, watchDockLayout } from './dock-layout.js';
+import { defaultDockPosition, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from './dock-layout.js';
 
 const labels: Record<CompactState['kind'], string> = {
   reading: '正在判断', guiding: '等你操作', waiting: '等待中', asking: '待补充', confirm: '待确认', paused: '已暂停', complete: '已完成',
@@ -51,7 +51,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
   let position = defaultDockPosition;
   void browser.storage.local.get(dockPositionKey).then(values => {
     position = readDockPosition(values[dockPositionKey]);
-    if (host.isConnected) setDockPosition(host, position);
+    if (host.isConnected) placeDock(host, position);
   }).catch(() => {});
 
   return {
@@ -66,7 +66,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       if (host.isConnected && last?.kind === state.kind && last.text === state.text && last.active === state.active) return;
       if (!host.isConnected) {
         document.documentElement.append(host);
-        stopLayout = watchDockLayout(() => placeDock(host));
+        stopLayout = watchDockLayout(() => placeDock(host, position));
       }
       last = state;
       bar.dataset.kind = state.kind;
@@ -75,7 +75,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       expand.textContent = state.kind === 'asking' ? '补充' : state.kind === 'confirm' ? '去确认'
         : state.kind === 'complete' ? '查看结果' : '展开';
       stop.hidden = !state.active;
-      setDockPosition(host, position);
+      placeDock(host, position);
     },
   };
 }

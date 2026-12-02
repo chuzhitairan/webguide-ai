@@ -198,7 +198,8 @@ export default defineBackground(() => {
       if (!isDock && sender.url !== nativeUrl) return respond(null);
       if (command.kind === 'dock-size') {
         if (isDock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
-          void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'size', height: Math.max(120, Math.min(900, command.height)) }).catch(() => {});
+          void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'size',
+            height: Math.max(120, Math.min(900, command.height)), grip: command.grip }).catch(() => {});
         }
         return respond(null);
       }

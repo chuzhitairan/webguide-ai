@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
 import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
 import { controlMessage, defaultSettings, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
-import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
+import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
 import { trialConsentKey } from '../guide/trial-client.js';
 import { TrialFeedback } from './TrialFeedback.js';
 import { TrialSettings } from './TrialSettings.js';
@@ -27,6 +27,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   const panel = useRef<HTMLElement>(null);
   const condense = useRef<'waiting' | 'running' | null>(null);
   const { status, active } = view;
+  const embeddedDock = dock && window.parent !== window;
   const showForm = !dock || editing || (!active && !view.trial);
   const officialDeepSeek = URL.parse(settings.address.trim())?.origin === deepSeekOrigin;
 
@@ -71,21 +72,27 @@ export function App({ dock = false }: { dock?: boolean }) {
   useEffect(() => {
     if (!dock || !ready || !panel.current) return;
     const card = panel.current;
-    let size = 0;
+    const dragTitle = card.querySelector('.dock-brand');
+    let size = '';
     function resize() {
       const dialog = card.querySelector('dialog[open]');
       if (dialog) observer.observe(dialog);
       const cardHeight = card.getBoundingClientRect().height;
       if (!cardHeight) return;
       const height = Math.ceil(Math.max(cardHeight, dialog ? dialog.scrollHeight + 24 : 0)) + 2;
-      if (height !== size) { size = height; void control({ kind: 'dock-size', height }); }
+      const rect = !dialog && dragTitle ? dragTitle.getBoundingClientRect() : undefined;
+      const grip: DockGrip | undefined = rect && [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
+      const measurement = [height, ...(grip ?? [])].join(',');
+      if (measurement !== size) { size = measurement; void control({ kind: 'dock-size', height, grip }); }
     }
     const observer = new ResizeObserver(resize);
     observer.observe(card);
+    if (dragTitle) observer.observe(dragTitle);
     const dialogs = new MutationObserver(resize);
     dialogs.observe(card, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    window.addEventListener('scroll', resize);
     resize();
-    return () => { observer.disconnect(); dialogs.disconnect(); };
+    return () => { observer.disconnect(); dialogs.disconnect(); window.removeEventListener('scroll', resize); };
   }, [dock, ready, askTrialConsent, trialConsent]);
 
   function foldCard() {
@@ -136,7 +143,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   }
 
   const heading = <header className="panel-heading">
-    <div className="brand"><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
+    <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
     {dock ? <button className="quiet dock-close" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
       : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
   </header>;
