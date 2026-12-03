@@ -141,8 +141,11 @@ test('从窄窗口的卡片打开使用指南，返回后保留目标草稿', as
   const goal = card.getByLabel('我想做什么');
   const help = card.getByRole('button', { name: '使用指南' });
   const guide = card.getByRole('dialog', { name: '使用指南' });
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  const consent = card.getByRole('dialog', { name: '分享试用记录' });
+  await consent.getByRole('button', { name: '暂不开启' }).click();
+  await expect(consent).toBeHidden();
   await goal.fill('找到这个仓库的 Releases');
+  await expect(goal).toHaveValue('找到这个仓库的 Releases');
   await expect(guide).toBeHidden();
   await help.click();
   await expect(guide.getByRole('listitem')).toHaveCount(3);
