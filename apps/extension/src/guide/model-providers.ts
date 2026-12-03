@@ -1,0 +1,45 @@
+export const modelProviders = {
+  deepseek: { label: 'DeepSeek 官方', address: 'https://api.deepseek.com', name: 'deepseek-flash' },
+  tongji: { label: '同济 DeepSeek', address: 'https://agi.tongji.edu.cn/v1', name: 'DeepSeek-V4.1-Flash' },
+  openai: { label: 'OpenAI', address: 'https://api.openai.com/v1/responses', name: 'gpt-6-luna' },
+  anthropic: { label: 'Anthropic Claude', address: 'https://api.anthropic.com/v1/messages', name: 'claude-haiku-5-5' },
+  gemini: { label: 'Google Gemini', address: 'https://generativelanguage.googleapis.com/v1/interactions', name: 'gemini-4-hydrogen' },
+  qwen: { label: '阿里云百炼（北京）', address: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', name: 'qwen-plus' },
+  kimi: { label: '月之暗面 Kimi', address: 'https://api.moonshot.cn/v1', name: 'kimi-k3.1-pro' },
+  glm: { label: '智谱 GLM', address: 'https://open.bigmodel.cn/api/paas/v4', name: 'glm-5.3-flash' },
+  doubao: { label: '火山方舟·豆包', address: 'https://ark.cn-beijing.volces.com/api/v3', name: 'doubao-seed-2-1-pro-260915' },
+  minimax: { label: 'MiniMax（中国）', address: 'https://api.minimax.cn/v1', name: 'MiniMax-M3.1-Flash' },
+  ernie: { label: '百度千帆·文心', address: 'https://qianfan.baidubce.com/v2', name: 'ernie-5.5-flash-preview' },
+  hunyuan: { label: '腾讯 TokenHub·混元', address: 'https://tokenhub.tencentmaas.com/v1', name: 'hy4-flash' },
+  grok: { label: 'Grok（xAI）', address: 'https://api.x.ai/v1/responses', name: 'grok-4.7' },
+  mistral: { label: 'Mistral', address: 'https://api.mistral.ai/v1', name: 'mistral-small-latest' },
+  openrouter: { label: 'OpenRouter', address: 'https://openrouter.ai/api/v1', name: 'deepseek/deepseek-v4.1-flash' },
+  siliconflow: { label: '硅基流动（中国）', address: 'https://api.siliconflow.cn/v1', name: 'deepseek-ai/DeepSeek-V4-Flash' },
+  groq: { label: 'Groq', address: 'https://api.groq.com/openai/v1', name: 'openai/gpt-oss-20b' },
+} as const;
+
+export type ProviderId = keyof typeof modelProviders | 'custom';
+export const modelProviderGroups = [
+  { label: '国内与校内服务', providers: ['deepseek', 'tongji', 'qwen', 'kimi', 'glm', 'doubao', 'minimax', 'ernie', 'hunyuan'] },
+  { label: '国际模型服务', providers: ['openai', 'anthropic', 'gemini', 'grok', 'mistral'] },
+  { label: '模型聚合与推理平台', providers: ['openrouter', 'siliconflow', 'groq'] },
+] as const satisfies { label: string; providers: readonly (keyof typeof modelProviders)[] }[];
+export type ModelSettings = { provider: ProviderId; address: string; name: string; useExperience: boolean; useWebSearch: boolean };
+type SavedSettings = Partial<ModelSettings> & { useDeepSeekSearch?: boolean };
+
+export const defaultSettings: ModelSettings = { provider: 'deepseek', address: modelProviders.deepseek.address,
+  name: modelProviders.deepseek.name, useExperience: false, useWebSearch: false };
+
+export function restoreModelSettings(saved?: SavedSettings): ModelSettings {
+  if (!saved) return defaultSettings;
+  const { address = defaultSettings.address, name = defaultSettings.name, useExperience = false } = saved;
+  const endpoint = address.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  // 旧版本保存的是地址，没有服务商编号。只识别原样的预设，其他配置照原值保留。
+  const known = (Object.keys(modelProviders) as Exclude<ProviderId, 'custom'>[]).find(id => {
+    const preset = modelProviders[id];
+    return (endpoint === preset.address || id === 'deepseek' && endpoint === preset.address + '/v1')
+      && name.toLowerCase() === preset.name.toLowerCase();
+  });
+  return { address, name, useExperience, provider: saved.provider ?? known ?? 'custom',
+    useWebSearch: saved.useWebSearch ?? saved.useDeepSeekSearch ?? false };
+}

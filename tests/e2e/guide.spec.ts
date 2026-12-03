@@ -739,6 +739,94 @@ test('属性栏按钮没变时，选中对象变化也会使在途回复失效',
   }
 });
 
+for (const sameDestination of [true, false]) {
+  test(`仓库同名链接${sameDestination ? '同一地址时直接高亮' : '地址不同则保留补看结果复核区域'}`, async ({ extension: { panel } }) => {
+    const url = 'https://workspace.example/repo';
+    const key = 'webguide-test-release-links';
+    const calls: GuideRequest[] = [];
+    const closeMock = await mockModel(panel, key, async input => {
+      calls.push(input);
+      const scope = input.page.nodes.find(node => node.label === 'Repository details')!;
+      if (calls.length === 1) return { kind: 'observe', queries: [{ type: 'search', query: 'Releases' }] };
+      const links = input.reads.flatMap(read => read.nodes).filter(node => node.label === 'Releases' && node.role === 'link');
+      const target = links.find(node => node.region === scope.id);
+      if (!target) return { kind: 'message', instruction: '请向下滚动查找 Releases。' };
+      expect(links).toHaveLength(2);
+      return { kind: 'highlight', targetId: target.id, instruction: '点击右侧的 Releases。',
+        ...(input.feedback ? { scopeId: scope.id } : {}) };
+    });
+    try {
+      const context = panel.context();
+      await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <style>article{margin-top:1400px}</style><main>
+          <aside aria-label="Repository details"><h2>Releases</h2><a id="sidebar" href="/repo/releases">Releases</a></aside>
+          <article><h2>README</h2><a id="readme" href="${sameDestination ? url + '/releases' : '/other/releases'}">Releases</a></article>
+        </main>` }));
+      const site = await context.newPage();
+      await site.goto(url);
+      await site.bringToFront();
+      await panel.getByLabel('我想做什么').fill('找到这个项目发布的可下载的软件包');
+      await panel.getByLabel('模型 API 密钥').fill(key);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+      await expect(site.locator('#sidebar')).toHaveClass(/driver-active-element/);
+      await expect(site.locator('#readme')).not.toHaveClass(/driver-active-element/);
+      await expect(panel.getByRole('status')).toHaveText('点击右侧的 Releases。');
+      expect(await site.evaluate(() => scrollY)).toBe(0);
+      expect(calls).toHaveLength(sameDestination ? 2 : 3);
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
+for (const clipped of [false, true]) {
+  test(`导航栏${clipped ? '确实裁住入口时显示卡点' : '的亚像素取整不妨碍高亮可点击的入口'}`, async ({ extension: { panel } }) => {
+    const url = 'https://workspace.example/repo';
+    const key = 'webguide-test-fractional-nav';
+    const goal = '找到这个项目的 issue 页面';
+    let calls = 0;
+    const closeMock = await mockModel(panel, key, async input => {
+      calls++;
+      const target = input.page.nodes.find(node => node.role === 'link' && node.label === 'Issues (29)')!;
+      expect(target).toMatchObject({ viewport: true, available: true });
+      return { kind: 'point', targetId: target.id, requirements: [{ quote: goal, result: '找到 Issues 入口', source: 'point' }] };
+    });
+    try {
+      const context = panel.context();
+      await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <style>li{display:flex;width:113.15625px;overflow:hidden}
+          a{display:block;flex:none;width:${clipped ? '125px' : '100%'};height:32px}</style>
+        <nav aria-label="Repository"><ul><li><a href="/repo/issues">Issues (29)</a></li></ul></nav>` }));
+      const site = await context.newPage();
+      await site.goto(url);
+      await site.bringToFront();
+      const link = site.getByRole('link', { name: 'Issues (29)' });
+      const fractionalWidth = await link.evaluate(node => node.getBoundingClientRect().width - node.parentElement!.clientWidth);
+      if (clipped) expect(fractionalWidth).toBeGreaterThan(10);
+      else {
+        expect(fractionalWidth).toBeGreaterThan(0);
+        expect(fractionalWidth).toBeLessThan(0.5);
+      }
+
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(key);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+      if (clipped) {
+        await expect(panel.getByRole('status')).toHaveText('找到了候选入口「Issues (29)」，但未能核对它的位置。可以调整页面后继续。');
+        await expect(link).not.toHaveClass(/driver-active-element/);
+      } else {
+        await expect(link).toHaveClass(/driver-active-element/);
+        await expect(panel.getByRole('status')).toHaveText('已完成。找到 Issues 入口。');
+        expect(calls).toBe(1);
+      }
+      await expect(site).toHaveURL(url);
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
 for (const kind of ['point', 'highlight'] as const) {
   test(`屏外或被裁剪的控件只滚动所属面板，使用原判断高亮（${kind}）`, async ({ extension: { panel, activate } }) => {
     const url = 'https://workspace.example/offscreen-control';
@@ -1102,7 +1190,7 @@ test('选账号时自动续接新标签，用户自行打开的无关标签保�
     const unrelated = await context.newPage();
     await unrelated.goto(origin + '/unrelated');
     await unrelated.bringToFront();
-    await expect(panel.getByRole('button', { name: '继续引导' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: '回到原页继续' })).toBeVisible();
     await site.bringToFront();
     await expect(site.getByRole('region', { name: 'Choose account' })).toHaveClass(/driver-active-element/);
     expect(calls.some(call => call.page.nodes.some(node => node.label === 'Unrelated tab'))).toBe(false);
@@ -1214,7 +1302,7 @@ test('模型服务缺少联网能力时，搜索决定不会发出外部请求',
     await site.goto(home);
     await site.bringToFront();
     await panel.getByText('模型设置', { exact: true }).click();
-    await expect(panel.getByLabel('启用 DeepSeek 内置联网搜索')).toHaveCount(0);
+    await expect(panel.getByLabel('联网搜索')).not.toBeChecked();
     await panel.getByLabel('我想做什么').fill(goal);
     await panel.getByLabel('模型 API 密钥').fill(token);
     await panel.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());
@@ -1274,7 +1362,7 @@ test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对�
     await site.goto(initial);
     await site.bringToFront();
     await panel.getByText('模型设置', { exact: true }).click();
-    await panel.getByLabel('启用 DeepSeek 内置联网搜索').check();
+    await panel.getByLabel('联网搜索').check();
     await panel.getByLabel('我想做什么').fill(goal);
     await panel.getByLabel('模型 API 密钥').fill(token);
     await panel.locator('form').evaluate((element: HTMLFormElement) => element.requestSubmit());

@@ -32,6 +32,9 @@ export default defineUnlistedScript(() => {
     .fallback button { width: max-content; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
     ${dockBallStyle}
     .ball::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 4px; }
+    .ball[data-task-paused] { color: #fff3d6; border-color: #e1bd83;
+      background: radial-gradient(ellipse at 36% 15%, #a16a32, #68401d 62%, #472d18); }
+    .ball[data-task-paused]::before { content: 'Ⅱ'; width: auto; height: auto; border: 0; font: 700 20px/1 system-ui; }
     .grip { position: absolute; display: block; z-index: 1; appearance: none; padding: 0; border: 0;
       border-radius: 5px; background: transparent; cursor: grab; touch-action: none; max-width: calc(100% - 62px); }
     .grip.dragging { cursor: grabbing; }
@@ -159,6 +162,12 @@ export default defineUnlistedScript(() => {
   browser.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== browser.runtime.id || message?.type !== dockMessage) return;
     void ready.then(() => {
+      if (message.kind === 'fold' || message.kind === 'task-status') {
+        const paused = message.taskPaused === true;
+        ball.toggleAttribute('data-task-paused', paused);
+        ball.title = paused ? '原任务已暂停，点击查看' : '点击展开，拖动调整位置';
+        ball.setAttribute('aria-description', (paused ? '原任务已暂停。' : '') + '可以拖动，或用方向键调整位置');
+      }
       if (message.kind === 'show' || message.kind === 'fold') {
         folded = message.kind === 'fold';
         if (!host.isConnected) document.documentElement.append(host);

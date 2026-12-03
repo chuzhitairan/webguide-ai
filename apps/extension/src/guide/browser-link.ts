@@ -9,10 +9,9 @@ import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diag
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
 type GuideControls = { stop(): void; pause(): void; resume(): void; refresh(tabId: number): void;
-  call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
+  away(returnTabId?: number): void; call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
 
 export type Binding = { tabId: number };
-export const bindingKey = (windowId: number) => 'tool-tab:' + windowId;
 
 function isWebAddress(url?: string): url is string {
   return /^https?:\/\//.test(url ?? '');
@@ -152,9 +151,11 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       const tab = await browser.tabs.get(tabId);
       if (attempt !== generation) return;
       if (!tab.active || tab.windowId !== windowId) {
-        report({ kind: 'paused', text: '已暂停。切回原标签页，或在当前网页选择继续引导。' });
+        controls.away(tabId);
+        report({ kind: 'paused', text: '切换到了其他标签页，原任务已暂停。' });
         return;
       }
+      controls.away();
       if (!isWebAddress(tab.url)) {
         report({ kind: 'paused', text: '暂时读不到当前网页。切到可访问的网页后继续引导。' });
         return;
@@ -249,14 +250,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     relatedTabs.delete(tabId);
     if (tabId !== binding.tabId) return;
     disconnectPage('tab-closed');
+    controls.away();
     report({ kind: 'paused', text: '原标签页已关闭。切到要引导的网页后继续。' });
-  }
-
-  function moveToTab(tabId: number, trigger: Interruption) {
-    disconnectPage(trigger);
-    binding = { tabId };
-    relatedTabs.clear();
-    queueReconnect(0);
   }
 
   async function followRelatedTab(tabId: number) {
@@ -264,7 +259,10 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     const source = binding;
     const tab = await browser.tabs.get(tabId).catch(() => undefined);
     if (closed || source !== binding || !tab?.active || tab.windowId !== windowId || !isWebAddress(tab.url)) return;
-    moveToTab(tabId, 'navigation');
+    disconnectPage('navigation');
+    binding = { tabId };
+    relatedTabs.clear();
+    queueReconnect(0);
   }
 
   function onCreatedNavigationTarget({ sourceTabId, tabId }: { sourceTabId: number; tabId: number }) {
@@ -274,18 +272,10 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     void followRelatedTab(tabId);
   }
 
-  function onBindingChanged(changes: Record<string, { newValue?: unknown }>, area: string) {
-    if (area !== 'session') return;
-    const next = changes[bindingKey(windowId)]?.newValue as Binding | undefined;
-    if (!next || (next.tabId === binding.tabId && connection)) return;
-    moveToTab(next.tabId, 'tab-switch');
-  }
-
   browser.tabs.onUpdated.addListener(onUpdated);
   browser.tabs.onActivated.addListener(onActivated);
   browser.tabs.onRemoved.addListener(onRemoved);
   browser.webNavigation.onCreatedNavigationTarget.addListener(onCreatedNavigationTarget);
-  browser.storage.onChanged.addListener(onBindingChanged);
   void attach();
   return {
     showCompact(state?: CompactState) {
@@ -300,7 +290,6 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       browser.tabs.onActivated.removeListener(onActivated);
       browser.tabs.onRemoved.removeListener(onRemoved);
       browser.webNavigation.onCreatedNavigationTarget.removeListener(onCreatedNavigationTarget);
-      browser.storage.onChanged.removeListener(onBindingChanged);
     },
   };
 }

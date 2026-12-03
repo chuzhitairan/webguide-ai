@@ -11,7 +11,8 @@ export class GuideInterrupted extends DOMException {
 
 export type RequestResult = ModelFailure
   | { outcome: 'guide-interrupted'; trigger?: Interruption }
-  | { outcome: 'ok' | 'web-sources' | 'request-deadline' | 'round-deadline' | 'decision-rejected' | 'input-rejected' | 'unexpected-error' };
+  | { outcome: 'ok' | 'web-sources' | 'search-no-sources' | 'request-deadline' | 'round-deadline'
+    | 'decision-rejected' | 'input-rejected' | 'unexpected-error' };
 export type RequestDiagnostic = RequestResult & { elapsedMs: number; headersMs?: number };
 
 export type HighlightOutcome = 'shown' | 'target-missing' | 'target-unavailable' | 'not-in-viewport' | 'clipped'

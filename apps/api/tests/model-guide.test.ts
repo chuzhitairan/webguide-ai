@@ -1,9 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as config from '../src/config.js';
 import * as guide from '../src/guide.js';
 import type { GuideRequest } from '../src/guide-protocol.js';
 
 describe('模型服务配置', () => {
+  it.each([
+    ['https://api.openai.com/v1/responses', 'gpt-5.4-mini'],
+    ['https://api.anthropic.com/v1/messages', 'claude-haiku-5-5'],
+    ['https://generativelanguage.googleapis.com/v1/interactions', 'gemini-4-hydrogen'],
+    ['https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', 'qwen-plus'],
+  ])('保留原生模型的请求端点 %s', (url, model) => {
+    expect(guide.configureModel(url, model, 'test-key').url).toBe(url);
+  });
+
   it('按既有变量构造固定的 HTTPS 请求端点', () => {
     expect(config.readGuideConfig({
       WG_MODEL_BASE_URL: 'https://model.example/v1/',
@@ -41,6 +50,28 @@ describe('模型服务配置', () => {
 });
 
 describe('模型请求', () => {
+  it.each([
+    ['https://openrouter.ai/api/v1', 'deepseek/deepseek-v4.1-flash', { tools: [{ type: 'openrouter:web_search', parameters: { max_total_results: 6 } }] },
+      { choices: [{ message: { annotations: [{ type: 'url_citation', url_citation: { url: 'https://docs.example/guide', title: '指南' } }] } }] }],
+    ['https://open.bigmodel.cn/api/paas/v4', 'glm-5.3-flash', { tools: [{ type: 'web_search' }] },
+      { web_search: [{ link: 'https://docs.example/guide', title: '指南' }] }],
+    ['https://ark.cn-beijing.volces.com/api/v3', 'doubao-seed-2-1-pro-260915', { web_search_options: {} },
+      { choices: [{ message: { annotations: [{ type: 'url_citation', url_citation: { url: 'https://docs.example/guide', title: '指南' } }] } }] }],
+    ['https://api.x.ai/v1/responses', 'grok-4.7', { tools: [{ type: 'web_search' }] },
+      { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', annotations: [
+        { type: 'url_citation', url: 'https://docs.example/guide', title: '指南' },
+      ] }] }] }],
+  ])('通过 %s 取出服务返回的结构化搜索来源', async (address, model, searchBody, reply) => {
+    const onSources = vi.fn();
+    const send = guide.createModelGuide(guide.configureModel(address, model, 'test-only'), async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model, ...searchBody });
+      return Response.json(reply);
+    }, onSources);
+    await send({ goal: '联网找指南', page: { site: 'example.test', title: '', nodes: [], truncated: false }, reads: [], finishOnly: false },
+      new AbortController().signal);
+    expect(onSources).toHaveBeenCalledWith([{ id: 'web-search-1', title: '指南', url: 'https://docs.example/guide' }]);
+  });
+
   it('在本轮证据中指出点击名称出现的位置，省略隐藏节点和部分名称', async () => {
     const controller = new AbortController();
     const goal = '打开我选的工作区设置';

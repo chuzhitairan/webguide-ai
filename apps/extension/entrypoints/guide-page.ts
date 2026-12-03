@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { createObservation, describeClick } from '../src/page/snapshot.js';
-import { clipsOverflow, pageParent, revealVertically } from '../src/page/locator.js';
+import { clipsOverflow, fitsClientRange, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
 import { createCompactGuide } from '../src/page/compact-guide.js';
@@ -66,8 +66,7 @@ function connect(port: Port): () => void {
   // 有引导连接时发一条轻量消息，让 MV3 后台在等待用户操作时继续持有任务。
   const alive = setInterval(() => { try { notify('alive'); } catch { clearInterval(alive); } }, 20_000);
 
-  function linkAddress(id: number) {
-    const target = observation?.resolve(id);
+  function linkAddress(target?: PageTarget) {
     const anchor = target?.control;
     if (target?.evidence.role !== 'link' || !target.evidence.available || !(anchor instanceof HTMLAnchorElement)
       || anchor.hasAttribute('download') || !anchor.getAttribute('href')) return;
@@ -80,7 +79,7 @@ function connect(port: Port): () => void {
     for (const node of nodes) {
       sentIds.add(node.id);
       if (node.role !== 'link') continue;
-      const address = linkAddress(node.id);
+      const address = linkAddress(observation?.resolve(node.id));
       if (address && !linkAddresses.has(node.id)) linkAddresses.set(node.id, address);
     }
   }
@@ -196,10 +195,12 @@ function connect(port: Port): () => void {
     for (let parent = pageParent(element); parent; parent = pageParent(parent)) {
       const style = getComputedStyle(parent);
       const box = parent.getBoundingClientRect();
+      const clipLeft = box.left + parent.clientLeft;
+      const clipTop = box.top + parent.clientTop;
       if (clipsOverflow(style, 'x')
-        && (rect.left < box.left + parent.clientLeft || rect.right > box.left + parent.clientLeft + parent.clientWidth)) return { failure: 'clipped' };
+        && !fitsClientRange(rect.left, rect.right, clipLeft, clipLeft + parent.clientWidth)) return { failure: 'clipped' };
       if (clipsOverflow(style, 'y')
-        && (rect.top < box.top + parent.clientTop || rect.bottom > box.top + parent.clientTop + parent.clientHeight)) return { failure: 'clipped' };
+        && !fitsClientRange(rect.top, rect.bottom, clipTop, clipTop + parent.clientHeight)) return { failure: 'clipped' };
     }
     // WebGuide 的悬浮控件会给高亮让位，命中检查只关心网页本身的遮挡。
     const hit = document.elementsFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
@@ -224,14 +225,30 @@ function connect(port: Port): () => void {
     return false;
   }
 
-  function provesScope(element: Element, label: string, scopeIds: number[] = [], requireViewport = true) {
+  function observedNavigation(target?: PageTarget) {
+    const anchor = target?.control;
+    const address = linkAddress(target);
+    if (!target || !(anchor instanceof HTMLAnchorElement) || anchor.onclick || !address
+      || address !== linkAddresses.get(target.evidence.id)) return;
+    return { address, target: anchor.target };
+  }
+
+  function provesScope(target: PageTarget, scopeIds: number[] = [], requireViewport = true) {
+    const { element, evidence: { label } } = target;
     // 搜索也包含被面板裁掉的控件。第一个可见匹配可能是另一个对象的入口。
-    const alternatives = observation?.namedControls(label, pointRoles)
+    const matches = observation?.namedControls(label, pointRoles)
       // 行及其同名的内部按钮可能只是同一处入口的两层语义。
       .filter(other => other.element !== element && !inside(element, other.element) && !inside(other.element, element)) ?? [];
-    if (!alternatives.length) return true;
+    if (!matches.length) return true;
+    const navigation = observedNavigation(target);
+    // 两个普通链接的原始目的地和打开方式完全相同时，可以高亮模型选中的那个位置。
+    const alternatives = navigation ? matches.filter(match => {
+      const other = observedNavigation(observation?.resolve(match.id));
+      return other?.address !== navigation.address || other.target !== navigation.target;
+    }) : matches;
+    if (!alternatives.length && !scopeIds.length) return true;
     // 页面脚本可能比首读多看到一个屏外候选。先给模型补看机会，再接受它的选择。
-    if (!alternatives.some(other => sentIds.has(other.id))) return false;
+    if (alternatives.length && !alternatives.some(other => sentIds.has(other.id))) return false;
 
     // 同名时，证明要核对一个确实包含目标、且排除其他候选的区域或对象。
     return scopeIds.some(id => {
@@ -246,7 +263,7 @@ function connect(port: Port): () => void {
     const visible = checkTarget(id);
     if (visible.target) {
       const { target } = visible;
-      if (!pointRoles.has(target.evidence.role) || provesScope(target.element, target.evidence.label, scopeIds)) return target;
+      if (!pointRoles.has(target.evidence.role) || provesScope(target, scopeIds)) return target;
       record('scope-unverified');
       return;
     }
@@ -254,7 +271,7 @@ function connect(port: Port): () => void {
     const source = observation;
     const before = source?.resolve(id);
     if (!source || !before?.evidence.available || !pointRoles.has(before.evidence.role)) { record(visible.failure); return; }
-    if (!provesScope(before.element, before.evidence.label, scopeIds, false)) { record('scope-unverified'); return; }
+    if (!provesScope(before, scopeIds, false)) { record('scope-unverified'); return; }
     if (!revealVertically(before.element)) { record(visible.failure); return; }
 
     clear();
@@ -267,7 +284,7 @@ function connect(port: Port): () => void {
       || observed !== generation || !sameContext(source.page())) { record('stale-page'); return; }
     const checked = checkTarget(id);
     if (!checked.target) { record(checked.failure); return; }
-    if (!provesScope(checked.target.element, checked.target.evidence.label, scopeIds)) { record('scope-unverified'); return; }
+    if (!provesScope(checked.target, scopeIds)) { record('scope-unverified'); return; }
     return checked.target;
   }
 
@@ -315,7 +332,7 @@ function connect(port: Port): () => void {
       const target = mayBeOffscreen ? observation?.resolve(proof.targetId) : visibleTarget(proof.targetId);
       return Boolean(target?.evidence.available && pointRoles.has(target.evidence.role)
         && matches.some(({ check }) => check.id === proof.targetId && check.field === 'label')
-        && provesScope(target.element, target.evidence.label, pointScopes(proof), !mayBeOffscreen));
+        && provesScope(target, pointScopes(proof), !mayBeOffscreen));
     }
     const labels = matches.flatMap(({ check, evidence }) => check.field === 'label' && evidence?.label ? [evidence] : []);
     if (proof.source === 'arrival') return provesScopedContent(labels,
@@ -369,7 +386,7 @@ function connect(port: Port): () => void {
       // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
       if (location.href !== addressAtRead) return false;
       if (command.targetId === undefined) return { source: addressAtRead };
-      const url = linkAddress(command.targetId);
+      const url = linkAddress(observation?.resolve(command.targetId));
       return url && url === linkAddresses.get(command.targetId) ? { source: addressAtRead, url } : false;
     }
     if (command.kind === 'read') {

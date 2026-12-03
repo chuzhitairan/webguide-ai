@@ -1,7 +1,6 @@
 import catalog from '../../../api/experience-catalog.json';
-import { createModelGuide, ModelRequestError, validateDecision } from '../../../api/src/guide.js';
+import { createModelGuide, ModelRequestError, requestsWebSearch, validateDecision } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
-import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
 import { destinationsForSite, experienceForSite } from '../../../api/src/experience-catalog.js';
 import type { ExperienceCatalog, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
@@ -18,6 +17,8 @@ export class RejectedGuideDecision extends Error {
     super('模型返回了无法识别的指引，可以重试。');
   }
 }
+
+export class GuideSearchError extends Error {}
 
 function userDestinations(input: GuideRequest): VerifiedDestination[] {
   const destinations = new Map<string, string>();
@@ -53,10 +54,9 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
   const timeout = AbortSignal.timeout(requestTimeoutMs);
   const requestSignal = AbortSignal.any([signal, timeout]);
   const siteExperience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
-  const maySearch = allowOpenPage && webSearch?.available === true && !input.finishOnly
-    && new URL(model.url).origin === deepSeekOrigin;
+  const maySearch = webSearch?.available === true && !input.finishOnly;
   // 用户明确要求联网时，先提供搜索线索，等查过一次再提供目录里的捷径。
-  const wantsWebSearch = /联网|上网查|网上查|search (?:the web|online)|look (?:it )?up online/i.test(input.goal);
+  const wantsWebSearch = requestsWebSearch(input.goal);
   const catalogDestinations = maySearch && wantsWebSearch ? [] : destinationsForSite(siteExperience, input.page.site);
   const results = webSearch?.results ?? [];
   const catalogByUrl = new Map(catalogDestinations.map(entry => [entry.url, entry]));
@@ -68,7 +68,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
   const foundUrls = new Set(searched.map(result => result.url));
   const destinations = allowOpenPage
     ? [...userDestinations(input), ...searched, ...catalogDestinations.filter(entry => !foundUrls.has(entry.url))]
-    : [];
+    : searched;
   let webSources: VerifiedDestination[] | undefined;
   try {
     // 页面脚本只提供观察。模型密钥和网络请求都留在扩展后台。
@@ -94,6 +94,8 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     if (!(error instanceof ModelRequestError)) { report({ outcome: 'unexpected-error' }); throw error; }
     const failure = error.failure;
     report(failure);
+    if (failure.outcome === 'search-not-configured') throw new GuideSearchError('当前接口的联网搜索尚未接入。');
+    if (failure.outcome === 'search-failed') throw new GuideSearchError('模型服务的联网搜索失败了。');
     if (failure.outcome === 'model-connection') throw new Error('无法连接模型服务。请检查网络和模型 API 地址。');
     if (failure.outcome === 'model-http') {
       if (failure.upstreamStatus === 401 || failure.upstreamStatus === 403) {
@@ -101,14 +103,24 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       }
       if (failure.upstreamStatus === 429) throw new Error('模型服务请求过多或额度不足，可以稍后重试。');
       if (failure.upstreamStatus === 504) throw new Error('等待模型响应超时，可以重试。');
+      if (maySearch && [400, 404, 422].includes(failure.upstreamStatus)) {
+        throw new GuideSearchError(`模型服务拒绝了这次联网请求（HTTP ${failure.upstreamStatus}）。`);
+      }
+    }
+    if (maySearch && wantsWebSearch && ['model-empty', 'model-json'].includes(failure.outcome)) {
+      throw new GuideSearchError('本次未取得联网结果。');
     }
     throw new Error('暂时没有取得模型指引，可以重试。');
+  }
+  if (maySearch && wantsWebSearch && !webSources?.length) {
+    report({ outcome: 'search-no-sources' });
+    throw new GuideSearchError('本次未取得联网结果。');
   }
   if (webSources) {
     report({ outcome: 'web-sources' });
     return { kind: 'webSources', results: webSources } as const;
   }
-  const decision = validateDecision(value, input, destinations, allowOpenPage);
+  const decision = validateDecision(value, input, allowOpenPage ? destinations : [], allowOpenPage);
   if (!decision) {
     report({ outcome: 'decision-rejected' });
     throw new RejectedGuideDecision();

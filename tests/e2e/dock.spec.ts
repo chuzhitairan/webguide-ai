@@ -2,6 +2,102 @@ import { expect, mockModel, test } from './fixtures.js';
 
 test.use({ launchInDock: true });
 
+test('窗口里的卡片和悬浮球随普通标签切换，关闭后不会重新出现', async ({ extension: { panel, activate } }) => {
+  const context = panel.context();
+  await context.route('https://workspace.example/tabs/*', route => route.fulfill({ contentType: 'text/html', body: '<main>Workspace</main>' }));
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await first.goto('https://workspace.example/tabs/first');
+  await second.goto('https://workspace.example/tabs/second');
+  await first.bringToFront();
+  await activate(first);
+  const firstCard = first.frameLocator('webguide-dock iframe');
+  const secondCard = second.frameLocator('webguide-dock iframe');
+  await firstCard.getByRole('button', { name: '暂不开启' }).click();
+
+  await second.bringToFront();
+  await expect(secondCard.getByLabel('我想做什么')).toBeVisible();
+  await secondCard.getByRole('button', { name: '收起卡片' }).click();
+  await first.bringToFront();
+  await first.getByRole('button', { name: '展开 WebGuide AI' }).click();
+  await expect(first.locator('webguide-dock iframe')).toHaveCSS('clip-path', 'none');
+  await firstCard.getByRole('button', { name: '更多操作' }).click();
+  const close = firstCard.getByRole('button', { name: '关闭 WebGuide AI' });
+  await expect(close).toBeVisible();
+  await close.click();
+
+  await second.bringToFront();
+  await expect(second.locator('webguide-dock')).toBeHidden();
+});
+
+test('切到无关标签时保留暂停的任务，可回原页或从当前页开始新任务', async ({ extension: { panel, activate } }) => {
+  const context = panel.context();
+  await context.route('https://workspace.example/task/*', route => route.fulfill({
+    contentType: 'text/html', body: '<main><button>Layout</button></main>',
+  }));
+  const original = await context.newPage();
+  const other = await context.newPage();
+  const firstGoal = '找到原页面的布局设置';
+  const nextGoal = '找到当前页面的布局设置';
+  const token = 'webguide-test-switch-task';
+  await original.goto('https://workspace.example/task/original');
+  await other.goto('https://workspace.example/task/other');
+  await original.bringToFront();
+  await activate(original);
+  const card = original.frameLocator('webguide-dock iframe');
+  const otherCard = other.frameLocator('webguide-dock iframe');
+  await card.getByRole('button', { name: '暂不开启' }).click();
+  const goals: string[] = [];
+  const closeMock = await mockModel(original, token, async input => {
+    goals.push(input.goal);
+    return { kind: 'highlight', targetId: input.page.nodes.find(node => node.label === 'Layout')?.id, instruction: '打开 Layout。' };
+  }, undefined, false, undefined, card);
+  try {
+    await card.getByLabel('我想做什么').fill(firstGoal);
+    await card.getByLabel('模型 API 密钥').fill(token);
+    await card.getByRole('button', { name: '开始引导' }).click();
+    await expect(original.getByRole('button', { name: '引导操作' })).toBeVisible();
+
+    await other.bringToFront();
+    const pausedBall = other.getByRole('button', { name: '展开 WebGuide AI' });
+    await expect(pausedBall).toHaveAttribute('data-task-paused', '');
+    await pausedBall.click();
+    await expect(otherCard.getByText(firstGoal, { exact: true })).toBeVisible();
+    await expect(other.locator('.driver-active-element')).toHaveCount(0);
+    expect(goals).toEqual([firstGoal]);
+
+    // 暂停的标签没有持续的页面连接，浏览器可以在此时停掉扩展后台。
+    const worker = context.serviceWorkers()[0];
+    const diagnostics = await context.newPage();
+    await diagnostics.goto('chrome://serviceworker-internals/');
+    const commands = await context.newCDPSession(diagnostics);
+    try {
+      const { targetInfos } = await commands.send('Target.getTargets');
+      const target = targetInfos.find(info => info.url === worker.url());
+      if (!target) throw new Error('找不到扩展后台。');
+      await commands.send('Target.closeTarget', { targetId: target.targetId });
+      await expect(diagnostics.locator('body')).toContainText('Running Status: STOPPED');
+    } finally {
+      await commands.detach();
+    }
+    await other.bringToFront();
+    await diagnostics.close();
+    await otherCard.getByRole('button', { name: '回到原页继续' }).click();
+    await expect(original.getByRole('button', { name: 'Layout' })).toHaveClass(/driver-active-element/);
+    await expect(other.locator('webguide-dock')).toBeHidden();
+
+    await other.bringToFront();
+    await otherCard.getByRole('button', { name: '在此页开始新任务' }).click();
+    await expect(otherCard.getByText(`开始新任务会结束「${firstGoal}」。`)).toBeVisible();
+    await otherCard.getByLabel('我想做什么').fill(nextGoal);
+    await otherCard.getByRole('button', { name: '开始引导' }).click();
+    await expect(other.getByRole('button', { name: 'Layout' })).toHaveClass(/driver-active-element/);
+    expect(goals.at(-1)).toBe(nextGoal);
+  } finally {
+    await closeMock();
+  }
+});
+
 test('卡片内容就绪后淡入，不显示未就绪的窗口', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/dock-entrance';
   const page = await panel.context().newPage();
@@ -189,7 +285,9 @@ test('标题栏可以自由拖动，收起时旧位置立即可以点击，展�
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   await expect(grip).toBeHidden();
   await card.getByRole('button', { name: '暂不开启' }).click();
+  await expect(card.getByRole('dialog')).toBeHidden();
   await card.getByLabel('我想做什么').fill('拖动后继续编辑');
+  await expect(card.getByLabel('我想做什么')).toHaveValue('拖动后继续编辑');
   await expect(grip).toBeVisible();
   const start = (await host.boundingBox())!;
   const title = (await grip.boundingBox())!;
