@@ -57,11 +57,16 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
 .trial-record form p { margin: 0; color: var(--muted); }
 .trial-record code { overflow-wrap: anywhere; }
 .trial-feedback { margin-top: 5px; }
-.trial-consent { box-sizing: border-box; width: min(32rem, calc(100% - 24px)); color: var(--ink); background: var(--surface);
+:is(.trial-consent, .quick-guide) { box-sizing: border-box; width: min(32rem, calc(100% - 24px)); color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: 13px; padding: 16px; box-shadow: 0 10px 40px #1d343029; }
-.trial-consent::backdrop { background: #182e3273; }
-.trial-consent h2 { margin: 0; font-size: 1.15rem; }
-.trial-consent .actions { margin-top: 12px; }
+:is(.trial-consent, .quick-guide)::backdrop { background: #182e3273; }
+:is(.trial-consent, .quick-guide) h2 { margin: 0; font-size: 1.15rem; }
+:is(.trial-consent, .quick-guide) .actions { margin-top: 12px; }
+.quick-guide ol { margin: 12px 0 0; padding-inline-start: 1.55rem; }
+.quick-guide li + li { margin-top: 8px; }
+.quick-guide li::marker { color: var(--accent); font-weight: 700; }
+.quick-guide li p { color: var(--muted); margin: 2px 0 0; }
+.quick-guide .actions { justify-content: flex-end; }
 .dock-panel { padding: 11px 13px; }
 .dock-panel .panel-heading { margin-bottom: 9px; }
 .dock-brand { flex: 1; min-height: 28px; }
@@ -69,7 +74,7 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
   background: radial-gradient(circle at 2px 2px, #648374 1px, transparent 1.3px) 0 0 / 4px 4px; }
 .dock-panel .task-form { background: transparent; border: 0; padding: 0; gap: 8px; }
 .dock-window-actions { position: relative; display: flex; align-items: center; gap: 4px; flex: none; }
-.dock-window-actions button { min-height: 28px; padding: 2px 7px; }
+.dock-window-actions > button { min-height: 28px; padding: 2px 7px; }
 .dock-window-actions .dock-more { min-width: 30px; font-size: 19px; line-height: 1; }
 .dock-more[aria-expanded="true"] { background: #e8f3eb; }
 .dock-window-menu { position: absolute; z-index: 1; inset-inline-end: 0; top: calc(100% + 5px); padding: 4px;

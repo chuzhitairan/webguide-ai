@@ -128,6 +128,37 @@ test('卡片内容就绪后淡入，不显示未就绪的窗口', async ({ exten
   await expect(html).toHaveAttribute('data-dock-animated', 'true');
 });
 
+test('从窄窗口的卡片打开使用指南，返回后保留目标草稿', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/quick-guide';
+  const page = await panel.context().newPage();
+  await page.context().route(url, route => route.fulfill({ contentType: 'text/html', body: '<main>Workspace</main>' }));
+  await page.setViewportSize({ width: 320, height: 420 });
+  await page.goto(url);
+  await page.bringToFront();
+  await activate(page);
+
+  const card = page.frameLocator('webguide-dock iframe');
+  const goal = card.getByLabel('我想做什么');
+  const help = card.getByRole('button', { name: '使用指南' });
+  const guide = card.getByRole('dialog', { name: '使用指南' });
+  const consent = card.getByRole('dialog', { name: '分享试用记录' });
+  await consent.getByRole('button', { name: '暂不开启' }).click();
+  await expect(consent).toBeHidden();
+  await goal.fill('找到这个仓库的 Releases');
+  await expect(goal).toHaveValue('找到这个仓库的 Releases');
+  await expect(guide).toBeHidden();
+  await help.click();
+  await expect(guide.getByRole('listitem')).toHaveCount(3);
+  await guide.getByRole('button', { name: '返回引导' }).click();
+  await expect(goal).toHaveValue('找到这个仓库的 Releases');
+
+  await help.press('Enter');
+  await guide.getByRole('button', { name: '返回引导' }).press('Escape');
+  await expect(guide).toBeHidden();
+  await expect(help).toBeFocused();
+  await expect(goal).toBeVisible();
+});
+
 test('关闭需要先展开更多操作，收起和拖动球时不会误关', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/close-dock';
   const page = await panel.context().newPage();

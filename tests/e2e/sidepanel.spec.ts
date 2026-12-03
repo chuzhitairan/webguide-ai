@@ -9,6 +9,11 @@ test('生产扩展启动后台并加载侧栏页面', async ({ extension: { pane
   await panel.getByRole('button', { name: '暂不开启' }).click();
   await expect(panel.getByRole('heading', { name: 'WebGuide AI' })).toBeVisible();
   await expect(panel.getByLabel('我想做什么')).toBeVisible();
+  await panel.getByRole('button', { name: '使用指南' }).click();
+  const guide = panel.getByRole('dialog', { name: '使用指南' });
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: '返回引导' }).click();
+  await expect(guide).toBeHidden();
 });
 
 test('组员核对并提交试用记录，网络重试沿用编号', async ({ extension: { panel, activate } }) => {
