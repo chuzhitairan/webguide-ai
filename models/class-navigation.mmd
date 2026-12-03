@@ -1,0 +1,89 @@
+classDiagram
+direction TB
+class Operator["操作用户"] {
+  提出或修改目标()
+}
+class ModelConfig["模型配置"] {
+  模型服务
+  模型名称
+  指定请求端点()
+}
+class GuidePreferences["引导偏好"] {
+  联网搜索
+  参考经验
+  允许引导打开网页
+}
+class GuideGoal["引导目标"] {
+  用户目标原文
+  补充回答
+}
+class GuideSession["引导会话"] {
+  当前阶段
+  暂停或继续()
+}
+class PageBinding["标签页绑定"] {
+  当前任务标签
+  当前文档
+  核对观察所属页面()
+}
+class GuideRound["引导轮次"] {
+  可用判断次数
+  合并证据并推进()
+}
+class PageObservation["页面观察"] {
+  页面标题
+  可读范围
+  保存本轮观察()
+}
+class PageEvidence["页面证据"] {
+  可读名称
+  角色与所属区域
+  可见性与选中状态
+}
+class PageRead["补看请求"] {
+  读取范围
+  关键词或目标编号
+}
+class ModelDecision["模型判断"] {
+  决定类型
+  证据引用
+}
+class GuideCue["引导提示"] {
+  目标控件
+  下一步文字
+  展示或撤下()
+}
+class CompletionCondition["终点条件"] {
+  要核对的结果
+  完成类型
+}
+class CompletionProof["完成证据"] {
+  引用的当前证据
+  核对状态()
+}
+class UserConfirmation["用户确认"] {
+  确认项
+  确认结果
+}
+class ExperienceHint["经验提示"] {
+  适用情境
+  建议与复核依据
+}
+Operator "1" --> "0..*" GuideSession : 发起
+Operator "1" --> "0..1" ModelConfig : 配置当前模型
+GuideSession "1" *-- "1" GuideGoal : 保存目标
+GuideSession "1" *-- "1" GuidePreferences : 使用偏好
+GuideSession "1" *-- "1" PageBinding : 关联当前文档
+GuideSession "1" *-- "0..*" GuideRound : 组织判断
+GuideSession "1" *-- "0..*" CompletionCondition : 核对终点
+GuideRound "1" *-- "1..*" PageObservation : 首读与复查
+PageObservation "1" *-- "0..*" PageEvidence : 提供
+GuideRound "1" *-- "0..*" PageRead : 按需补看
+GuideRound "1" *-- "0..*" ModelDecision : 获取判断
+GuideRound --> ModelConfig : 调用所选服务
+GuideRound --> ExperienceHint : 可选参考
+ModelDecision "1" --> "0..1" GuideCue : 提议下一步
+GuideCue --> PageEvidence : 指向当前控件
+CompletionCondition "1" *-- "0..*" CompletionProof : 保留当前依据
+CompletionProof --> PageEvidence : 核对当前值
+CompletionCondition "1" --> "0..1" UserConfirmation : 网页外结果

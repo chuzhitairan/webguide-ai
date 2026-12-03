@@ -1,0 +1,26 @@
+stateDiagram-v2
+direction TB
+state "观察页面与判断" as Reading
+state "等待操作、回答或确认" as Waiting
+state "暂停并保留目标" as Paused
+state "核对终点" as Verify
+state "任务完成" as Done
+state "清除旧引导" as Stopped
+
+[*] --> Reading : 用户开始
+Reading --> Waiting : 给出当前指引或提问
+Waiting --> Reading : 用户操作或提交回答
+Reading --> Verify : 有候选结果
+Verify --> Waiting : 还需用户确认
+Verify --> Reading : 证据不足或已失效
+Verify --> Done : 全部终点已核对
+Reading --> Paused : 请求失败且无法继续
+Waiting --> Paused : 用户暂停或切到无关页
+Paused --> Reading : 返回原页或继续 / 重读
+Paused --> Stopped : 用户停止
+Done --> [*]
+Stopped --> [*]
+note right of Paused
+    请求失败后，若有预算则先重试一次。
+    用户也可在进行中停止，或以新目标替换。
+end note
