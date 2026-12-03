@@ -1,0 +1,45 @@
+classDiagram
+direction TB
+class TrialConsent["试用同意"] {
+  同意状态
+  开启或关闭()
+}
+class TrialRecord["组内试用记录"] {
+  目标与引导经过
+  用户补充结果
+}
+class LocalSummary["本机引导摘要"] {
+  授权范围
+  结果来源
+}
+class Candidate["经验候选"] {
+  适用情境
+  查找建议
+}
+class Revision["候选修订"] {
+  来源依据
+  查找方法与核对信号
+}
+class Validation["对照验证结果"] {
+  固定起点与预算
+  实际结果与耗时
+}
+class Contribution["组内贡献"] {
+  脱敏摘要
+  贡献状态
+}
+class Catalog["经验目录版本"] {
+  发布范围
+  版本状态
+}
+class ReleaseLog["发布记录"] {
+  发布或停用原因
+  上一可用版本
+}
+TrialConsent "1" --> "0..*" TrialRecord : 同意后收集
+Candidate "0..*" --> "1..*" LocalSummary : 引用本机授权来源
+Candidate "1" *-- "1..*" Revision : 保存修订
+Revision "1" --> "0..*" Validation : 在新任务上复验
+Contribution "0..*" --> "1" Revision : 贡献选定修订
+Catalog "0..*" --> "1..*" Revision : 收录有效修订
+Catalog "1" --> "1..*" ReleaseLog : 记录发布与变更

@@ -4,6 +4,8 @@
 
 2026-11-26 已登记故事并提交评审稿。[评审材料总览](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/docs/course/week11/评审材料.md) · [SRS v0.3 草稿 PR #37](https://github.com/chuzhitairan/webguide-ai/pull/37) · [评审跟踪 Issue #36](https://github.com/chuzhitairan/webguide-ai/issues/36)
 
+2026-12-03 组长确认 SRS v1.0 作为组内需求基线。第 12 周建模材料从[课堂入口](../week12/README.md)进入，课堂意见仍记入 Issue #36。
+
 ## 课前与课堂检查
 
 | 检查项 | 对应材料和状态 |
@@ -12,13 +14,13 @@
 | 完整用例图应标明主、次参与者，课堂讲解场景与非功能需求。 | [20 个功能用例图](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/models/WebGuideAI-用例图.svg)标明 3 个主参与者和 2 个次参与者。评审稿有 3 个细化场景及 3 个非功能验收用例。 |
 | 课前提交 SRS 草稿 PR。 | [PR #37](https://github.com/chuzhitairan/webguide-ai/pull/37)已提交，待实际评审。草稿区分组内预览原型和后续的本机经验、共享经验。 |
 
-## 评审后交付
+## 需求基线与追溯
 
 | 交付 | 已有依据和下一步 |
 | --- | --- |
-| SRS v1.0 Release，附变更记录 | 课堂评审关注需求是否可测试、完整、一致。评审签字后再定稿发布，请从 [Releases](https://github.com/chuzhitairan/webguide-ai/releases)核对状态。 |
-| 需求追溯矩阵 v0 | [矩阵草稿](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/docs/course/week11/追溯矩阵-v0.md)逐条关联需求 ID、用例、故事 Issue 和依据，正式基线待评审确认。 |
-| 需求变更记录及 Issue＋PR 通道 | PR #37 含[变更记录](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/docs/requirements/需求变更记录.md)和[需求变更模板](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/.github/ISSUE_TEMPLATE/requirement-change.md)。已有[协作约定](../../../CONTRIBUTING.md)和 [PR 模板](../../../.github/pull_request_template.md)。 |
+| SRS v1.0 Release，附变更记录 | [组内需求基线](../../requirements/WebGuideAI-SRS-v1.0.md) · [v1.0 Release](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0)。 |
+| 需求追溯矩阵 | [历史矩阵 v0](https://github.com/chuzhitairan/webguide-ai/blob/7601224/docs/course/week11/追溯矩阵-v0.md)关联需求、用例、故事 Issue 和依据。[当前矩阵 v1](../week12/追溯矩阵-v1.md)补进模型元素。 |
+| 需求变更记录及 Issue＋PR 通道 | [变更记录](../../requirements/需求变更记录.md) · [需求变更模板](../../../.github/ISSUE_TEMPLATE/requirement-change.md) · [协作约定](../../../CONTRIBUTING.md)。 |
 
 课堂可用[当前工程进度](../../README.md)和[真实站点验证](../../design/导航Harness-真实站点验证-2026-11-23.md)说明已实现的引导闭环。调研出处、上周故事与演示见[第 1–2 次课材料](../week10/README.md)。
 
