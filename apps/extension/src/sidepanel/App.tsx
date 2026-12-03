@@ -6,6 +6,7 @@ import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSetting
 import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
 import { trialConsentKey } from '../guide/trial-client.js';
+import { QuickGuide } from './QuickGuide.js';
 import { TrialFeedback } from './TrialFeedback.js';
 import { TrialSettings } from './TrialSettings.js';
 
@@ -186,20 +187,23 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   const heading = <header className="panel-heading">
     <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
-    {dock ? <div className="dock-window-actions" ref={windowActions}>
-      <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
-      <button className="quiet dock-more" type="button" aria-label="更多操作" title="更多操作" ref={moreButton}
-        aria-expanded={showWindowActions} aria-controls="dock-window-menu"
-        onClick={() => setShowWindowActions(open => !open)}>⋯</button>
-      <div className="dock-window-menu" id="dock-window-menu" hidden={!showWindowActions}>
-        <button className="quiet dock-close" type="button" onClick={() => {
-          condense.current = null;
-          setShowWindowActions(false);
-          void control({ kind: 'close-dock' });
-        }}>{active ? '关闭并结束引导' : '关闭 WebGuide AI'}</button>
-      </div>
+    <div className={dock ? 'dock-window-actions' : 'actions'} ref={windowActions}>
+      <QuickGuide />
+      {dock ? <>
+        <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
+        <button className="quiet dock-more" type="button" aria-label="更多操作" title="更多操作" ref={moreButton}
+          aria-expanded={showWindowActions} aria-controls="dock-window-menu"
+          onClick={() => setShowWindowActions(open => !open)}>⋯</button>
+        <div className="dock-window-menu" id="dock-window-menu" hidden={!showWindowActions}>
+          <button className="quiet dock-close" type="button" onClick={() => {
+            condense.current = null;
+            setShowWindowActions(false);
+            void control({ kind: 'close-dock' });
+          }}>{active ? '关闭并结束引导' : '关闭 WebGuide AI'}</button>
+        </div>
+      </> : active && !view.compact && <button className="quiet" type="button"
+        onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
     </div>
-      : active && !view.compact && <button className="quiet" type="button" onClick={() => void control({ kind: 'minimize' })}>收起侧栏</button>}
   </header>;
 
   if (!ready) return <main className="panel" aria-busy="true"><p>正在打开 WebGuide AI…</p></main>;
