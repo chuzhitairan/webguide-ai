@@ -1,7 +1,7 @@
 import { acceptsRequirements, canReviewRequirements } from '../../../api/src/guide-protocol.js';
 import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
 import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
-import { RejectedGuideDecision } from './model-client.js';
+import { GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
@@ -12,6 +12,7 @@ export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
 export type GuideStatus = {
   kind: 'reading' | 'guiding' | 'asking' | 'waiting' | 'paused' | 'complete';
   text: string;
+  searchProblem?: boolean;
 } | { kind: 'confirm'; text: string; index: number; result: string; source: 'user' | 'point' };
 
 export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; pointed?: number[]; answer?: string;
@@ -210,6 +211,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const signal = AbortSignal.any([controller.signal, deadline]);
     const current = () => inFlight === controller && !signal.aborted;
     let finishWithKnownEvidence = false;
+    let unverifiedTarget: string | undefined;
+    const pauseMessage = () => unverifiedTarget
+      ? `找到了候选入口「${unverifiedTarget}」，但未能核对它的位置。可以调整页面后继续。`
+      : noEvidence;
     if (!shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
     async function decide(input: Omit<GuideRequest, 'finishOnly'>) {
@@ -226,7 +231,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const request = { ...input, finishOnly, ...(correction ? {
           feedback: [input.feedback, correction].filter(Boolean).join('\n'),
         } : {}) };
-        if (canSearch) options.report({ kind: 'reading', text: '正在判断是否需要联网查找入口…' });
         const result = options.useNativeSearch || webResults.length
           ? await options.choose(request, signal, { available: canSearch, results: webResults })
           : await options.choose(request, signal);
@@ -235,7 +239,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       try {
         return await send();
       } catch (error) {
-        if (signal.aborted || finishWithKnownEvidence || runningRound.retried || used >= guideRequestLimit) throw error;
+        if (signal.aborted || error instanceof GuideSearchError || finishWithKnownEvidence || runningRound.retried || used >= guideRequestLimit) throw error;
         runningRound.retried = true;
         return await send(error instanceof RejectedGuideDecision
           ? '上次决定未通过核对。请重新给出协议规定的一步，使用 kind 字段和本轮有效编号。requirements 为空时要在同一回复给出完整的终点条件。'
@@ -256,13 +260,27 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       let reviewRequirements = false;
       let followedUpOnProofs = false;
 
-      async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。') {
+      async function readQueries(queries: ReadQuery[]) {
+        const results = await targetPage.read(queries);
+        if (!current()) return;
+        reads.push(...results);
+        for (const item of results) for (const node of item.nodes) evidence.set(node.id, node);
+        return results;
+      }
+
+      async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。', repeatReads = false) {
+        const queries = repeatReads ? reads.map(read => read.query) : [];
         snapshot = await targetPage.snapshot(false);
         reads.length = 0;
         queried.clear();
         evidence.clear();
         proofs.clear();
         for (const node of snapshot.nodes) evidence.set(node.id, node);
+        // 高亮复核需要刚找到的候选。重新执行这些查询，让模型能引用仍然有效的编号。
+        if (queries.length && current()) {
+          for (const query of queries) queried.add(queryKey(query));
+          await readQueries(queries);
+        }
         feedback = hint;
       }
 
@@ -374,13 +392,15 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (requirements.length && proofs.size === pageRequirements.length) {
           skipHighlight('checking-proof-first');
           if (await settle(targetPage, current, [...proofs.values()].some(canReveal)) || !current()) return;
+          const point = [...proofs.values()].find(proof => proof.source === 'point');
+          if (point?.source === 'point') unverifiedTarget = evidence.get(point.targetId)?.label;
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
           if (finishOnly) break;
-          await reread(pageRequirements.some(item => item.source === 'point')
+          await reread(point
             ? '入口完成证据未通过。请复查目标是否可见可用。若有同名控件，请用 search 和 inspect 比较所属区域，再用 scopeId 指定实际包含目标的区域。'
             : pageRequirements.some(item => item.source === 'arrival')
               ? '到达证据未通过。请核对目标界面的标题或区域名称，以及同一区域内另一个可用控件或可读正文。'
-              : undefined);
+              : undefined, Boolean(point));
           continue;
         }
         if (result.kind === 'observe' && !finishOnly) {
@@ -395,10 +415,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
             feedback = '本轮已经执行过这些补看。请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
             continue;
           }
-          const queryResults = await targetPage.read(fresh);
-          if (!current()) return;
-          reads.push(...queryResults);
-          for (const item of queryResults) for (const node of item.nodes) evidence.set(node.id, node);
+          const queryResults = await readQueries(fresh);
+          if (!queryResults) return;
           if (queryResults.every(item => item.status !== 'ok' || !item.nodes.length)) {
             feedback = '刚才的补看没有找到可用线索。区分需要用户补充的目标和页面缺少的入口，只在能明确指出新线索时再补看。';
           }
@@ -416,8 +434,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
             ...(reason === 'user' ? { reveal: true } : {}) });
           if (!current()) return;
           if (!applied) {
+            if (target) unverifiedTarget = target.label;
             if (finishOnly) break;
-            await reread('高亮目标或所属区域未通过核对。若有同名控件，先用 search 比较视口内外的候选，再用 scopeId 引用目标所属区域。');
+            await reread('高亮目标或所属区域未通过核对。若有同名控件，使用最新的候选和 scopeId 核对目标所属区域。目标已经可见时继续核对当前入口。', true);
             continue;
           }
           if ([...proofs.values()].some(proof => proof.source === 'point' && proof.targetId === result.targetId)) {
@@ -446,19 +465,19 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       }
       if (inFlight === controller && !shown) {
         if (deadline.aborted) options.report({ kind: 'paused', text: '等待模型超时，可以重试。' });
-        else halt('paused', noEvidence);
+        else halt('paused', pauseMessage());
       }
     } catch (error) {
       if (inFlight === controller) {
         if (finishWithKnownEvidence && error instanceof RejectedGuideDecision) {
-          halt('paused', noEvidence);
+          halt('paused', pauseMessage());
           return;
         }
         // 页面可能仍在更新。暂停后等用户继续或实际操作，避免后台悄悄开启下一次判断。
         pausedAfterError = true;
         const text = deadline.aborted ? '等待模型超时，可以重试。'
           : error instanceof Error ? error.message : '暂时无法继续引导。';
-        options.report({ kind: 'paused', text });
+        options.report({ kind: 'paused', text, ...(error instanceof GuideSearchError ? { searchProblem: true } : {}) });
       }
     } finally {
       runningRound.elapsed += Date.now() - started;

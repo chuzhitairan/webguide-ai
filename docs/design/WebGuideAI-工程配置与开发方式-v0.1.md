@@ -78,11 +78,45 @@ CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run c
 
 ## 6. 扩展直连与模型配置
 
-组员在侧栏填写自己的 API 密钥。模型地址和名称保存在本地，密钥使用 `storage.session`，由侧栏调用配置的 HTTPS 模型服务。默认模型为同济 `DeepSeek-V4.1-Flash`，当前试用 `reasoning_effort: low`。其他模型与服务沿用各自的默认推理配置。[试用步骤](../../README.md#试用新引导)
+开发版在「模型服务」选择预设后只需填写对应的 API 密钥。新安装默认选 DeepSeek 官方，之前保存的模型设置会沿用。「模型设置」里可以更换模型名称，切到「自定义接口」也可以填写 API 地址。扩展后台用 HTTPS 直连该服务。地址和模型保存在本地，密钥只保留在当前浏览器会话内，切换服务时需要填写新服务的密钥。[试用步骤](../../README.md#试用新引导)
 
 2026-11-25 用隔离 Chromium 和真实同济模型验证。测试浏览器预先授予相应模型域名的访问权限，加载生产构建后，从合成练习页的目标出发，直连模型并高亮正确入口。侧栏报告已完成，浏览器仅向同济模型地址发出引导请求。
 
 原本的 Fastify 本机服务可用 `npm run dev:api` 启动，用于接口实验。默认 `127.0.0.1:43130`，`GET /health` 返回 `{"status":"ok"}`，配置从 `apps/api/.env` 读取。
+
+### 常见模型 API 的联网搜索
+
+核对于 2026-12-02。普通引导要求模型返回约定好的 JSON。扩展按各接口的格式发送请求，再把回复转成交给引导层的同一种结果。下表适用于 v0.0.5 预览版。
+
+| 服务和接口 | 怎样开启搜索 | 怎样确认搜到了什么 | WebGuide AI 接入状态 |
+| --- | --- | --- | --- |
+| DeepSeek 官方 Chat Completions | `deepseek-flash` 在 `tools` 里声明 `deepseek_web_search`，由模型判断何时搜索 | 从 `server_tool_calls` 中读取成功调用携带的来源 | 已接入。[官方说明](https://api-docs.deepseek.com/zh-cn/guides/web_tools/#chat-completions-api) |
+| OpenAI Responses | 在 `tools` 里声明 `web_search`，模型可按需使用 | 查看 `web_search_call` 和引用，可用 `include` 请求搜索来源 | 预设 `gpt-6-luna`。 [官方说明](https://developers.openai.com/api/docs/guides/tools-web-search) |
+| OpenAI Chat Completions | 联网请求使用专用模型 `gpt-5-search-api` 和 `web_search_options`，后续引导使用用户设置的模型 | 查看消息中的 `url_citation` 引用 | 自定义接口支持。 [官方说明](https://developers.openai.com/api/docs/guides/tools-web-search#chat-completions-api) |
+| Anthropic Claude Messages | 在 `tools` 里声明 `web_search_20250305`，每次请求最多使用一次 | 查看 `web_search_tool_result` 和引用。工具失败时，HTTP 200 的响应体也可能含错误 | 预设 `claude-haiku-5-5`。 [官方说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) |
+| Google Gemini 原生 API | Interactions 用 `google_search` 工具，GenerateContent 也支持 Google 搜索 | Interactions 看 `google_search_call` 和引用，GenerateContent 看 `groundingMetadata` | Interactions 预设 `gemini-4-hydrogen`，自定义接口支持 GenerateContent。 [官方说明](https://ai.google.dev/gemini-api/docs/google-search) |
+| 阿里云百炼 DashScope | 支持搜索的模型使用 `enable_search`，并开启 `search_options.enable_source` | 从 `output.search_info.search_results` 取来源 | 北京预设 `qwen-plus`。 [官方说明](https://help.aliyun.com/zh/model-studio/web-search) |
+| 同济 DeepSeek | 普通请求使用兼容的 Chat Completions。启用搜索时尝试 `deepseek_web_search` | 实测此网关会拒绝该搜索工具 | 预设 `DeepSeek-V4.1-Flash`，普通引导已实测。 [接口实测](导航Harness-真实站点验证-2026-11-23.md#改用模型服务提供的搜索) |
+| 智谱 GLM | 在 `tools` 里声明 `web_search` 并请求返回结果 | 从响应的 `web_search` 读取来源 | 预设 `glm-5.3-flash`。[对话接口](https://docs.bigmodel.cn/api-reference/模型-api/对话补全) · [工具说明](https://docs.bigmodel.cn/cn/guide/tools/web-search) |
+| 火山方舟·豆包 | Chat Completions 用 `web_search_options`，账号需开通对应搜索服务 | 读取消息中的 `url_citation` 引用 | 预设 `doubao-seed-2-1-pro-260915`。[官方说明](https://docs.volcengine.com/docs/ark/web-search?lang=zh) |
+| Grok（xAI）Responses | 在 `tools` 里声明 `web_search`，模型可按需使用 | 读取响应中的 `url_citation` 引用 | 预设 `grok-4.7`。[工具说明](https://docs.grok.com/developers/tools/web-search) · [返回来源](https://docs.grok.com/developers/tools/citations) |
+| OpenRouter | Chat Completions 用 `openrouter:web_search`，请求至多返回 6 条结果 | 读取消息中的 `url_citation` 引用 | 默认模型为 `deepseek/deepseek-v4.1-flash`，可以在「模型设置」中改用其他 OpenRouter 模型。[官方说明](https://openrouter.ai/tool/web-search/) |
+
+以下服务也已经接入普通引导。使用这些预设时保持「联网搜索」关闭，必要时可换到支持返回搜索来源的服务。
+
+| 服务 | 默认模型 | 接口 |
+| --- | --- | --- |
+| 月之暗面 Kimi | `kimi-k3.1-pro` | [Chat Completions](https://platform.kimi.com/docs/api/chat) |
+| MiniMax（中国） | `MiniMax-M3.1-Flash` | [OpenAI 兼容接口](https://platform.minimax.cn/docs/api-reference/text-openai-api) |
+| 百度千帆·文心 | `ernie-5.5-flash-preview` | [文本生成](https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4) |
+| 腾讯 TokenHub·混元 | `hy4-flash` | [混元调用指南](https://cloud.tencent.com/document/product/1823/132252) |
+| Mistral | `mistral-small-latest` | [Chat Completions](https://docs.mistral.ai/api/endpoint/chat) |
+| 硅基流动（中国） | `deepseek-ai/DeepSeek-V4-Flash` | [Chat Completions](https://docs.siliconflow.cn/docs/api/chat-completions-post) |
+| Groq | `openai/gpt-oss-20b` | [Chat Completions](https://console.groq.com/docs/api-reference) |
+
+兼容网关的普通调用和搜索能力分别验证。新增接入用模拟响应覆盖请求格式、鉴权和来源提取。同济与 DeepSeek 官方另有真实接口记录。[接口实测](导航Harness-真实站点验证-2026-11-23.md#改用模型服务提供的搜索)
+
+「联网搜索」默认关闭。开启后，扩展在新任务的首条模型请求中带上所选服务的搜索参数。等待回复时沿用普通引导提示，收到来源后才显示「正在核对搜索结果…」。服务拒绝、搜索报错、接口尚未接入，或用户明确要求联网但服务未返回可用来源时，卡片会显示原因和「关闭联网并继续」。原目标保留。
 
 ### 原型模型接入记录
 

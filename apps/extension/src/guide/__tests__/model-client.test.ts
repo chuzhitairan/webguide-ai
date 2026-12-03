@@ -96,23 +96,33 @@ it('DeepSeek 内置搜索只接收工具返回的来源，下一次请求沿用�
   expect(JSON.parse(afterSearch.messages[2].content).destinations).toEqual([source]);
 });
 
-it('第一轮可以直接指路，且第三方地址和收尾请求按普通格式调用', async () => {
+it('第一轮可以直接指路，收尾不搜索，自定义接口未接入时明确提示', async () => {
   const model = { url: 'https://api.deepseek.com/v1/chat/completions', name: 'test-model', key: 'test-only-key' };
   const signal = new AbortController().signal;
   const decision = { kind: 'message', instruction: '在顶部找设置。' };
   const fetchModel = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
     Response.json({ choices: [{ message: { content: '```json\n' + JSON.stringify(decision) + '\n```' } }] }));
   await expect(chooseGuide(input, model, signal, false, true, { available: true, results: [] })).resolves.toEqual(decision);
-  for (const [request, endpoint, allowOpen] of [
-    [input, { ...model, url: 'https://model.example/v1/chat/completions' }, true],
-    [{ ...input, finishOnly: true }, model, true],
-    [input, model, false],
-  ] as const) {
-    fetchModel.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(decision) } }] }));
-    await expect(chooseGuide(request, endpoint, signal, false, allowOpen, { available: true, results: [] }))
-      .resolves.toEqual(decision);
-    expect(JSON.parse(String(fetchModel.mock.lastCall?.[1]?.body)).tools).toBeUndefined();
-  }
+  fetchModel.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(decision) } }] }));
+  await expect(chooseGuide({ ...input, finishOnly: true }, model, signal, false, true, { available: true, results: [] }))
+    .resolves.toEqual(decision);
+  expect(JSON.parse(String(fetchModel.mock.lastCall?.[1]?.body)).tools).toBeUndefined();
+
+  const custom = { ...model, url: 'https://model.example/v1/chat/completions' };
+  await expect(chooseGuide(input, custom, signal, false, true, { available: true, results: [] }))
+    .rejects.toThrow('当前接口的联网搜索尚未接入。');
+  expect(fetchModel).toHaveBeenCalledTimes(2);
+});
+
+it('用户明确要联网时，普通回复不能当作搜索结果', async () => {
+  const model = { url: 'https://api.deepseek.com/v1/chat/completions', name: 'deepseek-flash', key: 'test-only-key' };
+  const inputWithSearch = { ...input, goal: '联网找设置入口' };
+  const fetchModel = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ choices: [{ message: {
+    content: '{"kind":"message","instruction":"去看看 https://unverified.example。"}',
+  } }] }));
+  await expect(chooseGuide(inputWithSearch, model, new AbortController().signal, false, true, { available: true, results: [] }))
+    .rejects.toThrow('本次未取得联网结果。');
+  expect(fetchModel).toHaveBeenCalledTimes(1);
 });
 
 it('开页可引用用户地址或本轮链接，不能用未经观察的编号', async () => {

@@ -2,7 +2,7 @@
 
 WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协作时，组员可以直接说出想做的事。AI 根据眼前的页面给出高亮和提示，用户自己操作，扩展随后核对结果。
 
-**组内试用**　[下载 v0.0.4（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.4/webguide-ai-v0.0.4-chrome-edge.zip) · [安装与试用说明](#试用新引导)
+**组内试用**　[下载 v0.0.5（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.5/webguide-ai-v0.0.5-chrome-edge.zip) · [安装与试用说明](#试用新引导)
 
 **当前进度**　实时引导原型已能试用，支持自然语言目标、局部补看、操作后复查和故障恢复。扩展用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md) · [试用新引导](#试用新引导)
 
@@ -28,12 +28,12 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 ## 试用新引导
 
-在 [v0.0.4 发布页](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.4)下载 `webguide-ai-v0.0.4-chrome-edge.zip`。解压后，在浏览器扩展管理页（`chrome://extensions` 或 `edge://extensions`）打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。开发者可按[本机开发](#本机开发)从源码构建。
+在 [v0.0.5 发布页](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.5)下载 `webguide-ai-v0.0.5-chrome-edge.zip`。解压后，在浏览器扩展管理页（`chrome://extensions` 或 `edge://extensions`）打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。开发者可按[本机开发](#本机开发)从源码构建。
 
 已经加载过旧版时，可以将新版文件解压到原目录，在扩展管理页点「重新加载」，再刷新正在试用的网页。
 
 1. 在练习网页点击工具栏上的 WebGuide AI 图标，打开网页角落的小卡片。
-2. 展开「模型设置」。按 DeepSeek 官方配置将 API 地址设为 `https://api.deepseek.com`，模型名称设为 `deepseek-flash`，并填入从 DeepSeek 开放平台获取的 API 密钥。输入目标，例如「带我找到这个页面的导出设置」，然后点「开始引导」。扩展会把目标和必要的页面线索发给你配置的模型服务。[DeepSeek 官方配置说明](https://api-docs.deepseek.com/zh-cn/)
+2. 默认使用「DeepSeek 官方」。在「模型 API 密钥」填入对应的密钥，也可以在「模型服务」里选择其他预设。已保存的密钥可在「模型设置」里修改。输入目标，例如「带我找到这个页面的导出设置」，然后点「开始引导」。扩展会把目标和必要的页面线索发给你选的模型服务。[模型配置与接口说明](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#6-扩展直连与模型配置)
 3. 跟着蓝框和提示操作。定位到屏外控件后，扩展可以滚到它的位置再高亮。点击、输入和提交由你完成。密钥在本次浏览器会话中有效，退出浏览器后重新填写。模型地址和名称可以继续沿用。
 
 遇到几个不同的设置方向时，引导会在确认共同路径后请你选一个。补看仍缺线索时会结束本轮，你可以修改目标、继续引导或进入相关页面。
@@ -48,7 +48,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 直接开页默认开启。扩展可在当前标签页打开相关网页，随后继续引导。Google 表单的账号由你核对。选账号在同一窗口打开新标签时，引导会自动接过去。[试验记录](docs/design/导航Harness-真实站点验证-2026-11-23.md#开页接入开发版后的复测)
 
-使用 DeepSeek 官方 API 时，可在「模型设置」勾选「启用 DeepSeek 内置联网搜索」。需要扩展打开搜索到的入口时，再确认「允许引导直接打开网页」已开启。例如输入「联网查找并打开 Google 账号归属地更改申请表」，模型会在任务开头搜索，卡片会显示进度。[DeepSeek 内置联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)
+「联网搜索」默认关闭。打开后，支持搜索的模型服务可在新任务开始时搜索。需要扩展打开查到的入口时，保持「允许引导直接打开网页」开启。例如输入「联网查找并打开 Google 账号归属地更改申请表」，收到来源后卡片会提示正在核对。[各服务的联网支持](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#常见模型-api-的联网搜索)
 
 ## 试用旧版实时引导
 

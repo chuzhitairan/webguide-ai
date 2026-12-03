@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
-import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
 import { controlMessage, defaultSettings, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
+import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
+import type { ProviderId } from '../guide/model-providers.js';
 import { trialConsentKey } from '../guide/trial-client.js';
 import { TrialFeedback } from './TrialFeedback.js';
 import { TrialSettings } from './TrialSettings.js';
@@ -31,8 +32,9 @@ export function App({ dock = false }: { dock?: boolean }) {
   const condense = useRef<'waiting' | 'running' | null>(null);
   const { status, active } = view;
   const embeddedDock = dock && window.parent !== window;
-  const showForm = !dock || editing || (!active && !view.trial);
-  const officialDeepSeek = URL.parse(settings.address.trim())?.origin === deepSeekOrigin;
+  const taskOnAnotherTab = view.returnTabId !== undefined;
+  const showForm = editing || (!taskOnAnotherTab && (!dock || (!active && !view.trial)));
+  const searchProblem = status.kind === 'paused' && status.searchProblem;
 
   function control(command: GuideControl): Promise<GuideViewState | undefined> {
     if (windowId.current === undefined) return Promise.resolve(undefined);
@@ -41,9 +43,13 @@ export function App({ dock = false }: { dock?: boolean }) {
 
   useEffect(() => {
     let mounted = true;
+    let receivedUpdate = false;
     let port: ReturnType<typeof browser.runtime.connect> | undefined;
     function onUpdate(message: { type?: string; windowId?: number; state?: GuideViewState }) {
-      if (message.type === guideUpdate && message.windowId === windowId.current && message.state) setView(message.state);
+      if (message.type === guideUpdate && message.windowId === windowId.current && message.state) {
+        receivedUpdate = true;
+        setView(message.state);
+      }
     }
     browser.runtime.onMessage.addListener(onUpdate);
     void (async () => {
@@ -58,11 +64,11 @@ export function App({ dock = false }: { dock?: boolean }) {
         browser.storage.local.get([modelSettingsKey, trialConsentKey]),
       ]);
       if (!mounted) return;
-      setView(accepted);
+      if (!receivedUpdate) setView(accepted);
       setGoal(accepted.goal);
       const session = model[modelSessionKey] as ModelSession | undefined;
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
-      if (savedSettings) setSettings({ ...defaultSettings, ...savedSettings });
+      if (savedSettings) setSettings(restoreModelSettings(savedSettings));
       if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
       const consent = preferences[trialConsentKey];
       if (typeof consent === 'boolean') setTrialConsent(consent);
@@ -142,15 +148,28 @@ export function App({ dock = false }: { dock?: boolean }) {
     }
   }, [dock, active, status.kind]);
 
-  function start(resume: boolean) {
+  function start(resume: boolean, options = settings) {
     setAnswer('');
     if (dock) condense.current = 'waiting';
-    void control({ kind: 'start', goal, settings, key: modelKey, allowOpenPage, resume });
+    void control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume });
   }
 
-  const pauseOrContinue = active && (status.kind === 'paused'
-    ? <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>
+  const pauseOrContinue = active && !taskOnAnotherTab && (status.kind === 'paused'
+    ? searchProblem ? <button type="button" onClick={() => {
+      const options = { ...settings, useWebSearch: false };
+      setSettings(options);
+      start(true, options);
+    }}>关闭联网并继续</button>
+      : <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>
     : <button className="quiet" type="button" onClick={() => void control({ kind: 'pause' })}>暂停</button>);
+
+  function changeProvider(provider: ProviderId) {
+    if (provider === settings.provider) return;
+    setModelKey('');
+    setHasSavedKey(false);
+    const preset = provider === 'custom' ? { address: settings.address, name: settings.name } : modelProviders[provider];
+    setSettings({ ...settings, provider, address: preset.address, name: preset.name });
+  }
 
   function changeModelAddress(address: string) {
     // 切换服务时重新填写对应的密钥，避免把上一个服务的密钥带过去。
@@ -199,9 +218,18 @@ export function App({ dock = false }: { dock?: boolean }) {
     {showForm && <>
     {!dock && <p className="intro">说出你想在当前网页完成的事。扩展会把目标和必要的页面线索发给你配置的模型。</p>}
     <form className="task-form" onSubmit={event => { event.preventDefault(); start(false); }}>
+      {taskOnAnotherTab && <p className="intro">开始新任务会结束「{view.goal}」。</p>}
       <label>我想做什么
         <textarea value={goal} onChange={event => setGoal(event.target.value)} rows={dock ? 2 : 3} maxLength={500}
           placeholder="例如：带我找到这个页面的导出设置" />
+      </label>
+      <label>模型服务
+        <select value={settings.provider} onChange={event => changeProvider(event.target.value as ProviderId)}>
+          {modelProviderGroups.map(group => <optgroup key={group.label} label={group.label}>
+            {group.providers.map(id => <option key={id} value={id}>{modelProviders[id].label}</option>)}
+          </optgroup>)}
+          <option value="custom">自定义接口</option>
+        </select>
       </label>
       {(!dock || !hasSavedKey) && <label>模型 API 密钥
         <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
@@ -211,17 +239,17 @@ export function App({ dock = false }: { dock?: boolean }) {
         {dock && hasSavedKey && <label>模型 API 密钥
           <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
         </label>}
-        <label>模型 API 地址
+        {settings.provider === 'custom' && <label>模型 API 地址
           <input value={settings.address} onChange={event => changeModelAddress(event.target.value)} />
-        </label>
+        </label>}
         <label>模型名称
           <input value={settings.name} onChange={event => setSettings({ ...settings, name: event.target.value })} />
         </label>
-        {officialDeepSeek && <label className="checkbox">
-          <input type="checkbox" checked={settings.useDeepSeekSearch}
-            onChange={event => setSettings({ ...settings, useDeepSeekSearch: event.target.checked })} />
-          启用 DeepSeek 内置联网搜索
-        </label>}
+        <label className="checkbox">
+          <input type="checkbox" checked={settings.useWebSearch}
+            onChange={event => setSettings({ ...settings, useWebSearch: event.target.checked })} />
+          联网搜索
+        </label>
         <label className="checkbox">
           <input type="checkbox" checked={settings.useExperience}
             onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
@@ -230,7 +258,7 @@ export function App({ dock = false }: { dock?: boolean }) {
         <label className="checkbox">
           <input type="checkbox" checked={allowOpenPage} onChange={event => {
             setAllowOpenPage(event.target.checked);
-            void control({ kind: 'allow-open', allowed: event.target.checked });
+            if (!taskOnAnotherTab) void control({ kind: 'allow-open', allowed: event.target.checked });
           }} />
           允许引导直接打开网页
         </label>
@@ -238,23 +266,30 @@ export function App({ dock = false }: { dock?: boolean }) {
       <div className="actions">
         <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>开始引导</button>
         {pauseOrContinue}
-        {active && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
+        {active && !taskOnAnotherTab && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
       </div>
     </form>
     </>}
-    {dock && !showForm && view.goal && <h2 className="current-goal">{view.goal}</h2>}
-    {(!dock || status.text !== initialStatus.text && (active || !editing)) && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
-    {status.kind === 'asking' && <form onSubmit={reply}>
+    {(dock || taskOnAnotherTab) && !showForm && view.goal && <h2 className="current-goal">{view.goal}</h2>}
+    {taskOnAnotherTab ? <>
+      {!editing && <p className="guide-state" data-kind="paused" role="status">原任务已暂停。</p>}
+      {editing && status.kind === 'waiting' && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
+      <div className="actions task-actions">
+        <button type="button" onClick={() => { setEditing(false); setGoal(view.goal); void control({ kind: 'return-to-task' }); }}>回到原页继续</button>
+        {!editing && <button className="quiet" type="button" onClick={() => { setGoal(''); setEditing(true); }}>在此页开始新任务</button>}
+      </div>
+    </> : (!dock || status.text !== initialStatus.text && (active || !editing)) && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
+    {!taskOnAnotherTab && status.kind === 'asking' && <form onSubmit={reply}>
       <label>补充说明<input value={answer} onChange={event => setAnswer(event.target.value)} maxLength={500} /></label>
       <button type="submit" disabled={!answer.trim()}>回答并继续</button>
     </form>}
-    {status.kind === 'confirm' && <div className="actions">
+    {!taskOnAnotherTab && status.kind === 'confirm' && <div className="actions">
       <p>{status.result}</p>
       <button type="button" onClick={() => void control({ kind: 'confirm', index: status.index })}>
         {status.source === 'point' ? '查看下一个入口' : '确认这项已完成'}
       </button>
     </div>}
-    {dock && !showForm && <div className="actions task-actions">
+    {dock && !showForm && !taskOnAnotherTab && <div className="actions task-actions">
       {pauseOrContinue}
       {active && status.kind === 'paused' && !view.pausedByUser && <button className="quiet" type="button"
         onClick={() => { setGoal(view.goal); setEditing(true); }}>修改目标</button>}

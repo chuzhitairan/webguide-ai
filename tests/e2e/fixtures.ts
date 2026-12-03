@@ -49,6 +49,7 @@ export async function mockModel(panel: Page, key: string,
   }
   context.on('requestfailed', disconnected);
   await context.route(endpoint, reply);
+  await controls.getByLabel('模型服务').selectOption('custom');
   await controls.getByText('模型设置', { exact: true }).click();
   await controls.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
   await controls.getByLabel('模型名称').fill('test-model');

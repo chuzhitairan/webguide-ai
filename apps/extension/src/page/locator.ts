@@ -14,6 +14,11 @@ export function clipsOverflow(style: CSSStyleDeclaration, axis: 'x' | 'y'): bool
     && /^(auto|scroll|overlay|hidden|clip)$/.test(overflowOnAxis(style, axis));
 }
 
+export function fitsClientRange(start: number, end: number, clipStart: number, clipEnd: number): boolean {
+  // DOMRect 保留小数，clientLeft 和 clientWidth 等指标已经取整。两次取整的边界误差最多约一像素。
+  return start >= clipStart - 1 && end <= clipEnd + 1;
+}
+
 export function verticalScrollRange(element: Element): number {
   const distance = element.scrollHeight - element.clientHeight;
   const view = element.ownerDocument.defaultView;
@@ -36,12 +41,12 @@ export function revealVertically(element: Element): boolean {
     const style = view.getComputedStyle(parent);
     fixed ||= style.position === 'fixed';
     const box = parent.getBoundingClientRect();
-    if (clipsOverflow(style, 'x') && (rect.left < box.left + parent.clientLeft
-      || rect.right > box.left + parent.clientLeft + parent.clientWidth)) return false;
+    const clipLeft = box.left + parent.clientLeft;
+    if (clipsOverflow(style, 'x') && !fitsClientRange(rect.left, rect.right, clipLeft, clipLeft + parent.clientWidth)) return false;
     if (!clipsOverflow(style, 'y')) continue;
     const clipTop = box.top + parent.clientTop;
     const clipBottom = clipTop + parent.clientHeight;
-    if (!container && (rect.top < clipTop || rect.bottom > clipBottom)) {
+    if (!container && !fitsClientRange(rect.top, rect.bottom, clipTop, clipBottom)) {
       // 只移动最先裁住目标的容器。外层滚动无法解开内层的裁剪。
       if (!verticalScrollRange(parent)) return false;
       container = parent;

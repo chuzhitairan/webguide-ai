@@ -1,6 +1,5 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
-import { bindingKey } from '../src/guide/browser-link.js';
 import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
@@ -14,7 +13,7 @@ type Dock = { tabId?: number; token: string; popup?: { id?: number }; folded?: b
 export default defineBackground(() => {
   const sidePanel: SidePanel = browser.sidePanel;
   const controllers = new Map<number, ReturnType<typeof createGuideController>>();
-  const docks = new Map<number, Dock>();
+  const docks = new Map<number, Dock | null>();
   const nativePanels = new Map<number, Set<ReturnType<typeof browser.runtime.connect>>>();
   const extensionOrigin = `chrome-extension://${browser.runtime.id}`;
   const nativeUrl = `${extensionOrigin}/sidepanel.html`;
@@ -22,13 +21,13 @@ export default defineBackground(() => {
 
   async function getDock(windowId: number): Promise<Dock | undefined> {
     const cached = docks.get(windowId);
-    if (cached) return cached;
+    if (cached !== undefined) return cached ?? undefined;
     const key = dockKey(windowId);
     const stored = (await browser.storage.session.get(key))[key] as Dock | undefined;
     // 弹出卡片后，用户可能等一会儿才输入。后台休眠后仍能认回这张卡片。
-    const current = docks.get(windowId) ?? stored;
-    if (current) docks.set(windowId, current);
-    return current;
+    if (docks.has(windowId)) return docks.get(windowId) ?? undefined;
+    docks.set(windowId, stored ?? null);
+    return stored;
   }
 
   async function rememberDock(windowId: number, dock: Dock) {
@@ -50,7 +49,7 @@ export default defineBackground(() => {
     const closed = controllers.get(windowId)?.control({ kind: 'close-dock' });
     if (dock) {
       // 先忘掉停靠状态，换页回调就不会重新挂出球。
-      docks.delete(windowId);
+      docks.set(windowId, null);
       discardDock(dock, 'close');
       await browser.storage.session.remove(dockKey(windowId));
     }
@@ -65,33 +64,45 @@ export default defineBackground(() => {
     const { tabId, folded } = dock;
     if (tabId === undefined) return;
     const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded;
-    const message = folded ? { type: dockMessage, kind: 'fold' }
-      : { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) };
-    if (isCurrent() && !await browser.tabs.sendMessage(tabId, message).catch(() => false)) {
+    const show = () => browser.tabs.sendMessage(tabId, folded
+      ? { type: dockMessage, kind: 'fold', taskPaused: controllers.get(windowId)?.taskOnAnotherTab() }
+      : { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) });
+    if (isCurrent() && !await show().catch(() => false)) {
       if (!isCurrent()) return;
       await browser.scripting.executeScript({ target: { tabId }, files: ['dock-page.js'] });
-      if (isCurrent()) await browser.tabs.sendMessage(tabId, message);
+      if (isCurrent()) await show();
     }
   }
 
-  async function followFoldedDock(windowId: number, tabId: number) {
+  async function followDock(windowId: number, tabId: number) {
     const dock = await getDock(windowId);
-    if (!dock?.folded) return;
+    if (!dock || dock.popup) return;
+    const tab = await browser.tabs.get(tabId);
+    if (docks.get(windowId) !== dock || !tab.active || tab.windowId !== windowId || !/^https?:\/\//.test(tab.url ?? '')) return;
+    void getController(windowId).checkSavedTaskTab().catch(() => {});
     if (dock.tabId !== tabId) {
       hideDockPage(dock.tabId);
       dock.tabId = tabId;
       await rememberDock(windowId, dock);
     }
-    // 引导换到新文档时先恢复球形入口，点开后再加载卡片。
-    if (dock.folded) await renderDockPage(windowId, dock);
+    await renderDockPage(windowId, dock);
   }
 
   function getController(windowId: number) {
     let controller = controllers.get(windowId);
     if (!controller) {
+      let taskPaused = false;
       controller = createGuideController(windowId, state => {
         void browser.runtime.sendMessage({ type: guideUpdate, windowId, state }).catch(() => {});
-      }, tabId => { void followFoldedDock(windowId, tabId).catch(() => {}); });
+        const pausedElsewhere = state.returnTabId !== undefined;
+        if (taskPaused !== pausedElsewhere) {
+          taskPaused = pausedElsewhere;
+          const dock = docks.get(windowId);
+          if (dock?.folded && dock.tabId !== undefined) {
+            void browser.tabs.sendMessage(dock.tabId, { type: dockMessage, kind: 'task-status', taskPaused }).catch(() => {});
+          }
+        }
+      }, tabId => { void followDock(windowId, tabId).catch(() => {}); });
       controllers.set(windowId, controller);
     }
     return controller;
@@ -186,7 +197,7 @@ export default defineBackground(() => {
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
       void (async () => {
         // 状态球由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
-        const dock = message.type === expandGuide ? docks.get(pageWindow) : await getDock(pageWindow);
+        const dock = message.type === expandGuide ? docks.get(pageWindow) ?? undefined : await getDock(pageWindow);
         if (message.type === dockClose) {
           if (dock && dock.tabId !== pageTab) return respond(false);
           await closeDock(pageWindow, dock);
@@ -236,6 +247,11 @@ export default defineBackground(() => {
   });
 
   sidePanel.onClosed?.addListener(({ windowId }) => controllers.get(windowId)?.setCompact(true));
+  // 卡片跟随窗口的当前标签。引导是否接到该标签由 browser-link 单独判断。
+  browser.tabs.onActivated.addListener(({ windowId, tabId }) => { void followDock(windowId, tabId).catch(() => {}); });
+  browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (tab.active && change.status === 'complete') void followDock(tab.windowId, tabId).catch(() => {});
+  });
   browser.windows.onRemoved.addListener(windowId => {
     controllers.get(windowId)?.dispose();
     controllers.delete(windowId);
@@ -245,7 +261,7 @@ export default defineBackground(() => {
     docks.delete(windowId);
     void browser.storage.session.remove(dockKey(windowId)).catch(() => {});
     for (const [owner, opened] of docks) {
-      if (opened.popup?.id === windowId) {
+      if (opened?.popup?.id === windowId) {
         hideDockPage(opened.tabId);
         docks.delete(owner);
         void browser.storage.session.remove(dockKey(owner)).catch(() => {});
@@ -256,14 +272,6 @@ export default defineBackground(() => {
 
   browser.action.onClicked.addListener(tab => {
     if (typeof tab.windowId !== 'number') return;
-    if (typeof tab.id === 'number' && tab.url && /^https?:\/\//.test(tab.url)) {
-      void browser.storage.session.set({
-        // 工具栏点击也可以手动把当前任务接到这个标签页。
-        [bindingKey(tab.windowId)]: { tabId: tab.id, activationId: crypto.randomUUID() },
-      }).catch(console.warn);
-    } else {
-      void browser.storage.session.remove(bindingKey(tab.windowId)).catch(console.warn);
-    }
     const open = typeof tab.id === 'number' && /^https?:\/\//.test(tab.url ?? '') && !nativePanels.has(tab.windowId)
       ? showDock(tab.windowId, tab.id) : nativePanels.has(tab.windowId) ? showPanel(tab.windowId) : showDockWindow(tab.windowId);
     void open.catch(console.warn);

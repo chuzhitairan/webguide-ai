@@ -1,12 +1,12 @@
 import { browser } from 'wxt/browser';
 import { configureModel } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
-import { deepSeekOrigin } from '../../../api/src/deepseek-search.js';
 import { trialTraceLimits } from '../../../api/src/trial-record.js';
 import type { TrialEvent, TrialSnapshot, TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from './browser-link.js';
-import { defaultSettings, initialStatus, modelSessionKey, modelSettingsKey, tongjiOrigin } from './control-messages.js';
-import type { GuideControl, GuideViewState, ModelSession } from './control-messages.js';
+import { initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
+import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
+import { modelProviders, restoreModelSettings } from './model-providers.js';
 import { chooseGuide } from './model-client.js';
 import { createGuideSession, guideRequestLimit } from './session.js';
 import type { GuideProgress, GuideStatus } from './session.js';
@@ -15,7 +15,7 @@ import type { HighlightDiagnostic, Interruption, RequestDiagnostic } from './dia
 
 type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
 type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun>;
-  finished?: GuideStatus };
+  finished?: GuideStatus; tabId?: number; allowOpenPage?: boolean; settings?: ModelSettings };
 
 // 每个窗口只有一个引导。卡片和悬浮球共用这一份状态。
 export function createGuideController(windowId: number, publish: (state: GuideViewState) => void, onConnected: (tabId: number) => void) {
@@ -49,7 +49,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   }
 
   const ready = Promise.all([browser.storage.session.get(key), browser.storage.local.get(trialConsentKey)])
-    .then(([values, preferences]) => {
+    .then(async ([values, preferences]) => {
       recording = preferences[trialConsentKey] === true;
       const previous = values[key] as Checkpoint | undefined;
       if (!previous?.goal) return;
@@ -59,7 +59,18 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         events: previous.trial.events ?? [], guideStage: previous.finished ? previous.trial.guideStage : 'paused' };
       update({ goal: previous.goal, active: !previous.finished, trial: visibleTrial(),
         status: previous.finished ?? { kind: 'paused', text: '上次的目标可以继续。' } });
+      await syncSavedTaskTab();
     }).catch(() => {});
+
+  // 暂停期间后台可能休眠。用浏览器会话里保存的标签认回原任务。
+  async function syncSavedTaskTab() {
+    const tabId = draft?.tabId;
+    if (session || tabId === undefined) return;
+    const tab = await browser.tabs.get(tabId).catch(() => undefined);
+    if (session || draft?.tabId !== tabId) return;
+    const returnTabId = tab?.windowId === windowId && !tab.active ? tabId : undefined;
+    if (view.returnTabId !== returnTabId) update({ returnTabId });
+  }
 
   // 顺序保存额度和证据，避免旧请求在停止之后覆盖新的进度。
   function save(value?: Checkpoint) {
@@ -116,7 +127,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     draft = undefined;
     changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
     const status: GuideStatus = { kind: 'waiting', text: '已停止引导。' };
-    update({ active: false, status, pausedByUser: false });
+    update({ active: false, status, pausedByUser: false, returnTabId: undefined });
     void save(view.goal ? { goal: view.goal, trial, used, finished: status } : undefined).catch(() => {});
   }
 
@@ -135,16 +146,43 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     void session.resume();
   }
 
-  async function start(input: Extract<GuideControl, { kind: 'start' }>) {
-    const { settings, key: modelKey, resume, allowOpenPage } = input;
+  async function returnToTask() {
+    const tabId = view.returnTabId;
+    if (tabId === undefined) return;
+    const currentAction = action;
+    const tab = await browser.tabs.get(tabId).catch(() => undefined);
+    if (view.returnTabId !== tabId || currentAction !== action) return;
+    if (tab?.windowId !== windowId) {
+      update({ returnTabId: undefined, status: { kind: 'paused', text: '原标签页已离开此窗口。可以在当前页继续引导。' } });
+      return;
+    }
+    await browser.tabs.update(tabId, { active: true });
+    if (currentAction !== action) return;
+    if (session) {
+      resumePaused();
+      return;
+    }
+    const saved = (await browser.storage.session.get(modelSessionKey))[modelSessionKey] as ModelSession | undefined;
+    const activeTab = await readActiveBinding(windowId);
+    if (!saved || currentAction !== action || draft?.tabId !== tabId || activeTab?.tabId !== tabId) return;
+    // 另一个窗口可能改过模型配置。只用与原任务匹配的会话密钥自动恢复。
+    const settings = draft.settings;
+    if (settings?.address !== saved.settings.address || settings.name !== saved.settings.name) return;
+    await start({ kind: 'start', goal: '', resume: true, settings, key: saved.key,
+      allowOpenPage: draft.allowOpenPage ?? true }, activeTab);
+  }
+
+  async function start(input: Extract<GuideControl, { kind: 'start' }>, taskTab?: Awaited<ReturnType<typeof readActiveBinding>>) {
+    const { key: modelKey, resume, allowOpenPage } = input;
+    const settings = restoreModelSettings(input.settings);
     const goal = (resume ? draft?.goal : input.goal)?.trim();
     if (!goal) return;
     let model: ModelConfig;
     try {
-      model = configureModel(settings.address, settings.name, modelKey);
-      if (new URL(model.url).origin === tongjiOrigin && model.name.toLowerCase() === defaultSettings.name.toLowerCase()) {
-        model.reasoningEffort = 'low';
-      }
+      const isOpenAIPreset = settings.provider === 'openai' && settings.name === modelProviders.openai.name;
+      model = configureModel(settings.address, settings.name, modelKey, isOpenAIPreset ? 'low' : undefined);
+      if (new URL(model.url).origin === new URL(modelProviders.tongji.address).origin
+        && model.name.toLowerCase() === modelProviders.tongji.name.toLowerCase()) model.reasoningEffort = 'low';
     } catch (error) {
       update({ status: { kind: 'waiting', text: error instanceof Error ? error.message : '请检查模型设置。' } });
       return;
@@ -166,9 +204,9 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     function logHighlight(event: HighlightDiagnostic, site: string, call: number) {
       log('highlight', JSON.stringify({ call, site, ...event }));
     }
-    draft = { goal, used, progress, trial };
+    draft = { goal, used, progress, trial, allowOpenPage, settings };
     mayOpenPage = allowOpenPage;
-    update({ goal, active: true, pausedByUser: false, trial: visibleTrial(), trialNotice: '',
+    update({ goal, active: true, pausedByUser: false, returnTabId: undefined, trial: visibleTrial(), trialNotice: '',
       status: { kind: 'reading', text: '正在连接当前标签页…' } });
 
     let finished = false;
@@ -185,8 +223,9 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     }
 
     try {
-      const binding = await readActiveBinding(windowId);
+      const binding = taskTab ?? await readActiveBinding(windowId);
       if (action !== task) return;
+      if (binding && draft) draft = { ...draft, tabId: binding.tabId };
       changeTrial({ site: trial.site || binding?.site || '' }, { kind: 'stage', detail: resume ? '继续引导' : '开始引导' });
       // 模型密钥只随这次浏览器会话保存，普通模型设置可以跨浏览器重启保留。
       await Promise.all([
@@ -216,7 +255,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
             throw error;
           }
         },
-        useNativeSearch: !resume && allowOpenPage && new URL(model.url).origin === deepSeekOrigin && settings.useDeepSeekSearch,
+        useNativeSearch: !resume && settings.useWebSearch,
         saveUsed(count) {
           if (action !== task) return Promise.resolve();
           draft = { ...draft, goal, used: count };
@@ -236,7 +275,16 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       });
       session = guiding;
       connection = bindGuide(binding, windowId, guiding, report, mayOpen, {
-        stop, pause, resume: resumePaused, refresh(tabId) { refreshCompact(); onConnected(tabId); },
+        stop, pause, resume: resumePaused,
+        refresh(tabId) {
+          if (draft && draft.tabId !== tabId) {
+            draft = { ...draft, tabId };
+            void save(draft).catch(() => {});
+          }
+          refreshCompact();
+          onConnected(tabId);
+        },
+        away(returnTabId) { if (view.active && view.returnTabId !== returnTabId) update({ returnTabId }); },
         call: () => trial?.modelCalls ?? 0, highlight: logHighlight,
       });
     } catch {
@@ -250,6 +298,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
 
   return {
     setCompact,
+    taskOnAnotherTab: () => view.returnTabId !== undefined,
+    async checkSavedTaskTab() { await ready; await syncSavedTaskTab(); },
     dispose() { action++; detach('window-closed'); void save().catch(() => {}); },
     async control(command: GuideControl) {
       await ready;
@@ -263,9 +313,16 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
           break;
         case 'pause': pause(); break;
         case 'resume': resumePaused(); break;
+        case 'return-to-task': await returnToTask(); break;
         case 'reply': void session?.reply(command.text); break;
         case 'confirm': void session?.confirm(command.index); break;
-        case 'allow-open': mayOpenPage = command.allowed; break;
+        case 'allow-open':
+          mayOpenPage = command.allowed;
+          if (draft && draft.allowOpenPage !== command.allowed) {
+            draft = { ...draft, allowOpenPage: command.allowed };
+            void save(draft).catch(() => {});
+          }
+          break;
         case 'consent': recording = command.enabled; update({ trialNotice: '' }); break;
         case 'minimize': setCompact(true); break;
         case 'fold-ball': setCompact(view.active); break;
