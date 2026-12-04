@@ -43,7 +43,8 @@ test('本机引导历史默认关闭，开启后可查看已核对与未知的�
     await expect(panel.getByRole('status')).toHaveText('已停止引导。');
     await expect(history.getByText('还没有本机引导记录。')).toBeVisible();
 
-    await consent.check();
+    await consent.click();
+    await expect(consent).toBeChecked();
     await start(completedGoal);
     await expect(panel.getByRole('status')).toHaveText('选择 Large。');
     await site.getByText('Large', { exact: true }).click();
