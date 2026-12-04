@@ -4,7 +4,7 @@
 
 | 顺序 | 投屏内容 | 讲清楚什么 |
 | --- | --- | --- |
-| 1 | [引导类图](../../../models/rendered/class-navigation.svg) | 同一个任务贯穿几轮观察。模型给出判断，当前网页证据用来核对下一步和终点。 |
+| 1 | [网页导航 UML 分析类图](../../../models/rendered/class-navigation.svg) | 从会话的属性和操作讲起，再沿组成关系看一次任务如何包含多轮观察与判断。 |
 | 2 | [引导会话状态图](../../../models/rendered/state-guide-session.svg) | 超时可重试，仍失败可暂停。继续时带着原目标重读当前页。 |
 | 3 | [进入指定 PR 详情的顺序图](../../../models/rendered/sequence-uc07.svg) | NAV-UC07 的成功条件是详情编号和同区内容匹配。用户亲自点击链接。 |
 
