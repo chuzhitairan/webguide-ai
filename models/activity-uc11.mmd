@@ -1,11 +1,32 @@
 flowchart TB
-  A([模型请求失败]) --> B{还能自动重试？}
-  B -- 可以 --> C[重试一次]
-  C --> D{拿到有效判断？}
-  D -- 有效 --> E([继续当前引导])
-  D -- 仍失败 --> F[暂停并保留目标]
-  B -- 无额度 --> F
-  F --> G{用户选择}
-  G -- 继续 --> H[重读当前页，用原目标判断]
-  H --> D
-  G -- 停止 --> I([清理提示和恢复入口])
+  Start(("开始"))
+  Timeout["扩展等待超时"]
+  Budget{"还有重试<br/>预算？"}
+  Retry["重试一次"]
+  ValidityEntry{"合并"}
+  Usable{"拿到有效<br/>判断？"}
+  Resume["继续当前引导"]
+  Resumed(("结束"))
+  PauseEntry{"合并"}
+  Pause["暂停并保留目标"]
+  WaitChoice["用户给出选择"]
+  Choice{"用户选择"}
+  Reread["重读网页并重新判断"]
+  Stop["撤下提示和恢复入口"]
+  Stopped(("结束"))
+  Start --> Timeout
+  Timeout --> Budget
+  Budget -->|"[有预算]"| Retry
+  Budget -->|"[无预算]"| PauseEntry
+  Retry --> ValidityEntry
+  ValidityEntry --> Usable
+  Usable -->|"[仍无有效判断]"| PauseEntry
+  PauseEntry --> Pause
+  Pause --> WaitChoice
+  WaitChoice --> Choice
+  Choice -->|"[继续]"| Reread
+  Reread --> ValidityEntry
+  Choice -->|"[停止]"| Stop
+  Stop --> Stopped
+  Usable -->|"[判断有效]"| Resume
+  Resume --> Resumed

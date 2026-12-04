@@ -2,22 +2,23 @@ sequenceDiagram
 autonumber
 actor U as 操作用户
 participant G as WebGuide AI
-participant P as GitHub
+participant P as GitHub 网页
 participant M as 模型服务
-U->>G: 带我打开第 39 号 PR 的详情
-G->>P: 读取列表与可用链接
-P-->>G: PR 条目和所属链接
-G->>M: 目标和当前证据
-M-->>G: 对应条目的链接
-G-->>U: 高亮第 39 号 PR 的链接
-U->>P: 点击对应链接
-P-->>G: 新页面可读
-G->>P: 核对详情标识和同区内容
-P-->>G: 当前详情的页面证据
-G->>M: 判断是否到达目标
-M-->>G: 返回到达证明或后续指引
-alt 详情和编号匹配
-    G-->>U: 确认已到达第 39 号 PR
+U-)G: 打开第 39 号 PR 详情
+G->>P: 读取可见 PR 条目
+P-->>G: 返回条目和链接
+G->>M: 发送目标与页面证据
+M-->>G: 返回链接候选
+G-)U: 复查候选后高亮链接
+U-)P: 点击对应的 PR 链接
+P-)G: 新页面可读
+G->>P: 读取详情编号和主体内容
+P-->>G: 返回详情证据
+G->>M: 提交新页证据供判断
+M-->>G: 返回判断及证据引用
+G->>G: 核对引用及当前页是否匹配
+alt 详情编号和主体内容匹配
+  G-)U: 确认已到达第 39 号 PR
 else 登录提示、错页或证据不足
-    G-->>U: 继续引导，保留目标
+  G-)U: 保留目标，继续引导
 end

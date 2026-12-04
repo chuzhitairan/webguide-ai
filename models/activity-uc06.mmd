@@ -1,10 +1,25 @@
 flowchart TB
-  A([开始：想找到图层导出入口]) --> B[核对当前图层]
-  B --> C{已选中 Frame 1？}
-  C -- 未选中 --> D[高亮 Frame 1，等用户选中]
-  D --> B
-  C -- 已选中 --> E[补看导出区，核对加号所属对象]
-  E --> F{已定位实际入口？}
-  F -- 尚未定位 --> G[说明缺少的可见线索，保留目标]
-  F -- 已定位 --> H[需要时滚动，复查并高亮]
-  H --> I([显示已找到])
+  Start(("开始"))
+  InspectEntry{"合并"}
+  Inspect["核对当前图层"]
+  Selected{"已选中<br/>Frame 1？"}
+  HighlightFrame["高亮 Frame 1"]
+  WaitSelection["用户选中 Frame 1"]
+  Lookup["补看导出区并核对归属"]
+  Located{"已定位<br/>实际入口？"}
+  Highlight["必要时滚动、复查并高亮"]
+  Block["说明缺少的线索并保留目标"]
+  Found(("结束"))
+  Blocked(("结束"))
+  Start --> InspectEntry
+  InspectEntry --> Inspect
+  Inspect --> Selected
+  Selected -->|"[未选中]"| HighlightFrame
+  HighlightFrame --> WaitSelection
+  WaitSelection --> InspectEntry
+  Selected -->|"[已选中]"| Lookup
+  Lookup --> Located
+  Located -->|"[尚未定位]"| Block
+  Located -->|"[已定位]"| Highlight
+  Highlight --> Found
+  Block --> Blocked

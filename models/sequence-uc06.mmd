@@ -4,23 +4,22 @@ actor U as 操作用户
 participant G as WebGuide AI
 participant P as Figma 网页
 participant M as 模型服务
-U->>G: 找到 Frame 1 的导出入口
-G->>P: 读取图层、当前对象和属性栏
-P-->>G: 当前页面线索
-G->>M: 目标和当前证据
-M-->>G: 给出图层选择或入口候选
+U-)G: 找到 Frame 1 的导出入口
+G->>P: 读取图层与属性栏
+P-->>G: 返回当前页面线索
 opt 当前未选中 Frame 1
-    G-->>U: 高亮 Frame 1
-    U->>P: 选中 Frame 1
-    G->>P: 重新观察选中对象
-    P-->>G: Frame 1 的属性栏
-    G->>M: 请求定位导出入口
-    M-->>G: 导出加号和所属区域
+  G-)U: 高亮 Frame 1
+  U-)P: 选中 Frame 1
+  P-)G: 选中对象已变化
 end
-G->>P: 复查归属与可用性，必要时滚动
-P-->>G: 最新控件和视口位置
-alt 是 Frame 1 的实际入口
-    G-->>U: 高亮导出加号，提示已找到
-else 归属不明或控件失效
-    G-->>U: 说明卡点，保留原目标
+G->>P: 读取 Frame 1 的属性栏
+P-->>G: 返回对象与可见区
+G->>M: 请求定位导出入口
+M-->>G: 返回控件候选及所属区域
+G->>P: 必要时滚动，复查归属
+P-->>G: 返回最新控件证据
+alt 确认是 Frame 1 的导出入口
+  G-)U: 高亮导出加号，提示已找到
+else 归属不清或控件失效
+  G-)U: 说明卡点，保留目标
 end
