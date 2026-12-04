@@ -4,6 +4,8 @@
 
 [下载十张分析图的 draw.io 文件](WebGuideAI-分析模型.drawio)。打开 draw.io 的「文件 → 打开来源 → 设备」，即可直接拖动图形、调整连线路径和编辑文字。文件里的前三个页面按投屏顺序排列。[draw.io 网页版](https://app.diagrams.net/)
 
+两张类图使用 draw.io 自带的 UML 2.5 类图形和关系线。新增类时，在左侧「更多图形 → 软件 → UML 2.5」选择类图形。类的属性和操作可逐行编辑，关系说明和多重性可在连线上编辑。[draw.io 类图说明](https://www.drawio.com/docs/diagram-types/uml/class-diagrams/)
+
 | 图 | 用途 | 图与源码 |
 | --- | --- | --- |
 | 用例图 | 查看使用引导、管理经验的参与者和 20 个功能用例 | [预览](WebGuideAI-用例图.svg) · [PlantUML 源码](WebGuideAI-用例图.puml) |
