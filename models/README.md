@@ -7,16 +7,16 @@
 | 图 | 用途 | 图与源码 |
 | --- | --- | --- |
 | 用例图 | 查看使用引导、管理经验的参与者和 20 个功能用例 | [预览](WebGuideAI-用例图.svg) · [PlantUML 源码](WebGuideAI-用例图.puml) |
-| 引导类图 | 解释任务、页面证据、模型判断和完成条件怎样关联 | [预览](rendered/class-navigation.svg) · [Mermaid 源码](class-navigation.mmd) |
-| 经验类图 | 解释试用同意、候选修订、对照验证和发布之间的关系 | [预览](rendered/class-experience.svg) · [Mermaid 源码](class-experience.mmd) |
+| 网页导航 UML 分析类图 | 解释任务、页面证据、模型判断和完成条件怎样关联 | [预览](rendered/class-navigation.svg) · [Mermaid 源码](class-navigation.mmd) |
+| 经验管理 UML 分析类图 | 解释试用同意、候选修订、对照验证和发布之间的关系 | [预览](rendered/class-experience.svg) · [Mermaid 源码](class-experience.mmd) |
 | 引导会话状态图 | 核对超时、暂停、继续、澄清和停止的出路 | [预览](rendered/state-guide-session.svg) · [Mermaid 源码](state-guide-session.mmd) |
 | 终点条件状态图 | 核对证据失效、用户确认和完成的条件 | [预览](rendered/state-completion-condition.svg) · [Mermaid 源码](state-completion-condition.mmd) |
 | NAV-UC06 找到指定入口 | Figma 选中图层，核对实际入口后高亮 | [顺序图](rendered/sequence-uc06.svg) · [源码](sequence-uc06.mmd) · [活动图](rendered/activity-uc06.svg) · [源码](activity-uc06.mmd) |
 | NAV-UC07 进入指定界面 | 打开 GitHub PR 后核对详情编号而非列表标题 | [顺序图](rendered/sequence-uc07.svg) · [源码](sequence-uc07.mmd) · [活动图](rendered/activity-uc07.svg) · [源码](activity-uc07.mmd) |
 | NAV-UC11 暂停后继续原目标 | 模型请求失败，重试仍失败后暂停，继续时重读当前页 | [顺序图](rendered/sequence-uc11.svg) · [源码](sequence-uc11.mmd) · [活动图](rendered/activity-uc11.svg) · [源码](activity-uc11.mmd) |
 
-多重性示例。一个用户先后可以启动多个引导会话。一个会话同一时刻关联一个当前任务文档，跳转后更新该绑定。一个会话含若干轮次，一轮可多次补看。模型判断可能只要求补看或澄清，因此一次判断最多产生一条引导提示。
+类框由类名、属性、操作三栏组成。关联两端的数字表示多重性，实心菱形放在组成关系的整体一端，虚线开放箭头指向所依赖的类。比如引导会话端标 `1`、引导轮次端标 `0..*`，表示每轮归属于一个会话，一个会话可以包含零轮到多轮。
 
-图中类描述业务对象的职责，名称可直接用来对照需求。模型所需的字段、具体接口和函数位置留给设计阶段。十张分析图用 `.drawio` 调整排版，同名 `.mmd` 记录类关系、消息和状态转换，便于核对内容变更。功能用例图的结构记录在 `.puml`。
+图中类描述业务职责，属性和操作保留在分析层。具体类型、接口参数和函数位置留给设计阶段。十张分析图用 `.drawio` 调整排版，同名 `.mmd` 记录类关系、消息和状态转换，便于核对内容变更。功能用例图的结构记录在 `.puml`。
 
 更新分析图布局后，在 draw.io 选中对应页面，通过「文件 → 导出为 → SVG」覆盖 `rendered/` 下的同名图。选择浅色、保留页面尺寸。涉及类关系、消息或状态时，同步更新 `.mmd` 和相关追溯条目，通过 PR 一起提交。

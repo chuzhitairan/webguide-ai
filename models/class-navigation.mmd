@@ -1,7 +1,8 @@
 classDiagram
 direction TB
 class Operator["操作用户"] {
-  提出或修改目标()
+  提出目标()
+  修改目标()
 }
 class ModelConfig["模型配置"] {
   模型服务
@@ -19,7 +20,8 @@ class GuideGoal["引导目标"] {
 }
 class GuideSession["引导会话"] {
   当前阶段
-  暂停或继续()
+  暂停()
+  继续()
 }
 class PageBinding["标签页绑定"] {
   当前任务标签
@@ -51,7 +53,8 @@ class ModelDecision["模型判断"] {
 class GuideCue["引导提示"] {
   目标控件
   下一步文字
-  展示或撤下()
+  展示()
+  撤下()
 }
 class CompletionCondition["终点条件"] {
   要核对的结果
@@ -80,8 +83,8 @@ GuideRound "1" *-- "1..*" PageObservation : 首读与复查
 PageObservation "1" *-- "0..*" PageEvidence : 提供
 GuideRound "1" *-- "0..*" PageRead : 按需补看
 GuideRound "1" *-- "0..*" ModelDecision : 获取判断
-GuideRound --> ModelConfig : 调用所选服务
-GuideRound --> ExperienceHint : 可选参考
+GuideRound ..> ModelConfig : 使用配置
+GuideRound ..> ExperienceHint : 可选参考
 ModelDecision "1" --> "0..1" GuideCue : 提议下一步
 GuideCue --> PageEvidence : 指向当前控件
 CompletionCondition "1" *-- "0..*" CompletionProof : 保留当前依据
