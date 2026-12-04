@@ -1,26 +1,29 @@
 stateDiagram-v2
-direction TB
-state "观察页面与判断" as Reading
-state "等待操作、回答或确认" as Waiting
-state "暂停并保留目标" as Paused
-state "核对终点" as Verify
+direction LR
+state "会话进行中" as Live
+state Live {
+  state "观察页面与判断" as Observe
+  state "等待用户操作或回答" as Wait
+  state "核对终点条件" as Verify
+  state "暂停并保留目标" as Pause
+  [*] --> Observe
+  Observe --> Wait : 产生指引或问题
+  Wait --> Observe : 用户操作或回答
+  Observe --> Verify : 形成候选结果
+  Verify --> Observe : [证据不足或失效]
+  Verify --> Wait : [需要用户确认]
+  Observe --> Pause : 请求失败 [无法继续]
+  Wait --> Pause : 用户暂停或切到无关页
+  Pause --> Observe : 继续引导 / 重读任务页
+}
 state "任务完成" as Done
-state "清除旧引导" as Stopped
-
-[*] --> Reading : 用户开始
-Reading --> Waiting : 给出当前指引或提问
-Waiting --> Reading : 用户操作或提交回答
-Reading --> Verify : 有候选结果
-Verify --> Waiting : 还需用户确认
-Verify --> Reading : 证据不足或已失效
-Verify --> Done : 全部终点已核对
-Reading --> Paused : 请求失败且无法继续
-Waiting --> Paused : 用户暂停或切到无关页
-Paused --> Reading : 返回原页或继续 / 重读
-Paused --> Stopped : 用户停止
+state "清除旧引导" as Stop
+[*] --> Live
+Verify --> Done : [全部终点已核对]
+Live --> Stop : 停止或替换目标
 Done --> [*]
-Stopped --> [*]
-note right of Paused
-    请求失败后，若有预算则先重试一次。
-    用户也可在进行中停止，或以新目标替换。
+Stop --> [*] : / 清除恢复入口
+note right of Live
+  请求超时且还有预算时，扩展先自动重试一次。
+  改用新目标时，结束旧会话，再创建新会话。
 end note

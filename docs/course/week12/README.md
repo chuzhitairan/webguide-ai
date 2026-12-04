@@ -4,11 +4,11 @@
 
 | 顺序 | 投屏内容 | 讲清楚什么 |
 | --- | --- | --- |
-| 1 | [网页导航 UML 分析类图](../../../models/rendered/class-navigation.svg) | 从会话的属性和操作讲起，再沿组成关系看一次任务如何包含多轮观察与判断。 |
+| 1 | [网页导航 UML 类图 · 投屏](../../../models/rendered/class-navigation-core.svg) | 沿着 8 个核心类讲清目标怎样保留、网页怎样重读、结果怎样核对。 |
 | 2 | [引导会话状态图](../../../models/rendered/state-guide-session.svg) | 超时可重试，仍失败可暂停。继续时带着原目标重读当前页。 |
 | 3 | [进入指定 PR 详情的顺序图](../../../models/rendered/sequence-uc07.svg) | NAV-UC07 的成功条件是详情编号和同区内容匹配。用户亲自点击链接。 |
 
-[模型总览与文本源码](../../../models/README.md) · [draw.io 可编辑文件](../../../models/WebGuideAI-分析模型.drawio) · [25 张类职责卡](../../../models/CRC职责卡.md) · [23 条需求的追溯矩阵](追溯矩阵-v1.md) · [互查记录页](互查记录.md)
+[模型总览与文本源码](../../../models/README.md) · [完整类图](../../../models/rendered/class-navigation.svg) · [SRS v1.0 用例图](../../../models/WebGuideAI-用例图.svg) · [draw.io 可编辑文件](../../../models/WebGuideAI-分析模型.drawio) · [25 张类职责卡](../../../models/CRC职责卡.md) · [23 条需求的追溯矩阵](追溯矩阵-v1.md) · [互查记录页](互查记录.md)
 
 ## 开场核对
 

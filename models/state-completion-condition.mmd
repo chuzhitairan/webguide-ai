@@ -1,17 +1,23 @@
 stateDiagram-v2
-direction TB
-state "待核对" as Pending
-state "核对当前证据" as Verify
-state "已核对" as Verified
-state "等待用户确认" as Ask
-state "用户已确认" as Confirmed
-[*] --> Pending : 从目标提炼条件
-Pending --> Verify : 发现候选证据
-Verify --> Pending : 错页、对象不符或依据失效
-Verify --> Verified : 网页证据通过
-Pending --> Ask : 网页外结果待确认
-Ask --> Confirmed : 用户确认
-Verified --> Pending : 会话未结束且证据失效
+direction LR
+state "终点核对期间" as Live
+state Live {
+  state "待核对" as Pending
+  state "核对当前网页证据" as Check
+  state "已核对" as Verified
+  state "等待用户确认" as Ask
+  state "用户已确认" as Confirmed
+  [*] --> Pending
+  Pending --> Check : 发现候选证据
+  Check --> Pending : [错页或依据失效]
+  Check --> Verified : [证据通过]
+  Verified --> Pending : 页面变化 [当前证据已失效]
+  Pending --> Ask : [网页无法核对]
+  Ask --> Confirmed : 用户确认
+}
+state "终点与确认等待已撤销" as Cancelled
+[*] --> Live
 Verified --> [*] : 会话收尾
 Confirmed --> [*] : 会话收尾
-note right of Pending : 任务停止或被替换时，本任务终点一并撤销。
+Live --> Cancelled : 任务停止或替换
+Cancelled --> [*]

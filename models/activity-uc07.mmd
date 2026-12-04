@@ -1,10 +1,23 @@
 flowchart TB
-  A([开始：带我打开指定 PR]) --> B[观察当前页]
-  B --> C{已在匹配的详情页？}
-  C -- 是 --> D[核对详情标识和同区内容]
-  D --> E([显示已到达])
-  C -- 否 --> F{当前能定位对应条目？}
-  F -- 可以 --> G[高亮链接，由用户点击]
-  G --> B
-  F -- 不能 --> H[说明权限或证据卡点]
-  H --> I[保留目标，等待用户处理]
+  Start(("开始"))
+  ObserveEntry{"合并"}
+  Observe["读取当前页的编号和主体内容"]
+  Valid{"详情证据<br/>与目标一致？"}
+  CanLocate{"能定位<br/>对应 PR 链接？"}
+  ShowLink["高亮链接"]
+  WaitClick["用户打开对应链接"]
+  Arrived["提示已到达"]
+  Block["说明卡点并保留目标"]
+  Complete(("结束"))
+  RoundEnds(("结束"))
+  Start --> ObserveEntry
+  ObserveEntry --> Observe
+  Observe --> Valid
+  Valid -->|"[当前证据不匹配]"| CanLocate
+  CanLocate -->|"[可以定位]"| ShowLink
+  ShowLink --> WaitClick
+  WaitClick --> ObserveEntry
+  Valid -->|"[详情证据匹配]"| Arrived
+  CanLocate -->|"[无法定位]"| Block
+  Arrived --> Complete
+  Block --> RoundEnds
