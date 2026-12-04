@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
+import { historyConsentKey } from '../src/guide/guide-history.js';
 
 type SidePanel = typeof browser.sidePanel & {
   close?: (options: { windowId: number }) => Promise<void>;
@@ -247,6 +248,13 @@ export default defineBackground(() => {
   });
 
   sidePanel.onClosed?.addListener(({ windowId }) => controllers.get(windowId)?.setCompact(true));
+  browser.storage.local.onChanged.addListener(changes => {
+    if (historyConsentKey in changes) {
+      for (const controller of controllers.values()) {
+        void controller.setHistoryConsent(changes[historyConsentKey]?.newValue).catch(() => {});
+      }
+    }
+  });
   // 卡片跟随窗口的当前标签。引导是否接到该标签由 browser-link 单独判断。
   browser.tabs.onActivated.addListener(({ windowId, tabId }) => { void followDock(windowId, tabId).catch(() => {}); });
   browser.tabs.onUpdated.addListener((tabId, change, tab) => {

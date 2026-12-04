@@ -12,10 +12,12 @@ import { createGuideSession, guideRequestLimit } from './session.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { describeModelStep, sendTrial, trialConsentKey } from './trial-client.js';
 import type { HighlightDiagnostic, Interruption, RequestDiagnostic } from './diagnostics.js';
+import { addHistoryStep, historyConsentKey, saveGuideHistory } from './guide-history.js';
+import type { HistoryDraft, HistoryResult, HistoryStep } from './guide-history.js';
 
 type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
 type Checkpoint = { goal: string; used: number; progress?: GuideProgress; trial?: TrialSummary & Partial<TrialRun>;
-  finished?: GuideStatus; tabId?: number; allowOpenPage?: boolean; settings?: ModelSettings };
+  finished?: GuideStatus; tabId?: number; allowOpenPage?: boolean; settings?: ModelSettings; history?: HistoryDraft };
 
 // 每个窗口只有一个引导。卡片和悬浮球共用这一份状态。
 export function createGuideController(windowId: number, publish: (state: GuideViewState) => void, onConnected: (tabId: number) => void) {
@@ -30,6 +32,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   let action = 0;
   let mayOpenPage = true;
   let recording = false;
+  let historyConsent: string | undefined;
 
   function visibleTrial() {
     if (!trial) return;
@@ -48,12 +51,14 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       ? { kind: view.status.kind, text: view.status.text, active: view.active, pausedByUser: view.pausedByUser } : undefined);
   }
 
-  const ready = Promise.all([browser.storage.session.get(key), browser.storage.local.get(trialConsentKey)])
+  const ready = Promise.all([browser.storage.session.get(key), browser.storage.local.get([trialConsentKey, historyConsentKey])])
     .then(async ([values, preferences]) => {
       recording = preferences[trialConsentKey] === true;
+      historyConsent = preferences[historyConsentKey] as string | undefined;
       const previous = values[key] as Checkpoint | undefined;
       if (!previous?.goal) return;
-      draft = previous.finished ? undefined : previous;
+      draft = previous.finished ? undefined : { ...previous,
+        history: previous.history?.consent === historyConsent ? previous.history : undefined };
       if (previous.trial) trial = { ...previous.trial, id: previous.trial.id ?? crypto.randomUUID(),
         revision: previous.trial.revision ?? 0, startedAt: previous.trial.startedAt ?? Date.now(),
         events: previous.trial.events ?? [], guideStage: previous.finished ? previous.trial.guideStage : 'paused' };
@@ -120,10 +125,34 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     } catch { /* 保存试用记录无需阻塞引导。 */ }
   }
 
+  function rememberHistoryStep(step: HistoryStep) {
+    if (!draft?.history) return;
+    const history = addHistoryStep(draft.history, step);
+    if (history === draft.history) return;
+    draft = { ...draft, history };
+    void save(draft).catch(() => {});
+  }
+
+  function finishHistory(result: HistoryResult) {
+    if (!draft?.history) return;
+    const { goal, history } = draft;
+    // 每次任务只写一次持久历史。暂停和后台恢复仍使用原来的临时草稿。
+    draft = { ...draft, history: undefined };
+    void saveGuideHistory(history, goal, result).catch(() => {
+      update({ historyNotice: '无法保存本机引导历史。' });
+    });
+  }
+
+  function finishUnverifiedHistory(text: string) {
+    const reason = view.status.kind === 'paused' && !view.pausedByUser ? view.status.text : text;
+    finishHistory({ sources: [], text: reason });
+  }
+
   function stop() {
     const used = draft?.used ?? 0;
     action++;
     detach('user-stop');
+    finishUnverifiedHistory('已停止引导。');
     draft = undefined;
     changeTrial({ guideStage: 'stopped' }, { kind: 'stage', detail: '用户停止引导' });
     const status: GuideStatus = { kind: 'waiting', text: '已停止引导。' };
@@ -187,6 +216,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       update({ status: { kind: 'waiting', text: error instanceof Error ? error.message : '请检查模型设置。' } });
       return;
     }
+    if (!resume) finishUnverifiedHistory('已开始另一条引导。');
     const task = ++action;
     detach('task-replaced');
     const used = resume && draft && draft.used < guideRequestLimit ? draft.used : 0;
@@ -204,18 +234,23 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     function logHighlight(event: HighlightDiagnostic, site: string, call: number) {
       log('highlight', JSON.stringify({ call, site, ...event }));
     }
-    draft = { goal, used, progress, trial, allowOpenPage, settings };
+    let history = draft?.history;
+    if (!resume) history = historyConsent ? { id: crypto.randomUUID(), consent: historyConsent, steps: [] } : undefined;
+    draft = { goal, used, progress, trial, allowOpenPage, settings, history };
     mayOpenPage = allowOpenPage;
-    update({ goal, active: true, pausedByUser: false, returnTabId: undefined, trial: visibleTrial(), trialNotice: '',
+    update({ goal, active: true, pausedByUser: false, returnTabId: undefined, trial: visibleTrial(), trialNotice: '', historyNotice: '',
       status: { kind: 'reading', text: '正在连接当前标签页…' } });
 
     let finished = false;
     function report(next: GuideStatus) {
       if (action !== task || finished || view.pausedByUser) return;
       changeTrial({ guideStage: next.kind }, { kind: 'stage', detail: next.kind === 'confirm' ? `${next.text} ${next.result}` : next.text });
+      if (next.kind === 'guiding') rememberHistoryStep({ kind: 'guidance', text: next.text });
+      if (next.kind === 'confirm' && next.source === 'point') rememberHistoryStep({ kind: 'guidance', text: next.result });
       update({ status: next, active: next.kind !== 'complete' });
       if (next.kind === 'complete') {
         finished = true;
+        finishHistory({ sources: next.sources, text: next.text });
         void save({ goal: goal!, used: draft?.used ?? used, trial, finished: next }).catch(() => {});
         draft = undefined;
         finishTimer = setTimeout(() => detach('task-complete'), view.compact ? 8_000 : 4_200);
@@ -266,6 +301,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
           if (action !== task || !draft) return;
           const click = next.recentClick;
           const lastClick = draft.progress?.recentClick;
+          if (click && click !== lastClick) rememberHistoryStep({ kind: 'click', text: click.label || click.role });
           if (click && (lastClick?.site !== click.site || lastClick.role !== click.role || lastClick.label !== click.label)) {
             changeTrial({}, { kind: 'click', detail: `${click.site} · ${click.role} · ${click.label}` });
           }
@@ -300,7 +336,21 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     setCompact,
     taskOnAnotherTab: () => view.returnTabId !== undefined,
     async checkSavedTaskTab() { await ready; await syncSavedTaskTab(); },
-    dispose() { action++; detach('window-closed'); void save().catch(() => {}); },
+    async setHistoryConsent(consent: unknown) {
+      await ready;
+      historyConsent = typeof consent === 'string' ? consent : undefined;
+      if (draft?.history && draft.history.consent !== historyConsent) {
+        draft = { ...draft, history: undefined };
+        await save(draft);
+      }
+    },
+    dispose() {
+      action++;
+      detach('window-closed');
+      finishUnverifiedHistory('引导窗口已关闭。');
+      draft = undefined;
+      void save().catch(() => {});
+    },
     async control(command: GuideControl) {
       await ready;
       switch (command.kind) {

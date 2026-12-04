@@ -39,7 +39,7 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 button:disabled { opacity: .5; cursor: default; }
 :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid #237e63; outline-offset: 2px; }
 .actions { flex-wrap: wrap; }
-.settings, .trial-record { border-top: 1px solid var(--line); padding-top: 8px; }
+.settings, .trial-record, .guide-history { border-top: 1px solid var(--line); padding-top: 8px; }
 summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 details label { margin-top: 7px; }
 label.checkbox { display: flex; align-items: flex-start; }
@@ -57,6 +57,11 @@ label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 
 .trial-record form p { margin: 0; color: var(--muted); }
 .trial-record code { overflow-wrap: anywhere; }
 .trial-feedback { margin-top: 5px; }
+.guide-history { margin-top: 12px; overflow-wrap: anywhere; }
+.guide-history-list { list-style: none; padding: 0 4px; margin: 8px -4px 0; max-height: 16rem; overflow-y: auto; }
+.guide-history-list > li { padding: 7px 0; border-top: 1px solid var(--line); }
+.guide-history-list time { display: block; font-size: .85rem; font-weight: 400; margin-inline-start: 1em; }
+.guide-history-list ol { padding-inline-start: 1.5em; margin: 0 0 6px; }
 :is(.trial-consent, .quick-guide) { box-sizing: border-box; width: min(32rem, calc(100% - 24px)); color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: 13px; padding: 16px; box-shadow: 0 10px 40px #1d343029; }
 :is(.trial-consent, .quick-guide)::backdrop { background: #182e3273; }

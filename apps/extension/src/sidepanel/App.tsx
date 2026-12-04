@@ -6,6 +6,7 @@ import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSetting
 import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
 import { trialConsentKey } from '../guide/trial-client.js';
+import { GuideHistory } from './GuideHistory.js';
 import { QuickGuide } from './QuickGuide.js';
 import { TrialFeedback } from './TrialFeedback.js';
 import { TrialSettings } from './TrialSettings.js';
@@ -307,5 +308,6 @@ export function App({ dock = false }: { dock?: boolean }) {
     }} />
     {reportTrial ? <TrialFeedback id={reportTrial.id} summary={reportTrial} close={() => setReportTrial(undefined)} />
       : view.trial && (!dock || !showForm) && <button className="quiet trial-feedback" type="button" onClick={() => setReportTrial(view.trial)}>{trialConsent ? '补充结果或卡点' : '记录本次试用'}</button>}
+    <GuideHistory notice={view.historyNotice} />
   </main>;
 }

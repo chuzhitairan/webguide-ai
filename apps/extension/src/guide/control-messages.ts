@@ -28,6 +28,7 @@ export type GuideViewState = {
   returnTabId?: number;
   trial?: TrialSummary & { id: string };
   trialNotice: string;
+  historyNotice?: string;
 };
 
 export type GuideControl =
