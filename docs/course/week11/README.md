@@ -4,7 +4,7 @@
 
 2026-11-26 已登记故事并提交评审稿。[评审材料总览](https://github.com/chuzhitairan/webguide-ai/blob/400db9d/docs/course/week11/评审材料.md) · [SRS v0.3 草稿 PR #37](https://github.com/chuzhitairan/webguide-ai/pull/37) · [评审跟踪 Issue #36](https://github.com/chuzhitairan/webguide-ai/issues/36)
 
-2026-12-03 组长确认 SRS v1.0 作为组内需求基线。第 12 周建模材料从[课堂入口](../week12/README.md)进入，课堂意见仍记入 Issue #36。
+2026-12-03 组长确认 SRS v1.0 作为组内需求基线。[第 12 周分析建模成果](../week12/README.md)汇总模型和追溯矩阵，课堂意见仍记入 Issue #36。
 
 ## 课前与课堂检查
 
