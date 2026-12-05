@@ -10,7 +10,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 | 周次 | 教师检查内容与仓库入口 |
 | --- | --- |
-| **第 12 周 · 分析建模互查** | [课堂投屏入口、讲稿和互查表](docs/course/week12/README.md) · [类图、状态图、顺序图及源码](models/README.md) · [追溯矩阵 v1](docs/course/week12/追溯矩阵-v1.md) |
+| **第 12 周 · 分析建模** | [分析建模成果](docs/course/week12/README.md) · [类图、状态图、顺序图及源码](models/README.md) · [追溯矩阵 v1](docs/course/week12/追溯矩阵-v1.md) |
 | 第 11 周 · 需求评审 | [评审过程与历史材料](docs/course/week11/README.md) · [SRS v1.0 需求基线](docs/requirements/WebGuideAI-SRS-v1.0.md) · [23 条故事 Issue](https://github.com/chuzhitairan/webguide-ai/labels/story) |
 | 第 10 周 · 需求调研 | [调研报告](docs/course/week10/调研报告.md) · [14 条用户故事初稿](docs/course/week10/用户故事.md) · [课堂演示材料](docs/course/week10/presentation/README.md) |
 | 第 9 周 · 组队与立项 | [选题 Issue](https://github.com/chuzhitairan/webguide-ai/issues/1) · [调研计划](docs/course/week10/调研计划.md) · [仓库配置与提交](docs/course/week10/仓库配置与提交清单.md) |
