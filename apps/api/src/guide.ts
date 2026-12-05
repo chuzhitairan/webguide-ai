@@ -1,4 +1,4 @@
-import { acceptsRequirements, parseModelDecision } from './guide-protocol.js';
+import { acceptsRequirements, matchesEvidenceCheck, parseModelDecision, pointRoles } from './guide-protocol.js';
 import type { Decision, Evidence, EvidenceCheck, GuideRequest, ReadQuery } from './guide-protocol.js';
 import type { ExperienceCatalog, ExperienceEntry } from './experience.js';
 import type { VerifiedDestination } from './experience-catalog.js';
@@ -43,9 +43,11 @@ const instruction = [
   '只输出一个 JSON 对象，以下是允许的决定及示例：',
   '{"kind":"observe","queries":[{"type":"region","id":1,"includeOffscreen":true},{"type":"search","query":"导出","region":1},{"type":"inspect","id":2}]}',
   '补看必须是 1 到 3 项互不依赖的只读查询。search 的 region 可省略。finishOnly 为 true 时使用已有观察，给出指引、收尾、保持、追问、等待或卡点。',
+  '字号是实际显示效果时，在指引用户点选前对目标标题或正文补看 {"type":"inspect","id":2,"property":"fontSize"}。扩展会在复查时带回该节点字号 fontSize.currentPx，并在用户跟随高亮点击后同时给出 beforeActionPx。只比较同一节点的这两个值。',
+  'reads 中 scope 为 current-page 的关键词查询只匹配当前文档已渲染的线索，包含视口外的内容。empty 只支持说明本次在当前页面或指定区域未匹配。要判断站内搜索结果，依据用户实际提交后显示的结果页。',
   '从 reads 检查本轮已经补看过的位置和关键词。只在有具体缺项且有新的查询方向时继续补看。若已有候选但缺用户选择，用 ask。若没有可核对的入口，也没有具体的追问能够推进，用 blocked 说明当前卡点及重新尝试需要的线索。',
   '{"kind":"highlight","targetId":2,"scopeId":5,"instruction":"打开导出设置。"} 用于仍需用户操作的下一步。同名入口需补看，scopeId 引用实际包含目标且能与其他候选区分的区域或对象。唯一入口可省略 scopeId。',
-  '有具体可用控件及所属区域的证据时，用 highlight 或 point 引用它。即使 viewport:false，扩展也能尝试滚到它并核对。目标还未读到时，先用 search 或 includeOffscreen:true 补看。',
+  '有明确的可用控件及所属区域时，用 highlight 或 point 引用实际按钮或链接。viewport:false 时扩展也会尝试滚到它并核对。已读到名称完全吻合的屏外链接时直接引用其编号。仅在还未读到目标时用 search、includeOffscreen:true 或文字提示用户滚动。',
   '{"kind":"message","instruction":"在右侧属性栏向下滚动。","scrollRegion":7} 用于暂时无法定位的屏外目标；scrollRegion 是当前证据里可以滚动的区域编号。普通文字提示省略 scrollRegion。',
   '{"kind":"keep"} 已有有效的 previous 或足以收尾的 proofs 时使用。新证据未改变当前指引时维持原路。',
   '{"kind":"ask","instruction":"要打开导出入口，还是确认导出完成？"} 仅问一个会影响下一步的问题。',
@@ -91,6 +93,7 @@ const completionInstructions = [
   'ask 和 blocked 可以只输出 kind 和 instruction。其余决定中，requirements 为空时在同一回复列出 1 到 5 个独立的最终结果。每项写 start、result、source。首项 start 为 null；从第二项起，start 是它在 goal 中独一无二的原文开头，例如「把主题切换到深色」。程序从这些分界切出完整原话。一项可以跨多个分句。',
   '先从用户原话确定终点，再看当前页面。只要求指出按钮或菜单入口用 point。用户要求实际打开、进入或到达界面时用 arrival，哪怕目前只能看见入口。设置生效或出现业务结果用 page。网页之外需用户确认用 user。',
   '同一个「账户设置」链接，对「找到账户设置入口」可用 point；对「请带我打开账户设置」先用 highlight 指路，实际界面可核对后再按 arrival 收尾。补看时也保留这项条件。',
+  '用户要找具体的人物、条目或资料时，分类和搜索框只是可继续的入口。可以先用 highlight 引导到共同入口，再问能决定下一步的对象名称或关键词。问列表中有没有一个具名条目时，可用该条目的同名可用链接和所属区域证明已找到。',
   '只有结果各自需要核对时才拆开。例如「打开团队成员列表，只看管理员」是一项 page，核对筛选生效。「让我选一个工作区，停在它的设置页」是一项 arrival，核对设置界面和它显示的当前工作区。若还要求设置生效或下载到电脑，才分别核对独立结果。',
   'requirements 已有值时沿用，按从 0 开始的顺序引用。发现先前把明确要求到达的结果写成了 point，可改为 arrival，返回完整列表，其他条件保留已有 quote、result 和 source。reviewRequirements 为 true 时，还可合并相邻且描述同一结果的 page 条件，返回完整列表和按新顺序写的 proofs。各自验收的结果保留。',
   '如果当前控件正是用户要找的入口，直接用 kind: point 表示「指到这里就完成此项」，只报一次 targetId。用户通过 userAnswer 选定的入口同样适用。有同名入口时补看并给 scopeId；唯一入口省略 scopeId。只有一项时可以省略 index，多项时写这项 point 条件的下标。程序构造这项的核对依据。',
@@ -101,6 +104,7 @@ const completionInstructions = [
   'point 要证明的是被指的控件能让用户到达所需设置或操作。先从目标判断控件要做什么，再比较同区候选的具体动作名称、展开状态及关联对象。标题、区域名和同主题的展开控件只说明位置；当旁边另有明确执行所需动作的控件时，指向后者。动作归属不清时先补看，不凭同名收尾。',
   '找到的名称若无法确定所属对象，先用 search 比较视口内外的同名候选，通过 inspect 看所属区域。能确定入口时可用 point 指定屏外控件。',
   'page 要核对当前已生效的状态，例如已勾选、已选中或收起控件显示的当前值。若正文明确声明了当前对象或生效结果，在同一条证明里引用整句和其所属的目标界面标题或区域。选项、帮助文字和举例不能证明当前结果。',
+  '用字号变化证明变大或变小时，对同一标题或正文同时核对 label 和 {"id":2,"field":"fontSize","equals":"increased"}（变小用 decreased）。缺少操作前数值、字号相同或只打开了设置时，继续指路。要求指定档位时也要核对对应档位。',
 ].join('\n');
 
 const clickReviewInstruction = [
@@ -168,10 +172,11 @@ export function createModelGuide(config: ModelConfig, request: typeof fetch = fe
         + (allowPageLinks ? '\n' + openPageInstruction : '')
         + (onWebSources ? '\n' + nativeSearchInstruction : '')
         + (clickLabelMatches ? '\n' + clickReviewInstruction : '') + '\n' + clarificationInstruction;
+    const scopedReads = reads.map(read => read.query.type === 'search' ? { ...read, scope: 'current-page' } : read);
     const messages: GuideMessage[] = [
       { role: 'system', content: system },
       { role: 'user', content: JSON.stringify({ goal, userAnswer, finishOnly, requirements, reviewRequirements }) },
-      { role: 'user', content: JSON.stringify({ page, reads, previous, recentAction, recentClick, feedback,
+      { role: 'user', content: JSON.stringify({ page, reads: scopedReads, previous, recentAction, recentClick, feedback,
         ...(destinations.length ? { destinations: destinations.map(({ id, title, url, snippet }) => ({ id, title, url, snippet })) } : {}),
         experience: experience.map(({ goal, when, advice, check }) => ({ goal, when, advice, check })), clickLabelMatches }) },
     ];
@@ -221,6 +226,15 @@ export function createModelGuide(config: ModelConfig, request: typeof fetch = fe
   };
 }
 
+function pointTarget(candidate: Evidence, evidence: Map<number, Evidence>): Evidence | undefined {
+  if (pointRoles.has(candidate.role)) return candidate;
+  if (!candidate.label) return;
+  // 模型可能选到条目容器。只有其中唯一的同名控件可作为该条目的入口。
+  const controls = [...evidence.values()].filter(node => node.available && pointRoles.has(node.role)
+    && node.label === candidate.label && (node.region === candidate.id || node.object === candidate.id));
+  if (controls.length === 1) return controls[0];
+}
+
 // 旧提示提供语境，不授予旧编号任何权限。页面脚本在绘制前再次检查实际目标。
 export function validateDecision(value: unknown, input: GuideRequest,
   destinations: readonly VerifiedDestination[] = [], allowPageLinks = false): Decision | undefined {
@@ -239,6 +253,8 @@ export function validateDecision(value: unknown, input: GuideRequest,
   const proofs = (candidates ?? []).flatMap(proof => {
     const condition = active?.[proof.index];
     if (!condition || condition.source === 'user' || !proof.checks.every(check => known(check.id))) return [];
+    if (!proof.checks.every(check => check.field !== 'fontSize'
+      || (condition.source === 'page' && matchesEvidenceCheck(evidence.get(check.id)!, check)))) return [];
     if (condition.source === 'point') return proof.targetId !== undefined && known(proof.targetId) ? [proof] : [];
     return [{ index: proof.index, checks: proof.checks }];
   });
@@ -259,9 +275,12 @@ export function validateDecision(value: unknown, input: GuideRequest,
     const index = decision.index ?? (active?.length === 1 ? 0 : undefined);
     if (index === undefined) return;
     const condition = active?.[index];
-    const { targetId, scopeId } = decision;
-    const target = evidence.get(targetId);
-    if (condition?.source !== 'point' || !target || !known(scopeId)) return;
+    const candidate = evidence.get(decision.targetId);
+    if (condition?.source !== 'point' || !candidate || !known(decision.scopeId)) return;
+    const target = pointTarget(candidate, evidence);
+    if (!target) return;
+    const targetId = target.id;
+    const scopeId = decision.scopeId ?? (targetId !== candidate.id ? candidate.id : undefined);
 
     // 依据来自本轮观察。浏览器仍要复查可见性、可用性和同名控件的归属，再画最后一个蓝框。
     const checks: EvidenceCheck[] = [{ id: targetId, field: 'label', equals: target.label }];

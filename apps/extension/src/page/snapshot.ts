@@ -1,4 +1,6 @@
+import { pointRoles } from '../../../api/src/guide-protocol.js';
 import type { Evidence, Observation, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
+import type { createFontSizeMeasurements } from './font-size.js';
 import { isGuideUi } from '../guide/page-messages.js';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
 
@@ -193,8 +195,10 @@ function* descendants(root: Element | Document): Iterable<Element> {
   }
 }
 
-function priority(candidate: Candidate): number {
-  const { viewport, selected, role, label } = candidate.details;
+function priority(candidate: Candidate, keyword: string): number {
+  const { viewport, available, selected, role, label } = candidate.details;
+  // 精确匹配的可用入口优先，屏外的同名链接也排在标题和正文前面。
+  if (keyword && label.toLowerCase() === keyword && available && pointRoles.has(role)) return -1;
   if (!viewport) return 3;
   if (candidate.isRegion || selected || role === 'alert' || role === 'status') return 0;
   return label && role !== 'text' ? 1 : 2;
@@ -211,20 +215,23 @@ function matchesSearch(keyword: string): (label: string) => boolean {
 }
 
 // 从真实点击路径找最近的控件。跨页保留名称，不保留地址、表单输入或旧编号。
-export function describeClick(path: EventTarget[], document: Document): RecentClick | undefined {
+export function describeClick(path: EventTarget[], document: Document, highlighted?: Evidence): RecentClick | undefined {
+  function namedClick(role: string, name: string): RecentClick | undefined {
+    const label = name.replace(/https?:\/\/\S+/gi, '[地址]')
+      .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+/gu, '[邮箱]').slice(0, 120);
+    if (label) return { site: document.location.hostname, role, label };
+  }
   for (const target of path) {
     if (!(target instanceof Element)) continue;
     const role = semanticRole(target);
     if (!role || !clickRoles.has(role) || !isVisibleTarget(target, document) || !isEnabledTarget(target)) continue;
-    const label = controlLabel(target).replace(/https?:\/\/\S+/gi, '[地址]')
-      .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+/gu, '[邮箱]').slice(0, 120);
-    if (label) return { site: document.location.hostname, role, label };
-    return;
+    return namedClick(role, controlLabel(target));
   }
+  if (highlighted?.role === 'text') return namedClick(highlighted.role, highlighted.label);
 }
 
 // 实例归属一轮。首读与补看使用同一组编号，失效的编号不能指向后来复用的节点。
-export function createObservation(document: Document, focus?: Element): {
+export function createObservation(document: Document, focus?: Element, fontSizes?: ReturnType<typeof createFontSizeMeasurements>): {
   page(): Observation;
   read(query: ReadQuery): ReadResult;
   resolve(id: number): { element: Element; control: Element; evidence: Evidence } | undefined;
@@ -259,8 +266,9 @@ export function createObservation(document: Document, focus?: Element): {
   }
 
   function evidence(candidate: Candidate, id: number, { region, object }: Context): Evidence {
+    const fontSize = fontSizes?.evidence(candidate.element, candidate.details);
     return { id, ...candidate.details, ...(region === undefined ? {} : { region }),
-      ...(object === undefined ? {} : { object }) };
+      ...(object === undefined ? {} : { object }), ...(fontSize ? { fontSize } : {}) };
   }
 
   function remember(candidate: Candidate, { region, object } = contextFor(candidate.element)): Evidence {
@@ -337,7 +345,7 @@ export function createObservation(document: Document, focus?: Element): {
       if (includeOffscreen || viewport) matches.push(candidate);
       else truncated = true;
     }
-    matches.sort((first, second) => priority(first) - priority(second));
+    matches.sort((first, second) => priority(first, keyword) - priority(second, keyword));
     const selected = new Map<Element, Candidate>();
     const expanded = new Set<Element>();
     for (const candidate of matches.slice(0, limit)) {
@@ -355,7 +363,7 @@ export function createObservation(document: Document, focus?: Element): {
     return { heading, nodes, truncated: truncated || matches.length > limit || selected.size > limit };
   }
 
-  const focusCandidate = focus && describe(focus, document);
+  const focusCandidate = focus && describe(focus, document, true);
   const focusId = focusCandidate && remember(focusCandidate).id;
 
   return {
@@ -378,7 +386,17 @@ export function createObservation(document: Document, focus?: Element): {
       const { heading, nodes, truncated } = collect(document.body ?? document, pageLimit, false);
       const focused = focusId === undefined ? undefined : resolve(focusId)?.evidence;
       // 把上一步高亮的控件放到首读前面。仍使用本轮编号，并保持原有观察上限。
-      const ordered = focused?.viewport ? [focused, ...nodes.filter(node => node.id !== focused.id)] : nodes;
+      const first = new Map<number, Evidence>();
+      if (focused?.viewport) first.set(focused.id, focused);
+      // 带回已经补看的字号，免得用户每点击一次就需要等模型再请求一次测量。
+      for (const element of fontSizes?.elements() ?? []) {
+        const candidate = describe(element, document, true);
+        if (candidate?.details.viewport) {
+          const node = remember(candidate);
+          if (node.fontSize) first.set(node.id, node);
+        }
+      }
+      const ordered = [...first.values(), ...nodes.filter(node => !first.has(node.id))];
       return {
         title: compact(heading || document.title, 160), site: document.location.hostname,
         nodes: ordered.slice(0, pageLimit), truncated: truncated || ordered.length > pageLimit,
@@ -389,6 +407,11 @@ export function createObservation(document: Document, focus?: Element): {
       if (query.type === 'inspect') {
         const target = resolve(query.id);
         if (!target) return unavailable;
+        if (query.property === 'fontSize') {
+          const fontSize = fontSizes?.watch(target.element, target.evidence);
+          if (!fontSize) return unavailable;
+          target.evidence.fontSize = fontSize;
+        }
         const nodes = [target.evidence];
         const owner = bindings.get(query.id)?.object;
         const object = owner === undefined ? undefined : resolve(owner);

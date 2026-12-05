@@ -89,7 +89,7 @@ describe('模型请求', () => {
         { id: 5, role: 'text', label: '也可查看 Beta 7 的使用说明。', viewport: true, available: true },
       ] }],
     };
-    const payloads: { clickLabelMatches?: number[] }[] = [];
+    const payloads: { clickLabelMatches?: number[]; reads: unknown[] }[] = [];
     const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
       name: 'practice-model', key: 'test-only-model-key' }, async (_url, init) => {
       const { messages } = JSON.parse(String(init?.body));
@@ -101,6 +101,21 @@ describe('模型请求', () => {
     await decide({ ...request, requirements: [] }, controller.signal);
     await decide({ ...request, recentClick: { ...request.recentClick!, label: 'Gamma' } }, controller.signal);
     expect(payloads.map(payload => payload.clickLabelMatches)).toEqual([[1, 5], [1, 5], undefined]);
+    expect(payloads[0]?.reads).toEqual([{ ...request.reads[0], scope: 'current-page' }]);
+  });
+
+  it('条目内有多个同名入口时不替模型猜选哪一个', () => {
+    const goal = '找到松林步道';
+    const found = [
+      { id: 1, role: 'article', label: '松林步道', available: true, viewport: false },
+      { id: 2, role: 'link', label: '松林步道', available: true, viewport: false, region: 1 },
+      { id: 3, role: 'link', label: '松林步道', available: true, viewport: false, region: 1 },
+    ];
+    expect(guide.validateDecision({ kind: 'point', targetId: 1, requirements: [{ start: null, result: goal, source: 'point' }] }, {
+      goal, page: { site: 'example.test', title: '推荐词条', nodes: [], truncated: true },
+      reads: [{ query: { type: 'search', query: '松林步道' }, nodes: found, status: 'ok', truncated: false }],
+      finishOnly: false, requirements: [],
+    })).toBeUndefined();
   });
 
   it.each([undefined, 'none'])('独立传递页面证据、取消信号和可选推理强度 (%s)', async reasoningEffort => {

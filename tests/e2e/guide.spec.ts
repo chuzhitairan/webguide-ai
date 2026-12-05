@@ -453,6 +453,98 @@ test('操作后优先复查首读范围外的单选控件', async ({ extension: 
   }
 });
 
+test('点击高亮的自定义控件后，用同一标题的实测字号核对结果', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/article';
+  const token = 'webguide-test-token-000000';
+  const goal = '把文章标题的字号调大';
+  const calls: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, token, async input => {
+    calls.push(input);
+    const nodes = [...input.reads.flatMap(read => read.nodes), ...input.page.nodes];
+    const title = nodes.find(node => node.role === 'heading' && node.label === 'Article title')!;
+    const requirements = [{ quote: goal, source: 'page', result: '文章标题字号已调大' }];
+    if (!title.fontSize) return { kind: 'observe', requirements,
+      queries: [{ type: 'inspect', id: title.id, property: 'fontSize' }] };
+    if (title.fontSize.currentPx > 36) return { kind: 'keep', proofs: [{ index: 0, checks: [
+      { id: title.id, field: 'label', equals: title.label }, { id: title.id, field: 'fontSize', equals: 'increased' },
+    ] }] };
+    const label = input.recentAction ? 'Large' : 'Text settings';
+    const control = nodes.find(node => node.label === label);
+    if (!control) return { kind: 'observe', queries: [{ type: 'search', query: label }] };
+    return { kind: 'highlight', targetId: control.id, instruction: label };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <style>
+        main { padding: 24px; }
+        #title { font-size: 36px; }
+        .custom { cursor: pointer; width: fit-content; padding: 8px; }
+      </style>
+      <main>
+        <h1 id="title">Article title</h1>
+        <h2 id="related">Related article</h2>
+        <div class="custom" id="inert">Pointer-only text</div>
+        <div class="custom" id="settings">Text settings</div>
+        <div hidden id="choices"><div class="custom" id="large">Large</div></div>
+      </main>
+      <script>
+        let selections = 0;
+        document.querySelector('main').addEventListener('click', event => {
+          if (event.target.id === 'settings') document.querySelector('#choices').hidden = false;
+          if (event.target.id !== 'large') return;
+          if (++selections === 1) document.querySelector('#related').style.fontSize = '44px';
+          else document.querySelector('#title').style.fontSize = '44px';
+        });
+      </script>` }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    const settings = site.locator('#settings');
+    const large = site.locator('#large');
+    await expect(settings).toHaveClass(/driver-active-element/);
+    expect(calls[0]?.page.nodes.every(node => node.fontSize === undefined)).toBe(true);
+    expect(calls[1]?.reads[0]?.nodes[0]?.fontSize).toEqual({ currentPx: 36 });
+
+    // 点击别处的手形文字不打断正在展示的指引。
+    const beforeClick = calls.length;
+    await site.locator('#inert').click();
+    await site.waitForTimeout(400);
+    expect(calls).toHaveLength(beforeClick);
+    await settings.click();
+    await expect(large).toHaveClass(/driver-active-element/);
+    expect(calls[beforeClick]).toMatchObject({ recentAction: 'Text settings', recentClick: { role: 'text', label: 'Text settings' } });
+    expect(calls[beforeClick]?.page.nodes).toContainEqual(expect.objectContaining({
+      label: 'Article title', fontSize: { beforeActionPx: 36, currentPx: 36 },
+    }));
+
+    // 第一次点击只改了另一个标题。必须等用户的目标标题变大才收尾。
+    const beforeSelection = calls.length;
+    await large.click();
+    await expect.poll(() => calls.length).toBeGreaterThan(beforeSelection);
+    await expect(large).toHaveClass(/driver-active-element/);
+    await expect(site.locator('#related')).toHaveCSS('font-size', '44px');
+    expect(calls[beforeSelection]?.page.nodes).toContainEqual(expect.objectContaining({
+      label: 'Article title', fontSize: { beforeActionPx: 36, currentPx: 36 },
+    }));
+
+    await large.click();
+    await expect(panel.getByRole('status')).toHaveText('已完成。文章标题字号已调大。');
+    await expect(site.locator('#title')).toHaveCSS('font-size', '44px');
+    expect(calls.at(-1)?.page.nodes).toContainEqual(expect.objectContaining({
+      label: 'Article title', fontSize: { beforeActionPx: 36, currentPx: 44 },
+    }));
+    await expect(site.locator('.webguide-popover')).toHaveCount(0);
+  } finally {
+    await closeMock();
+  }
+});
+
 test('文字提示之后滚动面板，即使没有区域编号也会重新观察', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/scroll-settings';
   const token = 'webguide-test-token-000000';
@@ -1275,6 +1367,98 @@ test('模型判断期间页面换了链接地址时，先重读并保留原页',
     await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect(panel.getByRole('status')).toHaveText('入口有变化，请核对后继续。');
     await expect(site).toHaveURL(initial);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('在网页搜索框打字时保留高亮，按回车实际提交后才推进', async ({ extension: { panel } }) => {
+  const url = 'https://workspace.example/catalog-search';
+  const key = 'webguide-test-token-000000';
+  const goal = '带我打开搜索结果页';
+  const calls: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, key, async input => {
+    calls.push(input);
+    const heading = input.page.nodes.find(node => node.label === '搜索结果');
+    const result = input.page.nodes.find(node => node.label === '共 1 条匹配记录');
+    if (!heading || !result) {
+      const searchBox = input.page.nodes.find(node => node.role === 'searchbox')!;
+      return { kind: 'highlight', targetId: searchBox.id, instruction: '输入关键词，然后按回车提交。',
+        requirements: [{ quote: goal, result: '已进入搜索结果页', source: 'arrival' }] };
+    }
+    return { kind: 'keep', proofs: [{ index: 0, checks: [heading, result]
+      .map(node => ({ id: node.id, field: 'label', equals: node.label })) }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+      <main><h1>词条索引</h1><form><label>搜词条 <input type="search" required></label></form></main>
+      <script>
+        document.querySelector('form').addEventListener('submit', event => {
+          event.preventDefault();
+          document.querySelector('main').innerHTML = '<h1>搜索结果</h1><p>共 1 条匹配记录</p>';
+        });
+      </script>` }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(key);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    const field = site.getByRole('searchbox');
+    await expect(field).toHaveClass(/driver-active-element/);
+
+    // 模拟慢一些的连续输入，跨过页面操作的合并窗口。
+    await field.click();
+    await field.press('Enter');
+    await field.pressSequentially('Atlas', { delay: 250 });
+    expect(calls).toHaveLength(1);
+    await expect(field).toHaveClass(/driver-active-element/);
+    await field.press('Enter');
+
+    await expect(panel.getByRole('status')).toHaveText('已完成。已进入搜索结果页。');
+    expect(calls).toHaveLength(2);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('屏外条目的终点可从同名容器定位实际链接，直接滚动并高亮', async ({ extension: { panel } }) => {
+  const url = 'https://workspace.example/recommended-entries';
+  const key = 'webguide-test-token-000000';
+  const goal = '推荐词条里有没有松林步道？';
+  const calls: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, key, async input => {
+    calls.push(input);
+    if (!input.reads.length) return { kind: 'observe', queries: [{ type: 'search', query: '松林步道' }] };
+    const entry = input.reads[0]!.nodes.find(node => node.role === 'article' && node.label === '松林步道')!;
+    return { kind: 'point', targetId: entry.id,
+      requirements: [{ start: null, result: '推荐词条里有松林步道', source: 'point' }] };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+      <main><section aria-label="推荐词条" id="entries" style="height: 180px; overflow: auto">
+        <h2>推荐词条</h2><div style="height: 400px"></div>
+        <article aria-label="松林步道"><h3><a href="/atlas">松林步道</a></h3><p>一处徒步线路。</p></article>
+      </section></main>` }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    const target = site.getByRole('link', { name: '松林步道' });
+    await expect(target).not.toBeInViewport();
+
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(key);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    await expect(target).toBeInViewport();
+    await expect(target).toHaveClass(/driver-active-element/);
+    await expect(panel.getByRole('status')).toHaveText('已完成。推荐词条里有松林步道。');
+    expect(await site.locator('#entries').evaluate(section => section.scrollTop)).toBeGreaterThan(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.reads[0]?.nodes[0]).toMatchObject({ role: 'link', label: '松林步道', viewport: false });
   } finally {
     await closeMock();
   }

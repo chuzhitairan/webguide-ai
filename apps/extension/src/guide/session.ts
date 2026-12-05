@@ -51,7 +51,7 @@ function queryKey(query: ReadQuery) {
   switch (query.type) {
     case 'search': return JSON.stringify([query.type, query.region, query.query.trim().replace(/\s+/g, ' ').toLowerCase()]);
     case 'region': return JSON.stringify([query.type, query.id, Boolean(query.includeOffscreen)]);
-    case 'inspect': return JSON.stringify([query.type, query.id]);
+    case 'inspect': return JSON.stringify([query.type, query.id, query.property]);
   }
 }
 
