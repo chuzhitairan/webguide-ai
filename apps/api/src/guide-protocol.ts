@@ -13,7 +13,12 @@ export interface Evidence {
   checked?: boolean;
   canScrollUp?: boolean;
   canScrollDown?: boolean;
+  fontSize?: { currentPx: number; beforeActionPx?: number };
 }
+
+// 指到入口时需要一个可操作控件。标题和容器仍可用来证明它属于哪里。
+export const pointRoles: ReadonlySet<string> = new Set(['button', 'link', 'row', 'gridcell', 'treeitem', 'option', 'tab', 'menuitem',
+  'menuitemcheckbox', 'menuitemradio', 'checkbox', 'radio', 'switch', 'textbox', 'combobox', 'searchbox']);
 
 export interface Observation {
   title: string;
@@ -25,7 +30,7 @@ export interface Observation {
 export type ReadQuery =
   | { type: 'region'; id: number; includeOffscreen?: boolean }
   | { type: 'search'; query: string; region?: number }
-  | { type: 'inspect'; id: number };
+  | { type: 'inspect'; id: number; property?: 'fontSize' };
 
 export interface ReadResult {
   query: ReadQuery;
@@ -36,8 +41,17 @@ export interface ReadResult {
 
 export interface EvidenceCheck {
   id: number;
-  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport';
+  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport' | 'fontSize';
   equals: string | boolean;
+}
+
+export function matchesEvidenceCheck(evidence: Evidence, check: EvidenceCheck): boolean {
+  if (check.field !== 'fontSize') return evidence[check.field] === check.equals;
+  const size = evidence.fontSize;
+  if (size?.beforeActionPx === undefined) return false;
+  if (check.equals === 'increased') return size.currentPx > size.beforeActionPx;
+  if (check.equals === 'decreased') return size.currentPx < size.beforeActionPx;
+  return false;
 }
 
 export interface Requirement {
@@ -117,7 +131,8 @@ function isReadQuery(value: unknown): value is ReadQuery {
       return hasOnlyKeys(value, ['type', 'query', 'region']) && isText(value.query, 120, false)
         && (value.region === undefined || isId(value.region));
     case 'inspect':
-      return hasOnlyKeys(value, ['type', 'id']) && isId(value.id);
+      return hasOnlyKeys(value, ['type', 'id', 'property']) && isId(value.id)
+        && (value.property === undefined || value.property === 'fontSize');
     default:
       return false;
   }
@@ -129,6 +144,8 @@ function parseCheck(value: unknown): EvidenceCheck | undefined {
   switch (field) {
     case 'label':
       return isText(equals, 240) ? { id, field, equals } : undefined;
+    case 'fontSize':
+      return equals === 'increased' || equals === 'decreased' ? { id, field, equals } : undefined;
     case 'selected':
     case 'checked':
     case 'expanded':
@@ -313,13 +330,20 @@ export function parseModelDecision(value: unknown, goal: string): ModelDecision 
 
 const optionalStates = ['expanded', 'selected', 'checked', 'canScrollUp', 'canScrollDown'] as const;
 
+function isFontSize(value: unknown): boolean {
+  const isPixels = (size: unknown) => typeof size === 'number' && Number.isFinite(size) && size >= 0;
+  return isRecord(value) && hasOnlyKeys(value, ['currentPx', 'beforeActionPx']) && isPixels(value.currentPx)
+    && (value.beforeActionPx === undefined || isPixels(value.beforeActionPx));
+}
+
 function isEvidence(value: unknown): value is Evidence {
   return isRecord(value)
-    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', ...optionalStates])
+    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', 'fontSize', ...optionalStates])
     && isId(value.id) && isText(value.role, 64, false) && isText(value.label, 240)
     && typeof value.viewport === 'boolean' && typeof value.available === 'boolean'
     && (value.region === undefined || isId(value.region))
     && (value.object === undefined || isId(value.object))
+    && (value.fontSize === undefined || isFontSize(value.fontSize))
     && optionalStates.every(key => value[key] === undefined || typeof value[key] === 'boolean');
 }
 

@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { createObservation, describeClick } from '../src/page/snapshot.js';
+import { createFontSizeMeasurements } from '../src/page/font-size.js';
 import { clipsOverflow, fitsClientRange, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
 import { createRenderer } from '../src/page/renderer.js';
@@ -8,6 +9,7 @@ import { createCompactGuide } from '../src/page/compact-guide.js';
 import { dockClose, expandGuide } from '../src/guide/control-messages.js';
 import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
+import { matchesEvidenceCheck, pointRoles } from '../../api/src/guide-protocol.js';
 import type { Evidence, Observation, RecentClick } from '../../api/src/guide-protocol.js';
 import type { PageProof } from '../src/guide/session.js';
 import type { HighlightOutcome } from '../src/guide/diagnostics.js';
@@ -16,8 +18,6 @@ type Port = ReturnType<typeof browser.runtime.connect>;
 type PageTarget = NonNullable<ReturnType<ReturnType<typeof createObservation>['resolve']>>;
 type TargetCheck = { target: PageTarget; failure?: undefined } | { target?: undefined; failure: HighlightOutcome };
 
-const pointRoles = new Set(['button', 'link', 'row', 'gridcell', 'treeitem', 'option', 'tab', 'menuitem',
-  'menuitemcheckbox', 'menuitemradio', 'checkbox', 'radio', 'switch', 'textbox', 'combobox', 'searchbox']);
 const resultRoles = new Set(['status', 'dialog', 'alertdialog']);
 const arrivalRegions = new Set(['main', 'article', 'region', 'dialog', 'alertdialog', 'tabpanel', 'form']);
 const headerRegions = new Set(['banner', 'group']);
@@ -37,6 +37,7 @@ export default defineUnlistedScript(() => {
 
 function connect(port: Port): () => void {
   const renderer = createRenderer();
+  const fontSizes = createFontSizeMeasurements(window);
   let observation: ReturnType<typeof createObservation> | undefined;
   let generation = 0;
   let observed = -1;
@@ -98,6 +99,7 @@ function connect(port: Port): () => void {
     // 一次操作可能连续触发 click、input、change。撤掉高亮时先记下这一轮要复查的控件。
     if (event === 'boundary' || event === 'hidden') {
       actionTarget = undefined;
+      fontSizes.clear();
     } else if (currentTarget !== undefined) {
       actionTarget = currentTarget;
     }
@@ -111,7 +113,7 @@ function connect(port: Port): () => void {
     // 已有目标时，优先复核同区域和全局状态，略过附近无关的装饰或按钮。
     return JSON.stringify(nodes.filter(node => !target || node.id === target.id
       || (target.region !== undefined && node.region === target.region)
-      || node.selected || ['alert', 'dialog', 'status'].includes(node.role)));
+      || node.selected || node.fontSize || ['alert', 'dialog', 'status'].includes(node.role)));
   }
 
   function contextKey(page: Observation) {
@@ -159,6 +161,12 @@ function connect(port: Port): () => void {
     }, 140);
   }
 
+  function followedTarget(path?: EventTarget[]) {
+    const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);
+    // 框住列表时，点击列表里的选项也算跟随这一步。
+    if (target && (path?.includes(target.element) || path?.includes(target.control))) return target;
+  }
+
   const stopWatch = watchPage(document, queueCheck, (event, path) => {
     if (event === 'page-left') {
       invalidate('boundary');
@@ -172,12 +180,14 @@ function connect(port: Port): () => void {
       notify('visible');
       return;
     }
-    const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);
-    // 框住列表时，点击列表里面的任意可操作选项也算跟随了这一步。
-    const followed = target && (path?.includes(target.element) || path?.includes(target.control));
-    const click = event === 'user-click' && path ? describeClick(path, document) : undefined;
+    const followed = followedTarget(path);
+    let click: RecentClick | undefined;
+    if (event === 'user-click' && path) {
+      fontSizes.beforeClick(Boolean(followed));
+      click = describeClick(path, document, followed?.evidence);
+    }
     invalidate(followed ? 'guided-action' : 'action', click);
-  });
+  }, path => Boolean(followedTarget(path)));
   document.addEventListener('scroll', event => {
     if (scrollHint === 'any' || event.target === scrollHint?.element) scrolled = true;
     queueCheck();
@@ -325,7 +335,8 @@ function connect(port: Port): () => void {
     const mayBeOffscreen = reveal && proof.source === 'point';
     const matches = proof.checks.map(check => ({ check, evidence: observation?.resolve(check.id)?.evidence }));
     if (!matches.length || !matches.every(({ check, evidence }) =>
-      evidence && (mayBeOffscreen || evidence.viewport) && evidence[check.field] === check.equals)) {
+      evidence && (mayBeOffscreen || evidence.viewport) && matchesEvidenceCheck(evidence, check)
+      && (check.field !== 'fontSize' || proof.source === 'page'))) {
       return false;
     }
     if (proof.source === 'point') {
@@ -339,6 +350,7 @@ function connect(port: Port): () => void {
       content => content.role === 'text' || (pointRoles.has(content.role) && content.role !== 'link'));
     // 收起的选择控件可在名称里显示当前值。展开时应核对选项状态。
     const controlShowsResult = matches.some(({ check, evidence }) => {
+      if (check.field === 'fontSize') return labels.some(label => label.id === check.id);
       if (check.field === 'checked' || check.field === 'selected') return true;
       if (check.field !== 'label' || !evidence?.label) return false;
       const choiceSummary = evidence.expanded === false && (evidence.role === 'button' || evidence.role === 'combobox');
@@ -365,7 +377,7 @@ function connect(port: Port): () => void {
         // 等页面稳定后重新解析原目标。脱离文档或被复用的控件会自然失效。
         const focus = actionTarget === undefined ? undefined : observation?.resolve(actionTarget)?.element;
         actionTarget = undefined;
-        observation = createObservation(document, focus);
+        observation = createObservation(document, focus, fontSizes);
       }
       observed = generation;
       const page = observation.page();

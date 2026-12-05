@@ -9,7 +9,7 @@ it('观察开放 Shadow DOM 内的内容变化', async () => {
   const button = document.createElement('button');
   root.append(button);
   const check = vi.fn();
-  const stop = watchPage(document, check, () => {});
+  const stop = watchPage(document, check, () => {}, () => false);
   try {
     button.textContent = 'New option';
     await Promise.resolve();
@@ -25,7 +25,7 @@ it('报告页面变更和导航，停止后取消所有订阅', async () => {
   const notify = vi.fn();
   const button = document.createElement('button');
   document.body.append(button);
-  const stop = watchPage(document, checkTarget, notify);
+  const stop = watchPage(document, checkTarget, notify, () => false);
   try {
     button.textContent = 'Next';
     await Promise.resolve();
