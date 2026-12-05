@@ -9,11 +9,13 @@ import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diag
 export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true };
 export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
   | { source: 'point'; checks: EvidenceCheck[]; targetId: number };
+export type GuideResultSource = 'page' | 'user';
 export type GuideStatus = {
-  kind: 'reading' | 'guiding' | 'asking' | 'waiting' | 'paused' | 'complete';
+  kind: 'reading' | 'guiding' | 'asking' | 'waiting' | 'paused';
   text: string;
   searchProblem?: boolean;
-} | { kind: 'confirm'; text: string; index: number; result: string; source: 'user' | 'point' };
+} | { kind: 'confirm'; text: string; index: number; result: string; source: 'user' | 'point' }
+  | { kind: 'complete'; text: string; sources: GuideResultSource[] };
 
 export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; pointed?: number[]; answer?: string;
   recentAction?: string; recentClick?: RecentClick; arrivalConfirmation?: { index: number; text: string };
@@ -145,13 +147,15 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const [nextPoint] = unshown;
     const morePoints = new Set(unshown.map(item => item.proof.targetId)).size > 1;
     const verifyOnly = userIndex >= 0 || morePoints;
+    const sources = requirements.map((item, index): GuideResultSource =>
+      item.source === 'user' || arrivalConfirmation?.index === index ? 'user' : 'page');
     const text = '已完成。' + requirements.map((item, index) => item.result.replace(/[。！？.!?]+$/, '')
-      + (item.source === 'user' || arrivalConfirmation?.index === index ? '（由你确认）' : '')).join('，') + '。';
+      + (sources[index] === 'user' ? '（由你确认）' : '')).join('，') + '。';
     if (!await view.verify([...proofs.values()], verifyOnly ? undefined : text, ...(reveal && nextPoint ? [true as const] : []))
       || !current()) return false;
     if (!verifyOnly) {
       completed = true;
-      options.report({ kind: 'complete', text });
+      options.report({ kind: 'complete', text, sources: [...new Set(sources)] });
       return true;
     }
     if (nextPoint) {

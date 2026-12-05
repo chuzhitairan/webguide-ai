@@ -231,7 +231,7 @@ it('找到正确入口时，一次回复同时给出条件和证据并结束', a
   expect(verify).toHaveBeenCalledExactlyOnceWith([
     { source: 'point', targetId: 2, checks: [{ id: 2, field: 'label', equals: button.label }] },
   ], '已完成。找到发布设置。', true);
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布设置。' });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布设置。', sources: ['page'] });
 });
 
 it.each([true, false])('同一入口的两个目标先复查（能消除冲突：%s）', async canResolve => {
@@ -257,7 +257,7 @@ it.each([true, false])('同一入口的两个目标先复查（能消除冲突�
     expect(verify).toHaveBeenCalledExactlyOnceWith([
       { source: 'point', targetId: button.id, checks: entryProof.checks },
     ], '已完成。找到发布入口。', true);
-    expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布入口。' });
+    expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布入口。', sources: ['page'] });
   } else {
     expect(verify).not.toHaveBeenCalled();
     expect(choose).toHaveBeenCalledTimes(3);
@@ -298,7 +298,7 @@ it('筛选已生效却卡在到达页面的条件时，可重新归并同一个�
     feedback: '当前已通过下标 1、2，待核对下标 0。无需归并时，优先处理待核对项。' });
   expect(choose.mock.calls[1]?.[0].requirements).toHaveLength(3);
   expect(verify).toHaveBeenLastCalledWith([{ source: 'page', checks }], '已完成。活动记录已筛为仅归档。');
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。活动记录已筛为仅归档。' });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。活动记录已筛为仅归档。', sources: ['page'] });
 });
 
 it.each([true, false])('复核未归并的条件时，只保留当前仍可验证的证明 (%s)', async stillPublished => {
@@ -386,7 +386,7 @@ it('先展示一个入口，侧栏继续后再高亮下一处并完成', async (
   expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'highlight', targetId: button.id, instruction: '发布设置', reveal: true });
   expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'confirm', source: 'point', index: 0 }));
   await session.confirm(0);
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。发布设置，分享入口。' });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。发布设置，分享入口。', sources: ['page'] });
   expect(verify.mock.lastCall?.[0].at(-1).targetId).toBe(share.id);
   expect(choose).toHaveBeenCalledOnce();
 });
@@ -442,7 +442,7 @@ it('组合目标可沿同一观察累积证据，仍在结束前复查两项', a
   expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '查看归档状态。' });
   await session.refresh('soft');
   expect(verify.mock.lastCall?.[0]).toHaveLength(2);
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。已发布，已归档。' });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。已发布，已归档。', sources: ['page'] });
 });
 
 it('需要网页外确认时，仍先让用户看见已找到的入口', async () => {
@@ -467,6 +467,8 @@ it('需要网页外确认时，仍先让用户看见已找到的入口', async (
   await session.refresh('user');
   await session.confirm(1);
   expect(verify).toHaveBeenLastCalledWith([], '已完成。发布设置入口，收件人已收到通知（由你确认）。');
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete',
+    text: '已完成。发布设置入口，收件人已收到通知（由你确认）。', sources: ['page', 'user'] });
 });
 
 it('合并局部补看，等用户操作后再完成自然语言目标', async () => {
@@ -507,7 +509,7 @@ it('合并局部补看，等用户操作后再完成自然语言目标', async (
   await session.refresh('user');
   expect(calls.at(-1)?.goal).toBe('请确认发布成功');
   expect(calls[1].requirements).toEqual([{ quote: '请确认发布成功', result: '已发布', source: 'page' }]);
-  expect(statuses.at(-1)).toEqual({ kind: 'complete', text: '已完成。已发布。' });
+  expect(statuses.at(-1)).toEqual({ kind: 'complete', text: '已完成。已发布。', sources: ['page'] });
 });
 
 it('用户换页后晚返回的指引不会画到旧页面', async () => {
@@ -560,5 +562,5 @@ it('现场拒绝过期指引后重读页面，再判断筛选是否已生效', a
   } });
   await session.attach(page);
   expect(decisions.map(input => input.page.nodes[0]?.checked)).toEqual([false, true]);
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。筛选已生效。' });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。筛选已生效。', sources: ['page'] });
 });
