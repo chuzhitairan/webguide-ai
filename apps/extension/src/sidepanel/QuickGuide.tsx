@@ -19,6 +19,7 @@ export function QuickGuide() {
           <p>按提示点击或输入。收起后点悬浮球可暂停、继续或看详情。切到别的标签页时，可点「回到原页继续」。</p>
         </li>
       </ol>
+      <p>开启「导航经验（试验）」后，扩展会在本机记住部分已核对的入口和搜索方法。你也可以开启「共享公开搜索经验（试验）」，和组员互用 Python 发布页的搜索线索。</p>
       <div className="actions">
         <button className="primary" type="button" onClick={() => dialog.current?.close()}>返回引导</button>
       </div>
