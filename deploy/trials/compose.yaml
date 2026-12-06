@@ -10,6 +10,7 @@ services:
     environment:
       WG_HOST: 0.0.0.0
       WG_TRIAL_DATABASE: /data/trials.sqlite
+      WG_EXPERIENCE_DATABASE: /data/experience.sqlite
     volumes:
       - records:/data
     # Caddy 在同一个 Docker 网络内反代。应用容器无需发布主机端口。

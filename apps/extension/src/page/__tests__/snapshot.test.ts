@@ -53,11 +53,42 @@ it('在指定区域找到首读未返回的控件，保留查询和原有编号'
   const query = { type: 'search' as const, query: 'export', region: properties.id };
   const result = observation.read(query);
   expect(result).toMatchObject({ query, status: 'ok', truncated: false });
-  expect(result.nodes).toEqual([expect.objectContaining({ label: 'Export', region: properties.id })]);
+  expect(result.nodes).toEqual([expect.objectContaining({ label: 'Export', region: properties.id }), properties]);
   expect(result.nodes[0]!.id).not.toBe(page.nodes.find(node => node.label === 'Export')!.id);
   expect(observation.read({ type: 'region', id: properties.id }).nodes).toContainEqual(layout);
   expect(observation.read({ type: 'search', query: 'missing', region: properties.id }).status).toBe('empty');
   expect(observation.read({ type: 'region', id: layout.id }).status).toBe('unavailable');
+});
+
+it('搜索同名链接时一并返回两个候选各自可引用的区域', () => {
+  document.body.innerHTML = '<main><nav aria-label="API index"><a href="/method">timeout()</a></nav>'
+    + '<section aria-label="Static methods"><a href="/method">timeout()</a></section></main>';
+  const observation = createObservation(document);
+  const { nodes } = observation.read({ type: 'search', query: 'timeout()' });
+  const links = nodes.filter(node => node.role === 'link');
+  expect(links).toHaveLength(2);
+  const scopes = links.map(link => nodes.find(node => node.id === link.region)?.label);
+  expect(scopes).toEqual(['API index', 'Static methods']);
+});
+
+it('只提示展开有关的折叠区域，保留隐藏选项与可见证据的边界', () => {
+  document.body.innerHTML = '<main><button aria-expanded="false" aria-controls="actions">Actions</button>'
+    + '<section id="actions" hidden><a href="/versions/7">Version link</a><span>hidden note</span></section>'
+    + '<aside hidden><a href="/other">Unrelated link</a></aside></main>';
+  const observation = createObservation(document);
+  const search = { type: 'search', query: 'Version link' } as const;
+  const firstRead = observation.read(search);
+  const opener = firstRead.nodes.find(node => node.label === 'Actions')!;
+  expect(firstRead).toMatchObject({ nodes: [opener], expandFirst: [opener.id] });
+  expect(observation.read({ ...search, region: opener.id })).toMatchObject({ nodes: [opener], expandFirst: [opener.id] });
+  for (const query of ['hidden note', 'Unrelated link']) {
+    expect(observation.read({ type: 'search', query }).status).toBe('empty');
+  }
+  document.querySelector('#actions')!.removeAttribute('hidden');
+  document.querySelector('button')!.setAttribute('aria-expanded', 'true');
+  const after = observation.read(search);
+  expect(after.nodes).toContainEqual(expect.objectContaining({ role: 'link', label: 'Version link' }));
+  expect(after.expandFirst).toBeUndefined();
 });
 
 it('正文使用 display: contents 时，保留标题和控件的所属区域', () => {
@@ -150,7 +181,9 @@ it('通过可见标签定位透明的输入控件，并从输入控件复查选�
   const label = document.querySelector<HTMLLabelElement>('label[for="large"]')!;
   const radio = document.querySelector<HTMLInputElement>('#large')!;
   expect(observation.resolve(option!.id)?.element).toBe(label);
-  expect(observation.read({ type: 'search', query: 'Large' }).nodes).toEqual([option]);
+  expect(observation.read({ type: 'search', query: 'Large' }).nodes).toEqual([
+    option, expect.objectContaining({ id: option?.region, label: 'Appearance', role: 'complementary' }),
+  ]);
   radio.checked = true;
   expect(observation.resolve(option!.id)?.evidence.checked).toBe(true);
   radio.disabled = true;

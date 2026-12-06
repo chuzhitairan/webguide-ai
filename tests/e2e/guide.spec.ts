@@ -1,6 +1,54 @@
 import { expect, mockModel, test } from './fixtures.js';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import type { ExperienceHint } from '../../apps/api/src/experience-catalog.js';
+import type { ExperienceMap } from '../../apps/extension/src/guide/experience-map.js';
+
+test('网页控件已经可见时，无需等迟到的脚本就能开始指路', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/settings';
+  const goal = '帮我找到通知设置入口';
+  const token = 'webguide-test-token-000000';
+  let markRequested!: () => void;
+  let releaseScript!: () => void;
+  const scriptRequested = new Promise<void>(resolve => { markRequested = resolve; });
+  const slowScript = new Promise<void>(resolve => { releaseScript = resolve; });
+  const context = panel.context();
+  await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><head><script defer src="/slow.js"></script></head>'
+      + '<main><h1>设置</h1><button>通知设置</button></main>' }));
+  await context.route('https://workspace.example/slow.js', async route => {
+    markRequested();
+    // HTML 已呈现。让延迟脚本控制 DOMContentLoaded 的时机，直到扩展指对为止。
+    await slowScript;
+    await route.fulfill({ contentType: 'application/javascript', body: '' });
+  });
+  const closeMock = await mockModel(panel, token, async input => {
+    const button = input.page.nodes.find(node => node.label === '通知设置');
+    expect(button).toBeDefined();
+    return { kind: 'point', targetId: button!.id, scopeId: button!.region,
+      requirements: [{ quote: goal, source: 'point', result: '已找到通知设置入口' }] };
+  });
+  try {
+    const site = await context.newPage();
+    await site.goto(url, { waitUntil: 'commit' });
+    await scriptRequested;
+    const button = site.getByRole('button', { name: '通知设置' });
+    await expect(button).toBeVisible();
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(button).toHaveClass(/driver-active-element/, { timeout: 5_000 });
+    const loadedAt = await site.evaluate(() =>
+      (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).domContentLoadedEventStart);
+    expect(loadedAt).toBe(0);
+    await expect(panel.getByRole('status')).toContainText('已完成');
+  } finally {
+    releaseScript();
+    await closeMock();
+  }
+});
 
 test('浏览器超时并重试失败后，可以沿原目标重新观察并完成', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/notifications';
@@ -281,7 +329,8 @@ test('列表条目标题和列表工具不能证明已经打开详情', async ({
   }
 });
 
-test('最终指引核对同名入口的区域，指到正确入口后直接完成', async ({ extension: { panel, activate } }) => {
+for (const searchFirst of [false, true]) test(`同名入口落错区域后主动补看（${searchFirst ? '先搜索' : '直接判断'}）`,
+  async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/export-scopes';
   const token = 'webguide-test-token-000000';
   const goal = '找到 Frame 1 的导出设置';
@@ -291,16 +340,20 @@ test('最终指引核对同名入口的区域，指到正确入口后直接完�
     const region = input.page.nodes.find(node => node.label === 'Frame 1 properties')!;
     const pageTools = input.page.nodes.find(node => node.label === 'Page tools')!;
     const pageExport = input.page.nodes.find(node => node.label === 'Export settings' && node.region === pageTools.id)!;
-    if (calls.length === 1) return { kind: 'highlight', targetId: pageExport.id, scopeId: pageTools.id, instruction: '点击导出设置。' };
-    if (calls.length === 2) return { kind: 'point', targetId: pageExport.id, scopeId: region.id,
+    if (searchFirst && calls.length === 1) return { kind: 'observe', queries: [
+      { type: 'search', query: 'Export settings' }, { type: 'region', id: region.id, includeOffscreen: true },
+    ] };
+    if (calls.length === (searchFirst ? 2 : 1)) {
+      return { kind: 'highlight', targetId: pageExport.id, scopeId: pageTools.id, instruction: '点击导出设置。' };
+    }
+    if (!searchFirst && calls.length === 2) return { kind: 'point', targetId: pageExport.id, scopeId: region.id,
       requirements: [{ quote: goal, result: goal, source: 'point' }],
     };
-    const target = input.page.nodes.find(node => node.label === 'Export settings' && node.id !== pageExport.id);
-    if (!target) return { kind: 'message', instruction: '向下滚动 Frame 1 的属性面板。', scrollRegion: region.id };
-    if (input.reads.length === 0) return { kind: 'observe', queries: [{ type: 'inspect', id: target.id }] };
-    const owner = input.reads[0]?.nodes.find(node => node.id === region.id);
-    if (!owner) return { kind: 'blocked', instruction: '还没有看到图层属性。' };
-    return { kind: 'point', targetId: target.id, scopeId: owner.id };
+    const scope = input.reads.find(read => read.query.type === 'inspect' && read.query.property === 'scope');
+    const target = scope?.nodes.find(node => node.label === 'Export settings' && node.id !== pageExport.id);
+    if (!target) return { kind: 'blocked', instruction: '还没有看到图层属性。' };
+    return { kind: 'point', targetId: target.id, scopeId: region.id,
+      ...(searchFirst ? { requirements: [{ quote: goal, result: goal, source: 'point' }] } : {}) };
   });
   try {
     const context = panel.context();
@@ -311,6 +364,7 @@ test('最终指引核对同名入口的区域，指到正确入口后直接完�
         <section aria-label="Page tools"><button id="page-export">Export settings</button>
           <button role="treeitem" aria-selected="true">Frame 1</button></section>
         <aside aria-label="Frame 1 properties" id="frame-properties">
+          <h2>Frame 1 settings</h2>
           <section aria-label="Export" id="export"><button id="frame-export">Export settings</button></section>
         </aside>
       </main>` }));
@@ -320,23 +374,32 @@ test('最终指引核对同名入口的区域，指到正确入口后直接完�
     await activate(site);
     await panel.getByLabel('我想做什么').fill(goal);
     await panel.getByLabel('模型 API 密钥').fill(token);
-    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
-
     const wrong = site.locator('#page-export');
     const target = site.locator('#frame-export');
     await expect(target).not.toBeInViewport();
-    await expect(panel.getByRole('status')).toHaveText('向下滚动 Frame 1 的属性面板。');
-    await expect(wrong).not.toHaveClass(/driver-active-element/);
-    expect(calls).toHaveLength(3);
-    expect(calls.slice(1, 3).every(call => call.feedback?.includes('同名'))).toBe(true);
-    const region = site.locator('#frame-properties');
-    await region.hover();
-    await site.mouse.wheel(0, 400);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
     await expect(target).toBeInViewport();
     await expect(target).toHaveClass(/driver-active-element/);
     await expect(panel.getByRole('status')).toHaveText('已完成。找到 Frame 1 的导出设置。');
-    expect(calls).toHaveLength(5);
     await expect(wrong).not.toHaveClass(/driver-active-element/);
+    expect(calls).toHaveLength(3);
+    for (const call of calls.slice(searchFirst ? 2 : 1)) {
+      expect(call.feedback).toContain('扩展已补看同名控件和各自区域');
+      const scope = call.reads.find(read => read.query.type === 'inspect' && read.query.property === 'scope');
+      const visible = scope?.nodes.find(node => node.label === 'Export settings' && node.viewport);
+      const offscreen = scope?.nodes.find(node => node.label === 'Export settings' && !node.viewport);
+      const root = scope?.nodes.find(node => node.id === offscreen?.region);
+      expect(scope?.nodes.find(node => node.id === visible?.region)?.label).toBe('Page tools');
+      expect(root?.label).toBe('Export');
+      expect(scope?.nodes.find(node => node.id === root?.region)?.label).toBe('Frame 1 properties');
+      expect(scope).toMatchObject({ candidates: expect.arrayContaining([
+        expect.objectContaining({ targetId: visible?.id, path: expect.arrayContaining([expect.objectContaining({ label: 'Page tools' })]) }),
+        expect.objectContaining({ targetId: offscreen?.id, path: expect.arrayContaining([
+          expect.objectContaining({ label: 'Frame 1 properties', headings: ['Frame 1 settings'] }),
+        ]) }),
+      ]) });
+    }
   } finally {
     await closeMock();
   }
@@ -470,7 +533,13 @@ test('点击高亮的自定义控件后，用同一标题的实测字号核对�
     ] }] };
     const label = input.recentAction ? 'Large' : 'Text settings';
     const control = nodes.find(node => node.label === label);
-    if (!control) return { kind: 'observe', queries: [{ type: 'search', query: label }] };
+    const caption = nodes.find(node => node.label === 'Font size');
+    if (caption && !input.reads.some(read => read.query.type === 'inspect')) {
+      return { kind: 'observe', queries: [{ type: 'inspect', id: caption.id }] };
+    }
+    if (!control) {
+      return { kind: 'observe', queries: [{ type: 'search', query: input.recentAction ? 'Font size' : label }] };
+    }
     return { kind: 'highlight', targetId: control.id, instruction: label };
   });
   try {
@@ -486,7 +555,11 @@ test('点击高亮的自定义控件后，用同一标题的实测字号核对�
         <h2 id="related">Related article</h2>
         <div class="custom" id="inert">Pointer-only text</div>
         <div class="custom" id="settings">Text settings</div>
-        <div hidden id="choices"><div class="custom" id="large">Large</div></div>
+        <div hidden id="choices">
+          <div>Font size</div>
+          <div><div class="custom">Small</div><div class="custom">Standard</div><div class="custom" id="large">Large</div></div>
+          <div>Theme</div><button>Dark</button>
+        </div>
       </main>
       <script>
         let selections = 0;
@@ -522,6 +595,11 @@ test('点击高亮的自定义控件后，用同一标题的实测字号核对�
     expect(calls[beforeClick]?.page.nodes).toContainEqual(expect.objectContaining({
       label: 'Article title', fontSize: { beforeActionPx: 36, currentPx: 36 },
     }));
+    for (const queryType of ['search', 'inspect']) {
+      const choices = calls.at(-1)?.reads.find(read => read.query.type === queryType)?.nodes.map(node => node.label);
+      expect(choices).toEqual(expect.arrayContaining(['Font size', 'Small', 'Standard', 'Large']));
+      expect(choices).not.toContain('Dark');
+    }
 
     // 第一次点击只改了另一个标题。必须等用户的目标标题变大才收尾。
     const beforeSelection = calls.length;
@@ -540,6 +618,247 @@ test('点击高亮的自定义控件后，用同一标题的实测字号核对�
       label: 'Article title', fontSize: { beforeActionPx: 36, currentPx: 44 },
     }));
     await expect(site.locator('.webguide-popover')).toHaveCount(0);
+  } finally {
+    await closeMock();
+  }
+});
+
+test('本机经验自动复验后可快速高亮，现场不完整时给线索，明确冲突时跳过', async ({ extension: { panel, activate } }) => {
+  const siteRoot = 'https://reader.example/';
+  const token = 'webguide-test-token-000000';
+  const goal = '把文章标题的字号调大';
+  const rephrased = '让这篇文章的标题字更大些';
+  const calls: GuideRequest[] = [];
+  const hints: ExperienceHint[][] = [];
+  const closeMock = await mockModel(panel, token, async (input, _signal, _destinations, experience) => {
+    calls.push(input);
+    hints.push(experience);
+    const nodes = [...input.reads.flatMap(read => read.nodes), ...input.page.nodes];
+    const title = nodes.find(node => node.role === 'heading' && node.label === input.page.title)!;
+    const requirements = [{ quote: input.goal, source: 'page', result: '文章标题字号已调大' }];
+    if (title.fontSize?.beforeActionPx === 36 && title.fontSize.currentPx === 44) {
+      return { kind: 'keep', requirements, proofs: [{ index: 0, checks: [
+        { id: title.id, field: 'label', equals: title.label }, { id: title.id, field: 'fontSize', equals: 'increased' },
+      ] }] };
+    }
+    if (input.page.title === 'Article F' && !input.recentAction) {
+      const settings = input.page.nodes.find(node => node.label === 'Article settings')!;
+      return { kind: 'highlight', targetId: settings.id, instruction: '打开 Article settings。', requirements };
+    }
+    const caption = input.page.title === 'Article C' ? 'Heading size' : 'Font size';
+    const group = input.reads.find(read => read.nodes.some(node => node.label === caption));
+    const option = group?.nodes.find(node => node.label === (input.page.title === 'Article E' ? 'Huge' : 'Large'));
+    if (option && title.fontSize) return { kind: 'highlight', targetId: option.id, instruction: '选择 Large。', requirements };
+    return { kind: 'observe', requirements, queries: [
+      { type: 'search', query: caption }, { type: 'inspect', id: title.id, property: 'fontSize' },
+    ] };
+  }, undefined, true);
+
+  const context = panel.context();
+  const experience = () => panel.evaluate(async (): Promise<ExperienceMap> => {
+    const key = 'guide-experience-map-v2';
+    const stored = await Reflect.get(globalThis, 'chrome').storage.local.get(key);
+    return stored[key] ?? { version: 2, steps: [] };
+  });
+  const mode = (value: 'text' | 'map' | 'fast' | 'adaptive') => panel.evaluate(value => {
+    const storage = Reflect.get(globalThis, 'chrome').storage.session;
+    return value === 'adaptive' ? storage.remove('guide-experience-comparison')
+      : storage.set({ 'guide-experience-comparison': value });
+  }, value);
+  try {
+    await context.route(siteRoot + '*', route => {
+      const url = new URL(route.request().url());
+      const article = url.pathname.slice(1);
+      const repeat = article === 'a' && !url.searchParams.has('repeat');
+      const caption = article === 'c' ? 'Heading size' : 'Font size';
+      const startingSize = article === 'd' ? 34 : 36;
+      const title = article === 'copy' ? 'Article A' : `Article ${article.toUpperCase()}`;
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <style>h1 { font-size: ${startingSize}px; } .choice { cursor: pointer; padding: 8px; width: fit-content; }</style>
+        <main>
+          <h1 id="title">${title}</h1><h2 id="related">Related story</h2>
+          <button id="settings" ${article === 'f' ? '' : 'hidden'}>Article settings</button>
+          <div id="menu" ${article === 'f' ? 'hidden' : ''}>
+            <div>Theme</div><div><div class="choice">Compact</div><div class="choice" id="other">Large</div></div>
+            <div>${caption}</div><div><div class="choice">Small</div><div class="choice" id="large">${article === 'e' ? 'Huge' : 'Large'}</div></div>
+          </div>
+        </main>
+        <script>
+          let selections = 0;
+          document.querySelector('#settings').onclick = () => { document.querySelector('#menu').hidden = false; };
+          document.querySelector('#large').addEventListener('click', () => {
+            if (${repeat} && ++selections === 1) document.querySelector('#related').style.fontSize = '44px';
+            else {
+              document.querySelector('#title').style.fontSize = '44px';
+              document.querySelector('#menu').hidden = true;
+            }
+          });
+        </script>` });
+    });
+
+    async function start(article: string, userGoal: string, expected = '#large') {
+      const site = await context.newPage();
+      await site.goto(siteRoot + article);
+      await site.bringToFront();
+      await activate(site);
+      const first = calls.length;
+      await panel.getByLabel('我想做什么').fill(userGoal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+      await expect(site.locator(expected)).toHaveClass(/driver-active-element/);
+      await expect(site.locator('#other')).not.toHaveClass(/driver-active-element/);
+      return { site, startCalls: calls.slice(first), startHints: hints.slice(first) };
+    }
+
+    async function finish(site: Awaited<ReturnType<typeof context.newPage>>) {
+      await site.locator('#large').click();
+      await expect(site.locator('#title')).toHaveCSS('font-size', '44px');
+      await expect(panel.getByRole('status')).toHaveText('已完成。文章标题字号已调大。');
+      await site.close();
+    }
+
+    const first = await start('a', goal);
+    expect(first.startCalls).toHaveLength(2);
+    expect(first.startCalls[0].reads).toEqual([]);
+    await first.site.locator('#large').click();
+    await expect(first.site.locator('#related')).toHaveCSS('font-size', '44px');
+    await expect(first.site.locator('#title')).toHaveCSS('font-size', '36px');
+    await expect(first.site.locator('#large')).toHaveClass(/driver-active-element/);
+    expect((await experience()).steps).toEqual([]);
+    await finish(first.site);
+    await expect.poll(experience).toMatchObject({ steps: [{ site: 'reader.example', start: { caption: 'Font size' },
+      action: { option: 'Large' }, outcomes: [{ direction: 'increased', starts: [{ beforePx: 36, observations: 1 }] }] }] });
+
+    // 同一文章的查询参数和同标题副本都只增加观察次数。新的文章才完成复验。
+    for (const repeated of ['a?repeat=1', 'copy']) {
+      const replay = await start(repeated, rephrased);
+      expect(replay.startCalls).toHaveLength(1);
+      await finish(replay.site);
+    }
+    await expect.poll(async () => (await experience()).steps[0].outcomes[0].starts[0].observations).toBe(3);
+    expect((await experience()).steps[0].outcomes[0].starts[0].reviewedAt).toBeUndefined();
+    const warm = await start('b', rephrased);
+    expect(warm.startCalls).toHaveLength(1);
+    expect(warm.startCalls[0].reads.map(read => read.nodes[0].label)).toEqual(['Font size', 'Article B']);
+    expect(warm.startCalls[0].reads[0].nodes.map(node => node.label)).toEqual(['Font size', 'Large']);
+    await finish(warm.site);
+    await expect.poll(async () => (await experience()).steps[0]?.outcomes[0].starts[0].reviewedAt).toEqual(expect.any(Number));
+
+    await mode('text');
+    const text = await start('b', rephrased);
+    expect(text.startCalls).toHaveLength(2);
+    expect(text.startCalls[0].reads).toEqual([]);
+    expect(text.startHints[0]).toEqual([expect.objectContaining({ advice: expect.stringContaining('「Font size」') })]);
+    await finish(text.site);
+
+    await mode('map');
+    const map = await start('b', rephrased);
+    expect(map.startCalls).toHaveLength(1);
+    expect(map.startHints[0]).toEqual([]);
+    await finish(map.site);
+
+    await mode('adaptive');
+    const fast = await start('b', rephrased);
+    expect(fast.startCalls).toEqual([]);
+    await expect(fast.site.locator('#title')).toHaveCSS('font-size', '36px');
+    await expect(panel.getByRole('status')).not.toContainText('已完成');
+    const beforeFinish = calls.length;
+    await finish(fast.site);
+    expect(calls).toHaveLength(beforeFinish + 1);
+
+    const changed = await start('c', rephrased);
+    expect(changed.startCalls).toHaveLength(2);
+    expect(changed.startCalls[0].reads).toEqual([]);
+    expect(changed.startHints[0]).toEqual([expect.objectContaining({ advice: expect.stringContaining('「Font size」') })]);
+    await changed.site.close();
+
+    const differentSize = await start('d', rephrased);
+    expect(differentSize.startCalls).toHaveLength(2);
+    expect(differentSize.startCalls[0].reads).toEqual([]);
+    expect(differentSize.startHints[0]).toEqual([]);
+    await differentSize.site.close();
+
+    const missingOption = await start('e', rephrased);
+    expect(missingOption.startCalls).toHaveLength(2);
+    expect(missingOption.startCalls[0].reads).toEqual([]);
+    expect(missingOption.startHints[0]).toEqual([]);
+    await missingOption.site.close();
+
+    const closed = await start('f', rephrased, '#settings');
+    expect(closed.startCalls).toHaveLength(1);
+    expect(closed.startHints[0]).toHaveLength(1);
+    const beforeMenu = calls.length;
+    await closed.site.locator('#settings').click();
+    await expect(closed.site.locator('#large')).toHaveClass(/driver-active-element/);
+    expect(calls).toHaveLength(beforeMenu);
+    await finish(closed.site);
+
+    const compound = await start('b', '把文章标题的字号调大，然后切换深色主题');
+    expect(compound.startCalls).toHaveLength(1);
+    await compound.site.close();
+
+    const beforeDisabled = await experience();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('启用导航经验（试验）').uncheck();
+    await panel.getByText('模型设置', { exact: true }).click();
+    const disabled = await start('b', rephrased);
+    expect(disabled.startCalls).toHaveLength(2);
+    expect(disabled.startCalls[0].reads).toEqual([]);
+    await finish(disabled.site);
+    expect(await experience()).toEqual(beforeDisabled);
+
+    // 旧格式可以在新版本中继续给模型预读。独立复验记录由新试验产生。
+    await panel.evaluate(async () => {
+      const storage = Reflect.get(globalThis, 'chrome').storage.local;
+      await storage.remove('guide-experience-map-v2');
+      await storage.set({ 'guide-heading-size-experience-v1': [
+        { site: 'reader.example', caption: 'Font size', option: 'Large', direction: 'increased', beforePx: 36 },
+      ] });
+    });
+    await panel.getByText('模型设置', { exact: true }).click();
+    await panel.getByLabel('启用导航经验（试验）').check();
+    await panel.getByText('模型设置', { exact: true }).click();
+    const migrated = await start('b', rephrased);
+    expect(migrated.startCalls).toHaveLength(1);
+    expect((await experience()).steps[0].outcomes[0].starts[0].reviewedAt).toBeUndefined();
+    await migrated.site.close();
+  } finally {
+    await closeMock();
+  }
+});
+
+test('站点文字经验由模型结合当前图层使用，同名导出入口不触发快速高亮', async ({ extension: { panel, activate } }) => {
+  const url = 'https://www.figma.com/design/webguide-export-fixture';
+  const token = 'webguide-test-token-000000';
+  const goal = '找到 Card 图层的导出设置';
+  const calls: ExperienceHint[][] = [];
+  const closeMock = await mockModel(panel, token, async (input, _signal, _destinations, experience) => {
+    calls.push(experience);
+    const scope = input.page.nodes.find(node => node.label === 'Card Design')!;
+    if (!input.reads.length) return { kind: 'observe', queries: [{ type: 'region', id: scope.id }] };
+    const target = input.reads[0].nodes.find(node => node.label === 'Export settings')!;
+    return { kind: 'point', targetId: target.id, scopeId: scope.id,
+      requirements: [{ quote: goal, source: 'point', result: '找到 Card 图层的导出设置' }] };
+  }, undefined, true);
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><main>
+      <section aria-label="Page tools"><button id="page-export">Export settings</button></section>
+      <section aria-label="Card Design"><h2>Card</h2><button id="card-export">Export settings</button></section>
+    </main>` }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    await expect(site.locator('#card-export')).toHaveClass(/driver-active-element/);
+    await expect(site.locator('#page-export')).not.toHaveClass(/driver-active-element/);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual([expect.objectContaining({ advice: expect.stringContaining('属性面板') })]);
+    await expect(panel.getByRole('status')).toContainText('已完成');
   } finally {
     await closeMock();
   }
@@ -840,12 +1159,13 @@ for (const sameDestination of [true, false]) {
       calls.push(input);
       const scope = input.page.nodes.find(node => node.label === 'Repository details')!;
       if (calls.length === 1) return { kind: 'observe', queries: [{ type: 'search', query: 'Releases' }] };
-      const links = input.reads.flatMap(read => read.nodes).filter(node => node.label === 'Releases' && node.role === 'link');
+      const links = [...new Map(input.reads.flatMap(read => read.nodes)
+        .filter(node => node.label === 'Releases' && node.role === 'link').map(node => [node.id, node])).values()];
       const target = links.find(node => node.region === scope.id);
       if (!target) return { kind: 'message', instruction: '请向下滚动查找 Releases。' };
       expect(links).toHaveLength(2);
       return { kind: 'highlight', targetId: target.id, instruction: '点击右侧的 Releases。',
-        ...(input.feedback ? { scopeId: scope.id } : {}) };
+        ...(sameDestination ? {} : { scopeId: scope.id }) };
     });
     try {
       const context = panel.context();
@@ -865,6 +1185,7 @@ for (const sameDestination of [true, false]) {
       await expect(panel.getByRole('status')).toHaveText('点击右侧的 Releases。');
       expect(await site.evaluate(() => scrollY)).toBe(0);
       expect(calls).toHaveLength(sameDestination ? 2 : 3);
+      if (!sameDestination) expect(calls[2]?.feedback).toContain('扩展已补看同名控件和各自区域');
     } finally {
       await closeMock();
     }
@@ -1342,6 +1663,62 @@ for (const source of ['用户给出的地址', '当前网页的链接']) {
   });
 }
 
+for (const canceled of [false, true]) {
+  test(`最后一次判断直接开页，${canceled ? '取消后重新读原页' : '到达后核对目的页'}`, async ({ extension: { panel } }) => {
+    const initial = 'https://workspace.example/library';
+    const destination = 'https://handbook.example/guide';
+    const token = 'webguide-test-token-000000';
+    const goal = '带我打开入门手册';
+    const site = await panel.context().newPage();
+    const calls: { title: string; finishOnly: boolean; waiting: boolean }[] = [];
+    let waiting = false;
+    const closeMock = await mockModel(panel, token, async input => {
+      calls.push({ title: input.page.title, finishOnly: input.finishOnly, waiting });
+      const entry = input.page.nodes.find(node => node.role === 'link' && node.label === '入门手册');
+      if (calls.length === 1) return { kind: 'observe', queries: [{ type: 'search', query: '入门手册' }] };
+      if (calls.length === 2) return { kind: 'observe', queries: [{ type: 'inspect', id: entry?.id }] };
+      if (calls.length === 3) {
+        // 旧文档在等待响应时仍会有更新，例如后台刷新了工具栏。
+        await site.evaluate(() => setTimeout(() => { document.getElementById('tools')!.textContent = '工具已更新'; }, 400));
+        return { kind: 'openPage', targetId: entry?.id,
+          requirements: [{ start: null, result: '入门手册已打开', source: 'arrival' }] };
+      }
+      if (input.page.title === '资料库') return { kind: 'message', instruction: '仍在资料库，请重新打开手册。' };
+      const checks = input.page.nodes.filter(node => ['入门手册', '第一章'].includes(node.label))
+        .map(({ id, label }) => ({ id, field: 'label', equals: label }));
+      return { kind: 'keep', proofs: [{ index: 0, checks }] };
+    });
+    try {
+      const context = site.context();
+      await context.route(initial, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+        `<main><h1>资料库</h1><a href="${destination}">入门手册</a><button id="tools">工具</button></main>` }));
+      await context.route(destination, async route => {
+        waiting = true;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        waiting = false;
+        await route.fulfill(canceled ? { status: 204 } : { contentType: 'text/html; charset=utf-8', body:
+          '<main><h1>入门手册</h1><button>第一章</button></main>' });
+      });
+      await site.goto(initial);
+      await site.bringToFront();
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+      await expect(site).toHaveURL(canceled ? initial : destination);
+      await expect(panel.getByRole('status')).toHaveText(canceled ? '仍在资料库，请重新打开手册。' : '已完成。入门手册已打开。');
+      expect(calls).toEqual([
+        { title: '资料库', finishOnly: false, waiting: false },
+        { title: '资料库', finishOnly: false, waiting: false },
+        { title: '资料库', finishOnly: true, waiting: false },
+        { title: canceled ? '资料库' : '入门手册', finishOnly: false, waiting: false },
+      ]);
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
 test('模型判断期间页面换了链接地址时，先重读并保留原页', async ({ extension: { panel } }) => {
   const context = panel.context();
   const initial = 'https://workspace.example/start';
@@ -1439,10 +1816,25 @@ test('屏外条目的终点可从同名容器定位实际链接，直接滚动�
   try {
     const context = panel.context();
     await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
-      <main><section aria-label="推荐词条" id="entries" style="height: 180px; overflow: auto">
-        <h2>推荐词条</h2><div style="height: 400px"></div>
-        <article aria-label="松林步道"><h3><a href="/atlas">松林步道</a></h3><p>一处徒步线路。</p></article>
-      </section></main>` }));
+      <main>
+        <nav aria-label="页内目录">
+          <a id="overview" href="#overview" aria-current="location">概览</a>
+          <a id="details" href="#entries">词条详情</a>
+        </nav>
+        <section aria-label="推荐词条" id="entries" style="height: 180px; overflow: auto">
+          <h2>推荐词条</h2>
+          <div role="tree"><div role="treeitem" aria-selected="true">户外分类</div></div>
+          <div style="height: 400px"></div>
+          <article aria-label="松林步道"><h3><a href="/atlas">松林步道</a></h3><p>一处徒步线路。</p></article>
+        </section>
+      </main>
+      <script>
+        document.querySelector('#entries').addEventListener('scroll', event => {
+          if (!event.target.scrollTop) return;
+          document.querySelector('#overview').removeAttribute('aria-current');
+          document.querySelector('#details').setAttribute('aria-current', 'location');
+        });
+      </script>` }));
     const site = await context.newPage();
     await site.goto(url);
     await site.bringToFront();
@@ -1457,6 +1849,11 @@ test('屏外条目的终点可从同名容器定位实际链接，直接滚动�
     await expect(target).toHaveClass(/driver-active-element/);
     await expect(panel.getByRole('status')).toHaveText('已完成。推荐词条里有松林步道。');
     expect(await site.locator('#entries').evaluate(section => section.scrollTop)).toBeGreaterThan(0);
+    // 目录跟着滚动换了当前小节，真正选中的对象只是离开视口。
+    await expect(site.locator('#details')).toHaveAttribute('aria-current', 'location');
+    const selected = site.getByRole('treeitem', { name: '户外分类' });
+    await expect(selected).not.toBeInViewport();
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
     expect(calls).toHaveLength(2);
     expect(calls[1]?.reads[0]?.nodes[0]).toMatchObject({ role: 'link', label: '松林步道', viewport: false });
   } finally {
@@ -1499,6 +1896,50 @@ test('模型服务缺少联网能力时，搜索决定不会发出外部请求',
     await closeMock();
   }
 });
+
+for (const scenario of ['详情页头的当前标签', '按选中状态引用详情标签', '外层导航的当前标签', '指向其他地址的标签'] as const) {
+  test(`到达证据核对${scenario}`, async ({ extension: { panel, activate } }) => {
+    const url = 'https://workspace.example/work/39';
+    const goal = '打开第 39 条变更的详情';
+    const token = 'webguide-test-token-000000';
+    const title = '更新帮助说明 - #39';
+    const correct = scenario === '详情页头的当前标签' || scenario === '按选中状态引用详情标签';
+    const calls: GuideRequest[] = [];
+    const closeMock = await mockModel(panel, token, async input => {
+      calls.push(input);
+      if (input.feedback) return { kind: 'blocked', instruction: '当前证据还不能确认已进入详情。' };
+      const heading = input.page.nodes.find(node => node.role === 'heading' && node.label === title)!;
+      const tab = input.page.nodes.find(node => node.role === 'link' && node.label === '概览')!;
+      expect(tab.selected).toBe(true);
+      const tabCheck = scenario === '详情页头的当前标签' || scenario === '外层导航的当前标签'
+        ? { id: tab.id, field: 'label', equals: tab.label } : { id: tab.id, field: 'selected', equals: true };
+      return { kind: 'keep', requirements: [{ start: null, result: '已打开第 39 条变更的详情', source: 'arrival' }],
+        proofs: [{ index: 0, checks: [{ id: heading.id, field: 'label', equals: heading.label }, tabCheck] }] };
+    });
+    try {
+      const context = panel.context();
+      const nav = `<nav aria-label="变更导航"><a aria-current="page" href="${scenario === '指向其他地址的标签' ? '/work/40' : '/work/39'}">概览</a></nav>`;
+      const details = `<header><h1>${title}</h1>${scenario === '外层导航的当前标签' ? '' : nav}</header>`;
+      const siteNav = scenario === '外层导航的当前标签' ? `<header aria-label="站点导航">${nav}</header>` : '';
+      await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><main>${siteNav}<article>${details}</article></main>` }));
+      const site = await context.newPage();
+      await site.goto(url);
+      await site.bringToFront();
+      await activate(site);
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+      const status = panel.getByRole('status');
+      await expect(status).toHaveText(correct ? '已完成。已打开第 39 条变更的详情。' : '当前证据还不能确认已进入详情。');
+      expect(calls).toHaveLength(correct ? 1 : 2);
+      if (!correct) expect(calls[1].feedback).toContain('到达证据未通过');
+    } finally {
+      await closeMock();
+    }
+  });
+}
 
 test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对到达', async ({ extension: { panel } }) => {
   const initial = 'https://workspace.example/start';

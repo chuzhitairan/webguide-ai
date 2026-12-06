@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as config from '../src/config.js';
 import * as guide from '../src/guide.js';
+import { isGuideRequest } from '../src/guide-protocol.js';
 import type { GuideRequest } from '../src/guide-protocol.js';
 
 describe('模型服务配置', () => {
@@ -104,6 +105,59 @@ describe('模型请求', () => {
     expect(payloads[0]?.reads).toEqual([{ ...request.reads[0], scope: 'current-page' }]);
   });
 
+  it('把预查入口的所属对象随当前编号发送，并拒绝不存在的绑定', async () => {
+    const read = {
+      query: { type: 'inspect', id: 1, property: 'scope' }, status: 'ok', truncated: false,
+      nodes: [
+        { id: 1, role: 'button', label: 'Export', viewport: false, available: true, region: 2 },
+        { id: 2, role: 'region', label: 'Properties', viewport: true, available: true },
+        { id: 3, role: 'treeitem', label: 'Cover Layer', viewport: true, available: true, selected: true },
+        { id: 4, role: 'heading', label: 'Cover Layer properties', viewport: true, available: true, region: 2 },
+      ],
+      entrance: { scopeId: 2, subjectId: 3, witnessId: 4 },
+    } satisfies GuideRequest['reads'][number];
+    const request: GuideRequest = { goal: '指出 Cover Layer 的导出入口', finishOnly: false, requirements: [],
+      page: { site: 'example.test', title: 'Design', truncated: false, nodes: [] }, reads: [read] };
+    expect(isGuideRequest(request)).toBe(true);
+    expect(isGuideRequest({ ...request, reads: [{ ...read, entrance: { ...read.entrance, scopeId: 99 } }] })).toBe(false);
+    expect(isGuideRequest({ ...request, reads: [{ ...read, query: { type: 'search', query: 'Export' } }] })).toBe(false);
+
+    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+      name: 'practice-model', key: 'test-only-model-key' }, async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      expect(JSON.parse(messages[2].content).reads[0]).toMatchObject({
+        query: read.query, entrance: read.entrance, candidates: [{ targetId: 1, path: [{ id: 2 }] }],
+      });
+      return Response.json({ choices: [{ message: { content: '{"kind":"wait","instruction":"正在核对。"}' } }] });
+    });
+    await decide(request, new AbortController().signal);
+  });
+
+  it.each(['PNG', 'ARM64'])('复用通用入口时从对应面板核对目标里的 %s', term => {
+    const goal = `找 Cover Layer 的导出入口，要求支持 ${term}`;
+    const request: GuideRequest = {
+      goal, finishOnly: false, requirements: [], page: { site: 'example.test', title: 'Design', truncated: false, nodes: [
+        { id: 5, role: 'text', label: `Whole page supports ${term}`, viewport: true, available: true },
+      ] },
+      reads: [{
+        query: { type: 'inspect', id: 1, property: 'scope' }, status: 'ok', truncated: false,
+        entrance: { scopeId: 2, subjectId: 3, witnessId: 2 },
+        nodes: [
+          { id: 1, role: 'button', label: 'Export', viewport: true, available: true, region: 2 },
+          { id: 2, role: 'region', label: 'Cover Layer properties', viewport: true, available: true },
+          { id: 3, role: 'treeitem', label: 'Cover Layer', viewport: true, available: true, selected: true },
+        ],
+      }],
+    };
+    const point = { kind: 'point', targetId: 1, scopeId: 2, requirements: [{ start: null, result: '找到 Export 入口', source: 'point' }] };
+    expect(guide.validateDecision(point, request)).toMatchObject({ kind: 'highlight', targetId: 1, needsNewEvidence: true,
+      instruction: expect.stringContaining(term), proofs: [] });
+    const read = request.reads[0];
+    const withOption = { ...request, reads: [{ ...read, nodes: [...read.nodes,
+      { id: 6, role: 'option', label: term, viewport: true, available: true, region: 2 }] }] };
+    expect(guide.validateDecision(point, withOption)?.proofs?.[0]).toMatchObject({ targetId: 1 });
+  });
+
   it('条目内有多个同名入口时不替模型猜选哪一个', () => {
     const goal = '找到松林步道';
     const found = [
@@ -116,6 +170,27 @@ describe('模型请求', () => {
       reads: [{ query: { type: 'search', query: '松林步道' }, nodes: found, status: 'ok', truncated: false }],
       finishOnly: false, requirements: [],
     })).toBeUndefined();
+  });
+
+  it.each([
+    ['打开 README.md 的编辑器', false],
+    ['找到编辑入口并打开 README.md 的编辑器', false],
+    ['指出打开 README.md 编辑器的按钮', true],
+  ])('保持指路和实际打开的区别（%s）', (goal, pointOnly) => {
+    const request: GuideRequest = {
+      goal, finishOnly: false, requirements: [], reads: [],
+      page: { site: 'code.example', title: 'README.md', truncated: false, nodes: [
+        { id: 8, role: 'link', label: 'Edit this file', viewport: true, available: true },
+      ] },
+    };
+    const requirements = [{ start: null, result: goal, source: 'point' }];
+    const point = guide.validateDecision({ kind: 'point', targetId: 8, requirements }, request);
+    if (pointOnly) expect(point?.proofs?.[0]?.targetId).toBe(8);
+    else {
+      expect(point).toBeUndefined();
+      const step = guide.validateDecision({ kind: 'highlight', targetId: 8, instruction: '点击编辑入口。', requirements }, request);
+      expect(step?.requirements?.[0]).toMatchObject({ source: 'arrival', quote: goal });
+    }
   });
 
   it.each([undefined, 'none'])('独立传递页面证据、取消信号和可选推理强度 (%s)', async reasoningEffort => {
