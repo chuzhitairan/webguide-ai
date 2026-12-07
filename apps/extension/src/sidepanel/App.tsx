@@ -16,7 +16,7 @@ const emptyView: GuideViewState = { goal: '', status: initialStatus, active: fal
 export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
   const [settings, setSettings] = useState(defaultSettings);
-  const [useSharedLookups, setUseSharedLookups] = useState(false);
+  const [useSharedLookups, setUseSharedLookups] = useState(true);
   const [allowOpenPage, setAllowOpenPage] = useState(true);
   const [modelKey, setModelKey] = useState('');
   const [answer, setAnswer] = useState('');
@@ -74,7 +74,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       const session = model[modelSessionKey] as ModelSession | undefined;
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings(restoreModelSettings(savedSettings));
-      setUseSharedLookups(preferences[sharedLookupEnabledKey] === true);
+      setUseSharedLookups(preferences[sharedLookupEnabledKey] !== false);
       if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
       const consent = preferences[trialConsentKey];
       if (typeof consent === 'boolean') setTrialConsent(consent);
@@ -274,8 +274,8 @@ export function App({ dock = false }: { dock?: boolean }) {
               setUseSharedLookups(current => current === enabled ? !enabled : current);
             });
           }} />
-          <span>共享公开搜索经验（试验）
-            <small className="setting-note">自动收发 Python 发布页的表头与搜索短词。</small>
+          <span>共享导航经验（试验）
+            <small className="setting-note">通过组内服务器收发核对过的入口、查找词和标题字号设置。</small>
           </span>
         </label>}
         <label className="checkbox">

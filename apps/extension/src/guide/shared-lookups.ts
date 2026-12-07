@@ -1,77 +1,88 @@
 import { browser } from 'wxt/browser';
-import { parseSharedLookup, parseSharedLookupCatalog, sharedLookupLimit, sharedLookupSite,
-  sharedLookupUrl, sharedLookupVersion } from '../../../api/src/shared-lookup.js';
-import type { SharedLookup, SharedLookupInput } from '../../../api/src/shared-lookup.js';
-import { mentionsSubject } from './experience-map.js';
-import type { ScopedLookup } from './experience-map.js';
+import { isExperienceSite, parseSharedExperience, parseSharedLookupCatalog, sharedLookupLimit, sharedLookupUrl,
+  sharedLookupVersion } from '../../../api/src/shared-lookup.js';
+import type { SharedExperience, SharedExperienceInput } from '../../../api/src/shared-lookup.js';
 
 export const sharedLookupEnabledKey = 'guide-shared-lookups-enabled';
-const cacheKey = 'guide-shared-lookups-cache';
+const cacheKey = 'guide-shared-experience-cache-v2';
 const outboxKey = 'guide-shared-lookups-outbox';
 const cacheLifetimeMs = 86_400_000;
 const requestTimeMs = 2_000;
 const firstReadWaitMs = 650;
-type Cache = { checkedAt: number; entries: SharedLookup[] };
-let refreshing: Promise<SharedLookup[] | undefined> | undefined;
+type Cache = { checkedAt: number; entries: SharedExperience[] };
+const refreshing = new Map<string, Promise<SharedExperience[] | undefined>>();
+let cacheWrites = Promise.resolve();
 let updates = Promise.resolve();
 let sending = Promise.resolve();
 
 async function enabled() {
-  return (await browser.storage.local.get(sharedLookupEnabledKey))[sharedLookupEnabledKey] === true;
+  return (await browser.storage.local.get(sharedLookupEnabledKey))[sharedLookupEnabledKey] !== false;
 }
 
-function refresh(): Promise<SharedLookup[] | undefined> {
-  refreshing ??= (async () => {
-    const site = sharedLookupSite;
+async function readCache(): Promise<Record<string, Cache>> {
+  return (await browser.storage.local.get(cacheKey))[cacheKey] as Record<string, Cache> | undefined ?? {};
+}
+
+function saveCache(site: string, entries: SharedExperience[]) {
+  const write = cacheWrites.then(async () => {
+    const sites = await readCache();
+    sites[site] = { checkedAt: Date.now(), entries };
+    const recent = Object.entries(sites).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, sharedLookupLimit);
+    await browser.storage.local.set({ [cacheKey]: Object.fromEntries(recent) });
+  });
+  cacheWrites = write.catch(() => {});
+  return write;
+}
+
+function refresh(site: string): Promise<SharedExperience[] | undefined> {
+  const pending = refreshing.get(site);
+  if (pending) return pending;
+  const request = (async () => {
     const query = new URLSearchParams({ site, version: String(sharedLookupVersion) });
     const reply = await fetch(sharedLookupUrl + '?' + query, {
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(requestTimeMs),
     });
     if (!reply.ok) return;
-    const entries = parseSharedLookupCatalog(await reply.json());
-    if (entries) await browser.storage.local.set({ [cacheKey]: { checkedAt: Date.now(), entries } satisfies Cache });
+    const entries = parseSharedLookupCatalog(await reply.json(), site);
+    if (entries) await saveCache(site, entries);
     return entries;
-  })().catch(() => undefined).finally(() => { refreshing = undefined; });
-  return refreshing;
+  })().catch(() => undefined).finally(() => { refreshing.delete(site); });
+  refreshing.set(site, request);
+  return request;
 }
 
 export function prepareSharedLookups(site: string) {
-  return enabled().then(optedIn => {
-    if (!optedIn) return;
+  return enabled().then(canShare => {
+    if (!canShare || !isExperienceSite(site)) return;
     void flush();
-    return site === sharedLookupSite ? refresh() : undefined;
+    return refresh(site);
   }).catch(() => undefined);
 }
 
-export async function sharedLookupsFor(site: string, goal: string, waitForDirectory = true,
-  prefetched?: ReturnType<typeof prepareSharedLookups>): Promise<ScopedLookup[]> {
-  if (site !== sharedLookupSite || !await enabled()) return [];
-  const stored = (await browser.storage.local.get(cacheKey))[cacheKey] as Cache | undefined;
-  const pending = prefetched ?? refresh();
-  const now = Date.now();
-  const cached = stored && now - stored.checkedAt < cacheLifetimeMs ? stored.entries : [];
-  const relevant = (entries: SharedLookup[]) => entries.filter(entry =>
-    entry.expiresAt > Date.now() && mentionsSubject(goal, entry.term)).slice(0, 3)
-    .map(({ id, site, term, query, panel }) => ({ site, term, query, panel, sharedId: id }));
-  const recalled = relevant(cached);
-  if (recalled.length || !waitForDirectory) return recalled;
-  // 冷启动稍等目录，慢网仍照常发起引导，成功的后台响应留给下一轮。
-  const fresh = await Promise.race([pending, new Promise<undefined>(resolve => setTimeout(resolve, firstReadWaitMs))]);
-  return fresh ? relevant(fresh) : [];
+export async function sharedExperienceFor(site: string, prefetched?: ReturnType<typeof prepareSharedLookups>) {
+  if (!isExperienceSite(site) || !await enabled()) return [];
+  const stored = (await readCache())[site];
+  const valid = (entries: SharedExperience[]) => entries.filter(entry => entry.expiresAt > Date.now());
+  const cached = stored && Date.now() - stored.checkedAt < cacheLifetimeMs ? valid(stored.entries) : [];
+  if (cached.length) return cached;
+  // 首次没有站点缓存时只短等一次，慢网由后台填充缓存。
+  const fresh = await Promise.race([prefetched ?? refresh(site),
+    new Promise<undefined>(resolve => setTimeout(resolve, firstReadWaitMs))]);
+  return fresh ? valid(fresh) : [];
 }
 
-async function readOutbox(): Promise<SharedLookupInput[]> {
-  return (await browser.storage.local.get(outboxKey))[outboxKey] as SharedLookupInput[] | undefined ?? [];
+async function readOutbox(): Promise<SharedExperienceInput[]> {
+  return (await browser.storage.local.get(outboxKey))[outboxKey] as SharedExperienceInput[] | undefined ?? [];
 }
 
-function updateOutbox(change: (entries: SharedLookupInput[]) => SharedLookupInput[]) {
+function updateOutbox(change: (entries: SharedExperienceInput[]) => SharedExperienceInput[]) {
   const write = updates.then(async () => browser.storage.local.set({ [outboxKey]: change(await readOutbox()) }));
   updates = write.catch(() => {});
   return write;
 }
 
 function flush() {
-  // 一次发送失败就保留当前队列。下次开启同类任务时自动重试。
+  // 发送失败时保留队列，下次引导自动重试。
   sending = sending.then(async () => {
     for (;;) {
       await updates;
@@ -89,8 +100,8 @@ function flush() {
   return sending;
 }
 
-export async function contributeSharedLookup(lookup: ScopedLookup) {
-  const entry = parseSharedLookup(lookup);
+export async function contributeSharedExperience(candidate: SharedExperienceInput) {
+  const entry = parseSharedExperience(candidate);
   if (!entry || !await enabled()) return;
   const contents = JSON.stringify(entry);
   await updateOutbox(entries => [...entries.filter(item => JSON.stringify(item) !== contents), entry].slice(-sharedLookupLimit));

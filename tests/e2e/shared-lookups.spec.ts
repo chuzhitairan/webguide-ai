@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { createApp } from '../../apps/api/src/app.js';
 import { openSharedLookupStore } from '../../apps/api/src/shared-lookup-store.js';
-import { sharedLookupPath, sharedLookupSite, sharedLookupUrl, sharedLookupVersion } from '../../apps/api/src/shared-lookup.js';
+import { sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '../../apps/api/src/shared-lookup.js';
 import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
 import type { TrialSnapshot } from '../../apps/api/src/trial-record.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
@@ -9,14 +9,21 @@ import { expect, mockModel, test } from './fixtures.js';
 
 const key = 'shared-lookups-test-key';
 const query = 'Windows installer';
-const origin = 'https://' + sharedLookupSite;
+const site = 'downloads.example.test';
+const origin = 'https://' + site;
 const submitted: unknown[] = [];
+const sharedRequests: string[] = [];
 let server: ReturnType<typeof createApp>;
 
 async function prepare(panel: Page, calls: GuideRequest[]) {
   const context = panel.context();
+  await panel.getByText('模型设置', { exact: true }).click();
+  await expect(panel.getByLabel('启用导航经验（试验）')).toBeChecked();
+  await expect(panel.getByLabel('共享导航经验（试验）')).toBeChecked();
+  await panel.getByText('模型设置', { exact: true }).click();
   await context.route(sharedLookupUrl + '*', async route => {
     const request = route.request();
+    sharedRequests.push(request.method());
     const url = new URL(request.url());
     const payload = request.postData() ?? undefined;
     if (request.method() === 'POST') submitted.push(request.postDataJSON());
@@ -36,7 +43,7 @@ async function prepare(panel: Page, calls: GuideRequest[]) {
         <tr><td><a id="arm64" href="/ftp/python/arm64.exe">Windows installer (ARM64)</a></td><td>Windows</td><td></td></tr>
         </tbody></table></main>` });
   });
-  const closeMock = await mockModel(panel, key, async input => {
+  return mockModel(panel, key, async input => {
     calls.push(input);
     const platform = input.goal.includes('ARM64') ? 'ARM64' : 'x64';
     const nodes = input.reads.flatMap(read => read.nodes);
@@ -50,10 +57,6 @@ async function prepare(panel: Page, calls: GuideRequest[]) {
     return target ? { kind: 'point', targetId: target.id, scopeId: target.region, requirements }
       : { kind: 'observe', queries: [{ type: 'search', query: `${query} (${platform})` }], requirements };
   }, undefined, true);
-  await panel.getByText('模型设置', { exact: true }).click();
-  await panel.getByLabel('共享公开搜索经验（试验）').check();
-  await panel.getByText('模型设置', { exact: true }).click();
-  return closeMock;
 }
 
 async function guide(panel: Page, activate: (page: Page) => Promise<void>, version: string, platform: string) {
@@ -82,10 +85,10 @@ test.describe('两份独立的浏览器配置自动共享搜索经验', () => {
     try {
       await guide(panel, activate, '31310', 'x64');
       expect(calls).toHaveLength(2);
-      const list = () => server.inject(`${sharedLookupPath}?site=${sharedLookupSite}&version=${sharedLookupVersion}`);
+      const list = () => server.inject(`${sharedLookupPath}?site=${site}&version=${sharedLookupVersion}`);
       await expect.poll(async () => (await list()).json().entries).toMatchObject([{ term: query, query,
         panel: { role: 'table', label: 'File / Platform / MD5' } }]);
-      expect(submitted).toEqual([{ site: sharedLookupSite, term: query, query, panel: { role: 'table', label: 'File / Platform / MD5' } }]);
+      expect(submitted).toEqual([{ site, term: query, query, panel: { role: 'table', label: 'File / Platform / MD5' } }]);
       const previous = (await list()).json().entries[0].id;
       const retry = await server.inject({ method: 'POST', url: sharedLookupPath, payload: submitted[0] as object });
       expect(retry.json()).toEqual({ id: previous });
@@ -124,6 +127,20 @@ test.describe('两份独立的浏览器配置自动共享搜索经验', () => {
       expect(getScope(calls[0])).toMatchObject({ type: 'search', query, region: expect.any(Number) });
       expect(getScope(calls[1])).toMatchObject({ type: 'search', query, region: expect.any(Number) });
       expect(getScope(calls[1])).not.toEqual(getScope(calls[0]));
+    } finally { await closeMock(); }
+  });
+
+  test('显式关闭共享后仍可使用本机导航', async ({ extension: { panel, activate } }) => {
+    await panel.getByRole('button', { name: '暂不开启' }).click();
+    const calls: GuideRequest[] = [];
+    const closeMock = await prepare(panel, calls);
+    try {
+      await panel.getByText('模型设置', { exact: true }).click();
+      await panel.getByLabel('共享导航经验（试验）').uncheck();
+      const before = sharedRequests.length;
+      await guide(panel, activate, '31311', 'ARM64');
+      expect(calls).toHaveLength(2);
+      expect(sharedRequests).toHaveLength(before);
     } finally { await closeMock(); }
   });
 });

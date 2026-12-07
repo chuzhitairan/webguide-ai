@@ -6,6 +6,7 @@ import type { FrameLocator, Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
 import type { ExperienceHint, VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
+import { sharedLookupUrl } from '../../apps/api/src/shared-lookup.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
@@ -79,6 +80,8 @@ export const test = base.extend<{ showTrialConsent: boolean; launchInDock: boole
         headless: true,
       });
       try {
+        // 共享经验默认开启。只有专项场景替换这条拦截并连接独立的测试库。
+        await context.route(sharedLookupUrl + '*', route => route.fulfill({ status: 503 }));
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
         const extensionId = new URL(worker.url()).hostname;
         const panel = context.pages()[0] ?? await context.newPage();
