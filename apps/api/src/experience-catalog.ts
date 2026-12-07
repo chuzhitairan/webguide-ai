@@ -12,6 +12,8 @@ export interface ExperienceEntry {
   destination?: { title: string; url: string; confirmation?: string };
 }
 
+export type ExperienceHint = Pick<ExperienceEntry, 'goal' | 'when' | 'advice' | 'check'>;
+
 export type VerifiedDestination = NonNullable<ExperienceEntry['destination']> & {
   id: string;
   sourceOrigin?: string;

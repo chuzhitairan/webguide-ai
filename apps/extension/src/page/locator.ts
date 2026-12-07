@@ -3,6 +3,13 @@ export function pageParent(element: Element): Element | null {
   return element.assignedSlot ?? element.parentElement ?? (root.nodeType === 11 ? (root as ShadowRoot).host ?? null : null);
 }
 
+export function insidePageScope(element: Element, scope: Element): boolean {
+  for (let parent = pageParent(element); parent; parent = pageParent(parent)) {
+    if (parent === scope) return true;
+  }
+  return false;
+}
+
 export function overflowOnAxis(style: CSSStyleDeclaration, axis: 'x' | 'y'): string {
   const [x, y = x] = style.overflow.split(/\s+/);
   return axis === 'x' ? style.overflowX || x : style.overflowY || y;
@@ -72,6 +79,15 @@ export function revealVertically(element: Element): boolean {
   return true;
 }
 
+function hasEmptyClip(style: CSSStyleDeclaration): boolean {
+  // 绝对定位的控件可能仍占有可测量的矩形，但整个绘制区域已被 clip 裁掉。
+  if (style.position !== 'absolute' && style.position !== 'fixed') return false;
+  const clip = /^rect\(([^)]+)\)$/.exec(style.clip)?.[1];
+  if (!clip) return false;
+  const [top, right, bottom, left] = clip.trim().split(/[\s,]+/).map(coordinate => Number.parseFloat(coordinate));
+  return right <= left || bottom <= top;
+}
+
 // 节点移除或所在区域被隐藏后，原目标失效。开放 Shadow DOM 也要检查宿主。
 export function isVisibleTarget(element: Element, root: Document, { asControlLabel = false } = {}): boolean {
   const view = root.defaultView;
@@ -86,7 +102,7 @@ export function isVisibleTarget(element: Element, root: Document, { asControlLab
     const hiddenFromAccessibility = node.getAttribute('aria-hidden') === 'true' && !(asControlLabel && node === element);
     if (hiddenFromAccessibility || node.matches('[hidden], .webguide-popover, .driver-overlay')
       || style.display === 'none' || style.opacity === '0'
-      || style.contentVisibility === 'hidden') return false;
+      || style.contentVisibility === 'hidden' || hasEmptyClip(style)) return false;
   }
   return true;
 }
@@ -114,7 +130,7 @@ function compact(value?: string | null): string {
   return value?.replace(/\s+/g, ' ').trim().slice(0, 120) ?? '';
 }
 
-function publicText(element: Element, excludeRowActions = false, excludeNestedItems = false): string {
+function publicText(element: Element, excludeRowActions = false, excludeNestedItems = false, includeHiddenLabel = false): string {
   const view = element.ownerDocument.defaultView;
   if (element.matches('select') || element.closest(privateContent) || !view) return '';
   const parts: string[] = [];
@@ -129,10 +145,14 @@ function publicText(element: Element, excludeRowActions = false, excludeNestedIt
           || (excludeRowActions && child.matches(rowActions))
           || (excludeNestedItems && child.matches(nestedItems))) return NodeFilter.FILTER_REJECT;
         const style = view.getComputedStyle(child);
-        if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden') return NodeFilter.FILTER_REJECT;
+        if (!includeHiddenLabel && (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden')) {
+          return NodeFilter.FILTER_REJECT;
+        }
       }
       const parent = node.nodeType === 3 && node.parentElement;
-      if (parent && parent !== element && /^(hidden|collapse)$/.test(view.getComputedStyle(parent).visibility)) return NodeFilter.FILTER_SKIP;
+      if (!includeHiddenLabel && parent && parent !== element && /^(hidden|collapse)$/.test(view.getComputedStyle(parent).visibility)) {
+        return NodeFilter.FILTER_SKIP;
+      }
       return node.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     },
   });
@@ -154,13 +174,13 @@ export function listEntryLabel(element: Element): string {
   return publicText(element, true, true);
 }
 
-export function controlLabel(element: Element, { useContents = true, excludeRowActions = false } = {}): string {
+export function controlLabel(element: Element, { useContents = true, excludeRowActions = false, includeHiddenLabel = false } = {}): string {
   // 开放 Shadow DOM 内的标签引用在原树内解析；表单的当前值不会进入名称。
   const root = element.getRootNode() as Document | ShadowRoot;
   const referenced = element.getAttribute('aria-labelledby')?.trim().split(/\s+/).slice(0, 8)
-    .map(id => root.getElementById?.(id)).map(label => label ? publicText(label) : '').join(' ');
+    .map(id => root.getElementById?.(id)).map(label => label ? publicText(label, false, false, includeHiddenLabel) : '').join(' ');
   const labels = (element as HTMLInputElement).labels;
-  const associated = labels ? [...labels].slice(0, 8).map(label => publicText(label)).join(' ') : '';
+  const associated = labels ? [...labels].slice(0, 8).map(label => publicText(label, false, false, includeHiddenLabel)).join(' ') : '';
   return compact(referenced) || compact(element.getAttribute('aria-label'))
     || compact(associated) || (useContents && excludeRowActions ? publicText(element, true) : '')
     || (useContents ? publicText(element) : '')

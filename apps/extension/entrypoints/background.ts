@@ -1,6 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
-import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
+import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, goalDraftKey, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
 
@@ -51,7 +51,7 @@ export default defineBackground(() => {
       // 先忘掉停靠状态，换页回调就不会重新挂出球。
       docks.set(windowId, null);
       discardDock(dock, 'close');
-      await browser.storage.session.remove(dockKey(windowId));
+      await browser.storage.session.remove([dockKey(windowId), goalDraftKey(windowId)]);
     }
     await closed;
   }
@@ -234,6 +234,11 @@ export default defineBackground(() => {
         }
         return respond(null);
       }
+      if (isDock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
+        // 先保存待提交的文字，卡片即使重新创建也能恢复输入。
+        await browser.storage.session.set({ [goalDraftKey(windowId)]: command.goalDraft.slice(0, 500) }).catch(() => {});
+        if (docks.get(windowId) !== dock) return respond(null);
+      }
       const state = await getController(windowId).control(command);
       respond(state);
       if (command.kind === 'minimize' || command.kind === 'fold-ball') {
@@ -259,12 +264,12 @@ export default defineBackground(() => {
     const dock = docks.get(windowId);
     if (dock) discardDock(dock);
     docks.delete(windowId);
-    void browser.storage.session.remove(dockKey(windowId)).catch(() => {});
+    void browser.storage.session.remove([dockKey(windowId), goalDraftKey(windowId)]).catch(() => {});
     for (const [owner, opened] of docks) {
       if (opened?.popup?.id === windowId) {
         hideDockPage(opened.tabId);
         docks.delete(owner);
-        void browser.storage.session.remove(dockKey(owner)).catch(() => {});
+        void browser.storage.session.remove([dockKey(owner), goalDraftKey(owner)]).catch(() => {});
         controllers.get(owner)?.setCompact(true);
       }
     }

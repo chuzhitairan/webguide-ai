@@ -130,12 +130,19 @@ for (let pair = 1; pair <= 3; pair++) {
             try {
               const reply = await decide(input, signal, experienceForSite(catalog, input.page.site));
               const raw = reply && typeof reply === 'object'
-                ? reply as { kind?: unknown; requirements?: unknown; proofs?: unknown } : undefined;
+                ? reply as { kind?: unknown; requirements?: unknown; proofs?: unknown; targetId?: unknown; scopeId?: unknown } : undefined;
               const accepted = validateDecision(reply, input);
               if (!accepted) serviceOutcomes.push('decision-rejected');
               if (raw?.kind === 'observe') observations++;
               if (accepted && !signal.aborted) latestAccepted = { request, input };
+              const nodes = [...input.page.nodes, ...input.reads.flatMap(read => read.nodes)];
+              const target = nodes.find(node => node.id === raw?.targetId);
               decisions.push({ request, kind: raw?.kind, finishOnly: input.finishOnly, feedback: input.feedback,
+                targetRegion: nodes.find(node => node.id === target?.region)?.label,
+                scope: nodes.find(node => node.id === raw?.scopeId)?.label,
+                sameNameCandidates: input.reads.filter(read => read.query.type === 'inspect' && read.query.property === 'scope')
+                  .flatMap(read => read.nodes.filter(node => node.label === 'Add export settings')
+                    .map(node => ({ region: nodes.find(scope => scope.id === node.region)?.label, viewport: node.viewport }))),
                 expectedResults: (accepted?.requirements ?? input.requirements)?.map(({ source }) => source),
                 submittedConditions: Array.isArray(raw?.requirements) ? raw.requirements.length : 0,
                 submittedProofs: Array.isArray(raw?.proofs) ? raw.proofs.length : 0,

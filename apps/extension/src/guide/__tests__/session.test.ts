@@ -65,6 +65,41 @@ it('重复补看无结果时只用已有证据收尾，普通点击不会重启�
   expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '打开发布设置。' });
 });
 
+it('最后一次判断开页时丢弃已排队的旧页更新，到达新页后继续核对', async () => {
+  const goal = '打开入门手册';
+  const checks = [{ id: heading.id, field: 'label' as const, equals: heading.label }];
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'observe', queries: [search] })
+    .mockResolvedValueOnce({ kind: 'observe', queries: [inspect] })
+    .mockResolvedValueOnce({ kind: 'openPage', index: 0, destination: { targetId: button.id, title: '入门手册' },
+      requirements: [{ quote: goal, result: '入门手册已打开', source: 'arrival' }] })
+    .mockResolvedValueOnce({ kind: 'keep', proofs: [{ index: 0, checks }] });
+  let finishOpening!: (value: boolean) => void;
+  const opening = new Promise<boolean>(resolve => { finishOpening = resolve; });
+  const open = vi.fn().mockReturnValue(opening);
+  const report = vi.fn();
+  const view: GuidePage = {
+    async snapshot() { return { site: 'example.test', title: 'Library', nodes: [button], truncated: false }; },
+    async read() { return [{ query: search, nodes: [button], truncated: false, status: 'ok' }]; },
+    async apply() { return true; }, async verify() { return true; }, trackScroll() {}, clear() {}, open,
+  };
+  const session = createGuideSession(goal, { choose, report });
+  const first = session.attach(view);
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  await session.refresh('soft');
+  finishOpening(true);
+  await first;
+  expect(report).toHaveBeenLastCalledWith({ kind: 'reading', text: '正在打开入门手册…' });
+
+  session.detach();
+  const arrived = { ...view, async snapshot() { return { site: 'example.test', title: 'Guide', nodes: [heading], truncated: false }; } };
+  await session.attach(arrived);
+  expect(choose.mock.calls.map(([input]) => [input.page.title, input.finishOnly])).toEqual([
+    ['Library', false], ['Library', false], ['Library', true], ['Guide', false],
+  ]);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。入门手册已打开。' });
+});
+
 it('人工暂停会取消正在等待的判断，继续时保留已用额度', async () => {
   let reply!: (decision: Decision) => void;
   const previous = new Promise<Decision>(resolve => { reply = resolve; });
@@ -232,6 +267,62 @@ it('找到正确入口时，一次回复同时给出条件和证据并结束', a
     { source: 'point', targetId: 2, checks: [{ id: 2, field: 'label', equals: button.label }] },
   ], '已完成。找到发布设置。', true);
   expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布设置。' });
+});
+
+it.each([{ declared: true, proved: true }, { declared: true, proved: false }, { declared: false, proved: true }])(
+  '蓝框和终点同名时复查一次（已声明 $declared，复查通过 $proved）', async ({ declared, proved }) => {
+  const goal = declared ? '指出发布文件的链接，停在链接上' : '指出 Release files 链接，只标出来';
+  const target: Evidence = { ...button, role: 'link', label: 'Release files' };
+  const proof = { index: 0, targetId: target.id, checks: [{ id: target.id, field: 'label', equals: target.label }] } as const;
+  const requirements = [{ quote: goal, result: '找到 Release files 链接', source: 'point' as const }];
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>().mockResolvedValueOnce({
+    kind: 'highlight', targetId: target.id, instruction: '这就是 Release files 链接，可以停在这里。',
+    ...(declared ? { requirements } : {}),
+  });
+  if (proved) choose.mockResolvedValueOnce({ kind: 'keep', proofs: [{ ...proof, checks: [...proof.checks] }],
+    ...(declared ? {} : { requirements }) });
+  else choose.mockRejectedValueOnce(new RejectedGuideDecision());
+  const apply = vi.fn<GuidePage['apply']>().mockResolvedValue(true);
+  const verify = vi.fn<GuidePage['verify']>().mockResolvedValue(true);
+  const report = vi.fn();
+  const session = createGuideSession(goal, { choose, report });
+  await session.attach({
+    async snapshot() { return { title: 'Project', site: 'example.test', nodes: [target], truncated: false }; },
+    async read() { return []; }, apply, verify, trackScroll() {}, clear() {},
+  });
+
+  expect(apply).toHaveBeenCalledOnce();
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.lastCall?.[0]).toMatchObject({
+    finishOnly: true, previous: { target },
+    feedback: expect.stringContaining('蓝框已指向「Release files」'),
+  });
+  if (proved) {
+    expect(verify).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到 Release files 链接。' });
+  } else {
+    expect(verify).not.toHaveBeenCalled();
+    expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '这就是 Release files 链接，可以停在这里。' });
+  }
+});
+
+it.each(['arrival', 'point'] as const)('仍需操作时保持引导（%s）', async source => {
+  const goal = source === 'arrival' ? '打开 Release files 页面' : '指出这个版本里 ARM64 的实际下载链接';
+  const target: Evidence = { ...button, role: 'link', label: 'Release files' };
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>().mockResolvedValueOnce({
+    kind: 'highlight', targetId: target.id, instruction: '请点击 Release files。',
+    requirements: [{ quote: goal, result: source === 'arrival' ? '到达 Release files 页面' : '找到 ARM64 下载链接', source }],
+  });
+  const verify = vi.fn<GuidePage['verify']>();
+  const report = vi.fn();
+  const session = createGuideSession(goal, { choose, report });
+  await session.attach({
+    async snapshot() { return { title: 'Project', site: 'example.test', nodes: [target], truncated: false }; },
+    async read() { return []; }, async apply() { return true; }, verify, trackScroll() {}, clear() {},
+  });
+  expect(choose).toHaveBeenCalledOnce();
+  expect(verify).not.toHaveBeenCalled();
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '请点击 Release files。' });
 });
 
 it.each([true, false])('同一入口的两个目标先复查（能消除冲突：%s）', async canResolve => {

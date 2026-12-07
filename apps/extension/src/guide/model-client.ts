@@ -2,7 +2,7 @@ import catalog from '../../../api/experience-catalog.json';
 import { createModelGuide, ModelRequestError, requestsWebSearch, validateDecision } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
 import { destinationsForSite, experienceForSite } from '../../../api/src/experience-catalog.js';
-import type { ExperienceCatalog, VerifiedDestination } from '../../../api/src/experience-catalog.js';
+import type { ExperienceCatalog, ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
 import type { GuideRequest } from '../../../api/src/guide-protocol.js';
 import { GuideInterrupted } from './diagnostics.js';
@@ -37,7 +37,8 @@ function userDestinations(input: GuideRequest): VerifiedDestination[] {
 }
 
 export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal,
-  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext, onDiagnostic?: (info: RequestDiagnostic) => void) {
+  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext, onDiagnostic?: (info: RequestDiagnostic) => void,
+  localHints: readonly ExperienceHint[] = []) {
   const started = performance.now();
   let headersMs: number | undefined;
   function report(result: RequestResult) {
@@ -77,7 +78,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       headersMs = Math.round(performance.now() - started);
       return response;
     }, maySearch ? sources => { webSources = sources; } : undefined);
-    value = await decide(input, requestSignal, siteExperience, destinations, allowOpenPage);
+    value = await decide(input, requestSignal, [...siteExperience, ...localHints], destinations, allowOpenPage);
     requestSignal.throwIfAborted();
   } catch (error) {
     if (requestSignal.aborted) {

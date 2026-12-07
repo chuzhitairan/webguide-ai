@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
-import { controlMessage, defaultSettings, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
+import { controlMessage, defaultSettings, goalDraftKey, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
 import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
 import { trialConsentKey } from '../guide/trial-client.js';
+import { sharedLookupEnabledKey } from '../guide/shared-lookups.js';
 import { QuickGuide } from './QuickGuide.js';
 import { TrialFeedback } from './TrialFeedback.js';
 import { TrialSettings } from './TrialSettings.js';
@@ -15,6 +16,7 @@ const emptyView: GuideViewState = { goal: '', status: initialStatus, active: fal
 export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
   const [settings, setSettings] = useState(defaultSettings);
+  const [useSharedLookups, setUseSharedLookups] = useState(false);
   const [allowOpenPage, setAllowOpenPage] = useState(true);
   const [modelKey, setModelKey] = useState('');
   const [answer, setAnswer] = useState('');
@@ -31,6 +33,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   const windowActions = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const condense = useRef<'waiting' | 'running' | null>(null);
+  const sharedSettingWrite = useRef(Promise.resolve());
   const { status, active } = view;
   const embeddedDock = dock && window.parent !== window;
   const taskOnAnotherTab = view.returnTabId !== undefined;
@@ -61,15 +64,17 @@ export function App({ dock = false }: { dock?: boolean }) {
       const accepted = await control({ kind: 'expand' });
       if (!mounted || !accepted) return;
       const [model, preferences] = await Promise.all([
-        browser.storage.session.get(modelSessionKey),
-        browser.storage.local.get([modelSettingsKey, trialConsentKey]),
+        browser.storage.session.get([modelSessionKey, goalDraftKey(id)]),
+        browser.storage.local.get([modelSettingsKey, trialConsentKey, sharedLookupEnabledKey]),
       ]);
       if (!mounted) return;
       if (!receivedUpdate) setView(accepted);
-      setGoal(accepted.goal);
+      const savedGoal = model[goalDraftKey(id)];
+      setGoal(dock && !accepted.active && typeof savedGoal === 'string' ? savedGoal : accepted.goal);
       const session = model[modelSessionKey] as ModelSession | undefined;
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings(restoreModelSettings(savedSettings));
+      setUseSharedLookups(preferences[sharedLookupEnabledKey] === true);
       if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
       const consent = preferences[trialConsentKey];
       if (typeof consent === 'boolean') setTrialConsent(consent);
@@ -108,7 +113,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   function foldCard() {
     condense.current = null;
     setShowWindowActions(false);
-    void control({ kind: 'fold-ball' });
+    void control({ kind: 'fold-ball', goalDraft: showForm && !active ? goal : undefined });
   }
 
   useEffect(() => {
@@ -123,7 +128,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     }
     document.addEventListener('keydown', onEscape);
     return () => document.removeEventListener('keydown', onEscape);
-  }, [dock, showWindowActions]);
+  }, [dock, showWindowActions, goal, active, showForm]);
 
   useEffect(() => {
     if (!showWindowActions) return;
@@ -152,7 +157,8 @@ export function App({ dock = false }: { dock?: boolean }) {
   function start(resume: boolean, options = settings) {
     setAnswer('');
     if (dock) condense.current = 'waiting';
-    void control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume });
+    // 用户可以在打开共享后立刻开始。先让后台读到刚保存的选择。
+    void sharedSettingWrite.current.then(() => control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume }));
   }
 
   const pauseOrContinue = active && !taskOnAnotherTab && (status.kind === 'paused'
@@ -259,6 +265,19 @@ export function App({ dock = false }: { dock?: boolean }) {
             onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
           启用导航经验（试验）
         </label>
+        {settings.useExperience && <label className="checkbox">
+          <input type="checkbox" checked={useSharedLookups} onChange={event => {
+            const enabled = event.target.checked;
+            setUseSharedLookups(enabled);
+            sharedSettingWrite.current = sharedSettingWrite.current.then(() =>
+              browser.storage.local.set({ [sharedLookupEnabledKey]: enabled })).catch(() => {
+              setUseSharedLookups(current => current === enabled ? !enabled : current);
+            });
+          }} />
+          <span>共享公开搜索经验（试验）
+            <small className="setting-note">自动收发 Python 发布页的表头与搜索短词。</small>
+          </span>
+        </label>}
         <label className="checkbox">
           <input type="checkbox" checked={allowOpenPage} onChange={event => {
             setAllowOpenPage(event.target.checked);

@@ -5,14 +5,14 @@ import { chromium, test as base } from '@playwright/test';
 import type { FrameLocator, Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
-import type { VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
+import type { ExperienceHint, VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
 const mockEndpoint = mockOrigin + '/v1/chat/completions';
 
 export async function mockModel(panel: Page, key: string,
-  decide: (input: GuideRequest, signal: AbortSignal, destinations: VerifiedDestination[]) => Promise<unknown>,
+  decide: (input: GuideRequest, signal: AbortSignal, destinations: VerifiedDestination[], experience: ExperienceHint[]) => Promise<unknown>,
   report?: (outcome: 'replied' | 'client-disconnected') => void, useExperience = false, endpoint = mockEndpoint,
   controls: Page | FrameLocator = panel) {
   const context = panel.context();
@@ -32,10 +32,10 @@ export async function mockModel(panel: Page, key: string,
       // 只替代模型的 HTTPS 接口，浏览器照常拼消息、发送和验证回复。
       const { messages } = request.postDataJSON();
       const focus = JSON.parse(messages[1].content);
-      const { page, reads, previous, feedback, recentAction, recentClick, destinations = [] } = JSON.parse(messages[2].content);
+      const { page, reads, previous, feedback, recentAction, recentClick, destinations = [], experience = [] } = JSON.parse(messages[2].content);
       const result = await decide({ ...focus, page, reads, previous, feedback,
         ...(recentAction === undefined ? {} : { recentAction }),
-        ...(recentClick === undefined ? {} : { recentClick }) }, controller.signal, destinations);
+        ...(recentClick === undefined ? {} : { recentClick }) }, controller.signal, destinations, experience);
       if (controller.signal.aborted) return;
       await route.fulfill({ json: { choices: [{ message: { content: JSON.stringify(result) } }] } });
       report?.('replied');

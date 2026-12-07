@@ -4,13 +4,16 @@ import type { ModelConfig } from '../../../api/src/guide.js';
 import { trialTraceLimits } from '../../../api/src/trial-record.js';
 import type { TrialEvent, TrialSnapshot, TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from './browser-link.js';
-import { initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
+import { goalDraftKey, initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
 import { modelProviders, restoreModelSettings } from './model-providers.js';
 import { chooseGuide } from './model-client.js';
+import { headingSizeDirection, readExperienceComparison, recallHeadingSizes, recallScopedEntrances, recallScopedLookups, saveHeadingSize,
+  saveScopedEntrance, saveScopedLookup } from './learned-experience.js';
 import { createGuideSession, guideRequestLimit } from './session.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { describeModelStep, sendTrial, trialConsentKey } from './trial-client.js';
+import { contributeSharedLookup, prepareSharedLookups, sharedLookupsFor } from './shared-lookups.js';
 import type { HighlightDiagnostic, Interruption, RequestDiagnostic } from './diagnostics.js';
 
 type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
@@ -195,10 +198,10 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     trial = { id: previous?.id ?? (resume ? trial?.id : undefined) ?? crypto.randomUUID(),
       revision: previous?.revision ?? 0, startedAt: previous?.startedAt ?? Date.now(), events: previous?.events ?? [],
       goal, site: previous?.site ?? '', guideStage: 'reading', modelCalls: previous?.modelCalls ?? (resume ? draft?.used ?? 0 : 0),
-      experienceEnabled: previous?.experienceEnabled ?? false };
+      experienceEnabled: Boolean(previous?.experienceEnabled || settings.useExperience) };
     const earlierCalls = trial.modelCalls - used;
     const trialId = trial.id;
-    function log(kind: 'model' | 'highlight', detail: string) {
+    function log(kind: 'model' | 'highlight' | 'experience', detail: string) {
       if (recording && trial?.id === trialId) changeTrial({}, { kind, detail });
     }
     function logHighlight(event: HighlightDiagnostic, site: string, call: number) {
@@ -231,6 +234,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
         browser.storage.session.set({ [modelSessionKey]: { settings, key: model.key } satisfies ModelSession }),
+        browser.storage.session.remove(goalDraftKey(windowId)),
         save(draft),
       ]);
       if (action !== task) return;
@@ -239,15 +243,38 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         return;
       }
       const mayOpen = () => allowOpenPage && mayOpenPage;
+      let prefetchedLookups = settings.useExperience ? prepareSharedLookups(binding.site) : undefined;
+      const direction = settings.useExperience ? headingSizeDirection(goal) : undefined;
+      const mode = direction ? await readExperienceComparison().catch(() => 'adaptive' as const) : 'adaptive';
+      if (action !== task) return;
       const guiding = createGuideSession(goal, {
         used, progress, report,
+        entranceExperience: settings.useExperience ? {
+          recall: recallScopedEntrances,
+          save: saveScopedEntrance,
+          async recallLookups(site, taskGoal) {
+            // 首次读页面时沿用启动阶段的请求，即使目录已经下载完。
+            const prefetched = site === binding.site ? prefetchedLookups : undefined;
+            prefetchedLookups = undefined;
+            const local = await recallScopedLookups(site, taskGoal).catch(() => []);
+            const shared = await sharedLookupsFor(site, taskGoal, !local.length, prefetched).catch(() => []);
+            for (const entry of shared) if (entry.sharedId) log('experience', JSON.stringify({ id: entry.sharedId, outcome: 'received' }));
+            return [...local, ...shared];
+          },
+          async saveLookup(entry, share) {
+            await saveScopedLookup(entry);
+            if (share) await contributeSharedLookup(entry);
+          },
+          recordShared(id, outcome) { log('experience', JSON.stringify({ id, outcome })); },
+        } : undefined,
+        headingExperience: direction ? { direction, mode, recall: recallHeadingSizes, save: saveHeadingSize } : undefined,
         highlight(event, site, call) { logHighlight(event, site, earlierCalls + call); },
-        async choose(observation, signal, context) {
+        async choose(observation, signal, context, experience) {
           const call = trial?.modelCalls ?? 0;
           let diagnostic: RequestDiagnostic | undefined;
           try {
             const result = await chooseGuide(observation, model, signal, settings.useExperience, mayOpen(), context,
-              value => { diagnostic = value; });
+              value => { diagnostic = value; }, experience);
             if (recording && trial?.id === trialId) log('model', describeModelStep(model.name, observation, result, call, diagnostic));
             return result;
           } catch (error) {
@@ -259,7 +286,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         saveUsed(count) {
           if (action !== task) return Promise.resolve();
           draft = { ...draft, goal, used: count };
-          changeTrial({ modelCalls: earlierCalls + count, experienceEnabled: Boolean(trial?.experienceEnabled || settings.useExperience) });
+          changeTrial({ modelCalls: earlierCalls + count });
           return save(draft);
         },
         saveProgress(next) {

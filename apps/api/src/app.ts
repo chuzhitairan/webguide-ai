@@ -8,6 +8,8 @@ import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
 import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { TrialStore } from './trial-store.js';
+import { parseSharedLookup, sharedLookupPath, sharedLookupSite, sharedLookupVersion } from './shared-lookup.js';
+import type { SharedLookupStore } from './shared-lookup-store.js';
 
 const guidePath = '/api/v1/guide';
 // 比扩展的 15 秒多留一点时间。收到浏览器断开通知时会立即中止上游。
@@ -34,9 +36,31 @@ function hasToken(authorization: string | undefined, token: string): boolean {
 
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
-  trials?: TrialStore): FastifyInstance {
+  trials?: TrialStore, sharedLookups?: SharedLookupStore): FastifyInstance {
   const app = Fastify();
   app.get('/health', async () => ({ status: 'ok' }));
+
+  if (sharedLookups) {
+    app.addHook('onClose', async () => sharedLookups.close());
+    app.get(sharedLookupPath, async (request, reply) => {
+      const { site, version } = request.query as { site?: string; version?: string };
+      if (site !== sharedLookupSite || version !== String(sharedLookupVersion)) {
+        return reply.code(400).send({ error: '站点或经验目录版本不受支持。' });
+      }
+      return { version: sharedLookupVersion, site, entries: sharedLookups.list(site) };
+    });
+    let minute = -1;
+    let submissions = 0;
+    app.post(sharedLookupPath, { bodyLimit: 2_048, onRequest: async (_request, reply) => {
+      const current = Math.floor(Date.now() / 60_000);
+      if (minute !== current) { minute = current; submissions = 0; }
+      if (++submissions > 120) return reply.code(429).send({ error: '经验提交过多。' });
+    } }, async (request, reply) => {
+      const lookup = parseSharedLookup(request.body);
+      if (!lookup) return reply.code(400).send({ error: '搜索经验格式不正确。' });
+      return { id: sharedLookups.save(lookup) };
+    });
+  }
 
   if (trials) {
     app.addHook('onClose', async () => trials.close());

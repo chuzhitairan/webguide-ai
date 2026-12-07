@@ -1,13 +1,17 @@
-import { acceptsRequirements, canReviewRequirements } from '../../../api/src/guide-protocol.js';
-import type { Decision, EvidenceCheck, GuideRequest, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
-import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
+import { acceptsRequirements, canReviewRequirements, pointRoles, requestsEditorArrival } from '../../../api/src/guide-protocol.js';
+import type { Decision, EvidenceCheck, GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
+import type { ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
+import { headingSizeHints, inferLookupTerm, isDirectHeadingSizeGoal, mentionsSubject } from './experience-map.js';
+import type { ScopedEntrance, ScopedLookup } from './experience-map.js';
+import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';
+import type { EntranceRecall, ExperienceRecall } from './page-messages.js';
 
 export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true };
-export type PageProof = { source: 'page' | 'arrival'; checks: EvidenceCheck[] }
+export type PageProof = { source: 'page' | 'arrival' | 'disclosure'; checks: EvidenceCheck[]; editor?: true }
   | { source: 'point'; checks: EvidenceCheck[]; targetId: number };
 export type GuideStatus = {
   kind: 'reading' | 'guiding' | 'asking' | 'waiting' | 'paused' | 'complete';
@@ -20,17 +24,22 @@ export type GuideProgress = { requirements: Requirement[]; confirmed: number[]; 
   webSources?: VerifiedDestination[] };
 
 export interface GuidePage {
-  snapshot(newRound: boolean): Promise<Observation>;
+  snapshot(newRound: boolean, goal?: string): Promise<Observation>;
   read(queries: ReadQuery[]): Promise<ReadResult[]>;
+  recall?(entries: RecalledHeadingSize[], show?: true): Promise<ExperienceRecall>;
+  recallEntrances?(entries: ScopedEntrance[], lookups?: ScopedLookup[], allowRepeat?: true): Promise<EntranceRecall>;
   apply(decision: PageDecision): Promise<boolean>;
-  verify(proofs: PageProof[], finish?: string, reveal?: true): Promise<boolean>;
+  verify(proofs: PageProof[], finish?: string, reveal?: true, learnHeadingSize?: SizeDirection, learnEntrance?: true,
+    learnLookup?: LookupSuggestion):
+    Promise<boolean | { experience: HeadingSizeExperience; source?: HeadingSizeSample }
+      | { entrance?: ScopedEntrance; lookup?: ScopedLookup; shareLookup?: boolean }>;
   trackScroll(id?: number): void;
   clear(invalidate?: boolean): void;
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
 interface SessionOptions {
-  choose(input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext):
+  choose(input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext, experience?: readonly ExperienceHint[]):
     Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
   useNativeSearch?: boolean;
   report(status: GuideStatus): void;
@@ -39,6 +48,19 @@ interface SessionOptions {
   saveUsed?(used: number): Promise<void>;
   progress?: GuideProgress;
   saveProgress?(progress: GuideProgress): void;
+  entranceExperience?: {
+    recall(site: string): Promise<ScopedEntrance[]>;
+    save(entry: ScopedEntrance): Promise<void>;
+    recallLookups?(site: string, goal: string): Promise<ScopedLookup[]>;
+    saveLookup?(entry: ScopedLookup, share?: boolean): Promise<void>;
+    recordShared?(id: string, outcome: 'received' | 'used' | 'matched'): void;
+  };
+  headingExperience?: {
+    direction: SizeDirection;
+    mode: 'adaptive' | 'map' | 'text' | 'fast';
+    recall(site: string, direction: SizeDirection): Promise<RecalledHeadingSize[]>;
+    save(entry: HeadingSizeExperience, source?: HeadingSizeSample): Promise<void>;
+  };
 }
 
 const maxJudgments = 3;
@@ -61,6 +83,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let round = { judgments: 0, elapsed: 0, retried: false };
   let used = options.used ?? 0;
   let shown: NonNullable<GuideRequest['previous']> | undefined;
+  let usedFastHighlight = false;
+  const directHeadingGoal = isDirectHeadingSizeGoal(goal);
   let recentAction = options.progress?.recentAction;
   let recentClick = options.progress?.recentClick;
   let softPending = false;
@@ -138,7 +162,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       && result.kind === 'highlight' && result.targetId !== onlyTarget;
   }
 
-  async function settle(view: GuidePage, current: () => boolean, reveal = false) {
+  async function settle(view: GuidePage, current: () => boolean, reveal = false, lookup?: LookupSuggestion, sharedMatch?: string) {
     const userIndex = requirements.findIndex((item, index) =>
       (item.source === 'user' || arrivalConfirmation?.index === index) && !confirmed.has(index));
     const unshown = [...proofs.entries()].flatMap(([index, proof]) => proof.source === 'point' ? [{ index, proof }] : []);
@@ -147,10 +171,24 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const verifyOnly = userIndex >= 0 || morePoints;
     const text = '已完成。' + requirements.map((item, index) => item.result.replace(/[。！？.!?]+$/, '')
       + (item.source === 'user' || arrivalConfirmation?.index === index ? '（由你确认）' : '')).join('，') + '。';
-    if (!await view.verify([...proofs.values()], verifyOnly ? undefined : text, ...(reveal && nextPoint ? [true as const] : []))
-      || !current()) return false;
+    const learn = !verifyOnly && !answer && requirements.length === 1 && requirements[0].source === 'page'
+      ? options.headingExperience : undefined;
+    const learnEntrance = !verifyOnly && !answer && requirements.length === 1 && !!nextPoint && options.entranceExperience;
+    const checks = [...proofs.values()];
+    const verification = learn ? await view.verify(checks, text, undefined, learn.direction)
+      : learnEntrance ? await view.verify(checks, text, reveal ? true : undefined, undefined, true, lookup)
+      : await view.verify(checks, verifyOnly ? undefined : text, ...(reveal && nextPoint ? [true as const] : []));
+    if (!verification || !current()) return false;
     if (!verifyOnly) {
       completed = true;
+      if (typeof verification === 'object') {
+        if ('experience' in verification) void learn?.save(verification.experience, directHeadingGoal ? verification.source : undefined).catch(() => {});
+        else {
+          if (verification.entrance) void options.entranceExperience?.save(verification.entrance).catch(() => {});
+          if (verification.lookup) void options.entranceExperience?.saveLookup?.(verification.lookup, verification.shareLookup).catch(() => {});
+        }
+      }
+      if (sharedMatch) options.entranceExperience?.recordShared?.(sharedMatch, 'matched');
       options.report({ kind: 'complete', text });
       return true;
     }
@@ -211,6 +249,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const signal = AbortSignal.any([controller.signal, deadline]);
     const current = () => inFlight === controller && !signal.aborted;
     let finishWithKnownEvidence = false;
+    let reviewingPoint = false;
+    let localHints: ExperienceHint[] | undefined;
     let unverifiedTarget: string | undefined;
     const pauseMessage = () => unverifiedTarget
       ? `找到了候选入口「${unverifiedTarget}」，但未能核对它的位置。可以调整页面后继续。`
@@ -231,9 +271,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const request = { ...input, finishOnly, ...(correction ? {
           feedback: [input.feedback, correction].filter(Boolean).join('\n'),
         } : {}) };
-        const result = options.useNativeSearch || webResults.length
-          ? await options.choose(request, signal, { available: canSearch, results: webResults })
-          : await options.choose(request, signal);
+        const webSearch = options.useNativeSearch || webResults.length ? { available: canSearch, results: webResults } : undefined;
+        const result = localHints?.length ? await options.choose(request, signal, webSearch, localHints)
+          : webSearch ? await options.choose(request, signal, webSearch) : await options.choose(request, signal);
         return { result, finishOnly, call };
       }
       try {
@@ -248,7 +288,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     }
 
     try {
-      let snapshot = await targetPage.snapshot(reason === 'user');
+      let snapshot = await targetPage.snapshot(reason === 'user', goal);
       const reads: ReadResult[] = [];
       const queried = new Set<string>();
       const evidence = new Map(snapshot.nodes.map(node => [node.id, node]));
@@ -260,28 +300,127 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       let reviewRequirements = false;
       let followedUpOnProofs = false;
 
+      function addReads(results: ReadResult[]) {
+        reads.push(...results);
+        for (const item of results) {
+          queried.add(queryKey(item.query));
+          for (const node of item.nodes) evidence.set(node.id, node);
+        }
+      }
+
       async function readQueries(queries: ReadQuery[]) {
         const results = await targetPage.read(queries);
         if (!current()) return;
-        reads.push(...results);
-        for (const item of results) for (const node of item.nodes) evidence.set(node.id, node);
+        addReads(results);
         return results;
       }
 
-      async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。', repeatReads = false) {
-        const queries = repeatReads ? reads.map(read => read.query) : [];
-        snapshot = await targetPage.snapshot(false);
+      let recalledCount = 0;
+      let sharedLookup: EntranceRecall['sharedLookup'];
+      let recalledLookups: ScopedLookup[] = [];
+      const usedSharedLookups = new Set<string>();
+
+      function acceptLookup(match: EntranceRecall['sharedLookup']) {
+        sharedLookup = match;
+        if (!match || usedSharedLookups.has(match.id)) return;
+        usedSharedLookups.add(match.id);
+        options.entranceExperience?.recordShared?.(match.id, 'used');
+      }
+
+      const experience = options.headingExperience;
+      if (reason === 'user' && experience && !answer) {
+        const entries = await experience.recall(snapshot.site, experience.direction).catch(() => []);
+        if (!current()) return;
+        if (experience.mode === 'text') localHints = headingSizeHints(entries);
+        else if (entries.length && targetPage.recall) {
+          // 用户打开菜单后也可以命中。已经画过一次快指引，或者刚观察到实际字号变化时，交回常规核对。
+          const adaptive = experience.mode === 'adaptive';
+          const changedSize = snapshot.nodes.some(({ fontSize }) => fontSize?.beforeActionPx !== undefined
+            && fontSize.beforeActionPx !== fontSize.currentPx);
+          const show = (adaptive || (experience.mode === 'fast' && !used && !recentClick))
+            && directHeadingGoal && !usedFastHighlight && !shown && !changedSize && !options.useNativeSearch;
+          const recalled = await targetPage.recall(entries, show || undefined);
+          if (!current()) return;
+          if (recalled.shown) {
+            usedFastHighlight = true;
+            shown = recalled.shown;
+            options.report({ kind: 'guiding', text: shown.instruction });
+            return;
+          }
+          addReads(recalled.reads);
+          recalledCount = recalled.reads.length;
+          // 现场不足以绑定控件时，保留还可能适用的提示。被现场证伪的经验已由页面脚本剔除。
+          if (adaptive && !recalledCount && !changedSize) localHints = headingSizeHints(recalled.possible);
+        }
+      }
+      if (reason !== 'soft' && !experience && !answer && options.entranceExperience && targetPage.recallEntrances) {
+        const [entries, lookups] = await Promise.all([
+          options.entranceExperience.recall(snapshot.site).catch(() => []),
+          options.entranceExperience.recallLookups?.(snapshot.site, goal).catch(() => []) ?? [],
+        ]);
+        if (!current()) return;
+        recalledLookups = lookups;
+        if (entries.length || lookups.length) {
+          const allowRepeat = !used && !options.progress && !requirements.length && !options.useNativeSearch;
+          const { reads: matches, completed: repeated, refresh: needsSnapshot, sharedLookup: recalledLookup } =
+            await targetPage.recallEntrances(entries, lookups, allowRepeat || undefined);
+          if (!current()) return;
+          if (repeated) {
+            completed = true;
+            options.highlight?.({ targetId: repeated.targetId, phase: 'finish', outcome: 'shown' }, snapshot.site, used);
+            options.report({ kind: 'complete', text: repeated.text });
+            return;
+          }
+          if (needsSnapshot) {
+            // 快速定位可能已经滚动页面。回退时用新视口和编号请求模型。
+            snapshot = await targetPage.snapshot(true, goal);
+            if (!current()) return;
+            evidence.clear();
+            for (const node of snapshot.nodes) evidence.set(node.id, node);
+          }
+          addReads(matches);
+          recalledCount = matches.length;
+          acceptLookup(recalledLookup);
+        }
+      }
+
+      async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。',
+        repeatReads = false, rejectedTarget?: number) {
+        // 经验保留的是查找方法。布局变化后重新匹配区域并取新编号。
+        const target = rejectedTarget === undefined ? undefined : evidence.get(rejectedTarget);
+        const scope: ReadQuery | undefined = target && pointRoles.has(target.role)
+          ? { type: 'inspect', id: target.id, property: 'scope' } : undefined;
+        const scopeKey = scope && queryKey(scope);
+        const queries = repeatReads ? reads.slice(recalledCount).map(read => read.query) : [];
+        if (scope && !queries.some(query => queryKey(query) === scopeKey)) queries.unshift(scope);
+        snapshot = await targetPage.snapshot(false, goal);
         reads.length = 0;
+        recalledCount = 0;
+        sharedLookup = undefined;
+        localHints = undefined;
         queried.clear();
         evidence.clear();
         proofs.clear();
         for (const node of snapshot.nodes) evidence.set(node.id, node);
+        if (rejectedTarget !== undefined && recalledLookups.length && current() && targetPage.recallEntrances) {
+          const recalled = await targetPage.recallEntrances([], recalledLookups);
+          if (!current()) return;
+          addReads(recalled.reads);
+          recalledCount = recalled.reads.length;
+          acceptLookup(recalled.sharedLookup);
+        }
         // 高亮复核需要刚找到的候选。重新执行这些查询，让模型能引用仍然有效的编号。
+        feedback = hint;
         if (queries.length && current()) {
           for (const query of queries) queried.add(queryKey(query));
-          await readQueries(queries);
+          const results = await targetPage.read(queries);
+          if (!current()) return;
+          addReads(results.filter(read => queryKey(read.query) !== scopeKey || read.status === 'ok'));
+          if (results.some(read => read.status === 'ok' && queryKey(read.query) === scopeKey)) {
+            feedback = '上次指引未通过核对。扩展已补看同名控件和各自区域。先根据目标选择区域，从同一条候选取 targetId 和 scopeId。屏外候选也可选，扩展会滚到正确位置。'
+              + ' 如果这里已经是用户要找的入口，选好区域和编号后用 point 收尾。';
+          }
         }
-        feedback = hint;
       }
 
       while (current() && runningRound.judgments < maxJudgments && used < guideRequestLimit) {
@@ -328,6 +467,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           if (targetPage.open) {
             options.report({ kind: 'reading', text: `正在打开${destination.title}…` });
             if (await targetPage.open(destination, signal).catch(() => false)) {
+              // 丢掉等开页时排队的旧文档更新。目的页由浏览器重新接入。
+              if (current()) softPending = false;
               if (confirmation) {
                 arrivalConfirmation = { index: result.index, text: confirmation };
                 confirmed.delete(result.index);
@@ -347,13 +488,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           await reread('同一入口的完成证明指向多个控件。请核对唯一的最终控件，把所属对象放在同一条证明的 checks 中。');
           continue;
         }
-        const pageRequirements = requirements.filter((item, index) =>
-          item.source === 'page' || item.source === 'arrival' || (item.source === 'point' && !pointed.has(index)));
+        const pageRequirements = requirements.filter((item, index) => item.source !== 'user' && !pointed.has(index));
         const submitted = new Set<number>();
         for (const { index, checks, targetId } of result.proofs ?? []) {
-          const source = requirements[index]?.source;
+          const requirement = requirements[index];
+          const source = requirement?.source;
           if (pointed.has(index) || !checks.every(check => evidence.has(check.id))) continue;
-          const proof = source === 'page' || source === 'arrival' ? { source, checks } as const
+          const proof = source === 'page' || source === 'arrival' || source === 'disclosure' ? { source, checks,
+            ...(source === 'arrival' && requestsEditorArrival(requirement.quote) ? { editor: true as const } : {}) }
             : source === 'point' && targetId !== undefined && evidence.has(targetId) ? { source, checks, targetId } as const : undefined;
           if (!proof) continue;
           submitted.add(index);
@@ -363,7 +505,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
         // 已有一部分通过时先核对缺项。用户点选后已经到达目的页，也给可能重复的指引一次复核机会。
         const checkBeforeHighlight = result.kind === 'highlight' && recentClick && !shown
-          && pageRequirements.every(item => item.source === 'page' || item.source === 'arrival')
+          && pageRequirements.every(item => item.source !== 'point')
           && [...proofs.values()].some(proof => proof.source === 'arrival');
         if (!finishOnly && !followedUpOnProofs && (result.kind === 'keep' || checkBeforeHighlight)
           && proofs.size > 0 && proofs.size < pageRequirements.length) {
@@ -391,16 +533,48 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
         if (requirements.length && proofs.size === pageRequirements.length) {
           skipHighlight('checking-proof-first');
-          if (await settle(targetPage, current, [...proofs.values()].some(canReveal)) || !current()) return;
+          const finalPoint = proofs.get(0);
+          // 只采纳本轮模型实际查过、且命中最后入口的短词。经验自己的预读不计为新发现。
+          let lookup: LookupSuggestion | undefined;
+          if (options.entranceExperience?.saveLookup && finalPoint?.source === 'point') {
+            for (const read of reads.slice(recalledCount)) {
+              if (read.query.type !== 'search' || read.expandFirst || !read.nodes.some(node => node.id === finalPoint.targetId)) continue;
+              const { query } = read.query;
+              if (result.lookup) {
+                // 模型主动建议的查法必须与本轮实际命中的搜索一致。
+                if (result.lookup.query !== query || !mentionsSubject(goal, result.lookup.term)) continue;
+                lookup = result.lookup;
+                break;
+              }
+              const term = inferLookupTerm(goal, query);
+              if (term) { lookup = { term, query }; break; }
+              // 模型可能直接查完整名称，如「Windows installer (64-bit)」。
+              // 缩短后用同一范围重查，查得到刚才的目标才积累可复用的短词。
+              const shorter = query.replace(/\s+\([^()]+\)$/, '');
+              const broaderTerm = shorter !== query ? inferLookupTerm(goal, shorter) : undefined;
+              if (!broaderTerm) continue;
+              const [verified] = await targetPage.read([{ ...read.query, query: shorter }]);
+              if (!current()) return;
+              if (verified?.status === 'ok' && verified.nodes.some(node => node.id === finalPoint.targetId)) {
+                lookup = { term: broaderTerm, query: shorter };
+                break;
+              }
+            }
+          }
+          const match = finalPoint?.source === 'point' && sharedLookup?.candidates.includes(finalPoint.targetId)
+            ? sharedLookup.id : undefined;
+          if (await settle(targetPage, current, [...proofs.values()].some(canReveal), lookup, match) || !current()) return;
           const point = [...proofs.values()].find(proof => proof.source === 'point');
           if (point?.source === 'point') unverifiedTarget = evidence.get(point.targetId)?.label;
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
           if (finishOnly) break;
           await reread(point
             ? '入口完成证据未通过。请复查目标是否可见可用。若有同名控件，请用 search 和 inspect 比较所属区域，再用 scopeId 指定实际包含目标的区域。'
-            : pageRequirements.some(item => item.source === 'arrival')
-              ? '到达证据未通过。请核对目标界面的标题或区域名称，以及同一区域内另一个可用控件或可读正文。'
-              : undefined, Boolean(point));
+            : pageRequirements.some(item => item.source === 'arrival' && requestsEditorArrival(item.quote))
+              ? '到达证据未通过。打开编辑器要核对同一内容区的标题与 editable:true 的控件。权限提示、只读预览和其他区域的输入框都不能证明到达。'
+              : pageRequirements.some(item => item.source === 'arrival')
+              ? '到达证据未通过。请核对目标标题和同一区域内的控件或正文。文档定义需核对 term 及其对应说明均在视口内。'
+              : undefined, Boolean(point), point?.targetId);
           continue;
         }
         if (result.kind === 'observe' && !finishOnly) {
@@ -436,7 +610,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           if (!applied) {
             if (target) unverifiedTarget = target.label;
             if (finishOnly) break;
-            await reread('高亮目标或所属区域未通过核对。若有同名控件，使用最新的候选和 scopeId 核对目标所属区域。目标已经可见时继续核对当前入口。', true);
+            await reread('高亮目标或所属区域未通过核对。若有同名控件，使用最新的候选和 scopeId 核对目标所属区域。目标已经可见时继续核对当前入口。', true, target?.id);
             continue;
           }
           if ([...proofs.values()].some(proof => proof.source === 'point' && proof.targetId === result.targetId)) {
@@ -445,6 +619,24 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           shown = { instruction: result.instruction, target };
           rememberAction();
           options.report({ kind: 'guiding', text: result.instruction });
+          if (!finishOnly && reason === 'user' && target?.role === 'term' && !target.viewport
+            && (!requirements.length || pageRequirements.some(item => item.source === 'arrival'))) {
+            // 页面位置已经改变，直接复查签名和说明。模型尚未写出终点时也要给它机会确认。
+            await reread('已把这条定义滚入视口。请检查签名和对应说明，如已到达则提交证明。', true);
+            continue;
+          }
+          const requirement = requirements[0];
+          const requestedEntrance = target && (requirements.length === 1 && requirement.source === 'point'
+            ? mentionsSubject(requirement.result, target.label)
+            : !requirements.length && mentionsSubject(goal, target.label));
+          if (!finishOnly && !result.needsNewEvidence && reason === 'user' && !pointed.has(0) && requestedEntrance) {
+            // 用户或完成条件已经点名这个控件。保留蓝框，复核它是终点还是途中一步。
+            reviewingPoint = true;
+            finishWithKnownEvidence = true;
+            feedback = `蓝框已指向「${target.label}」。根据用户原话核对终点。`
+              + '只要求指出这个入口时返回 point，缺少完成条件时同时给出 requirements。若还需要用户操作，保留或具体说明那一步。';
+            continue;
+          }
           return;
         }
         if (result.kind === 'keep' && shown) return;
@@ -469,6 +661,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       }
     } catch (error) {
       if (inFlight === controller) {
+        // 这次收尾复查超时或返回无效时，保留已经核对通过的蓝框。
+        if (reviewingPoint && shown?.target) return;
         if (finishWithKnownEvidence && error instanceof RejectedGuideDecision) {
           halt('paused', pauseMessage());
           return;

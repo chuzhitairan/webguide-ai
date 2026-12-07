@@ -61,10 +61,13 @@ function connectPage(port: PagePort, site: string, controls: GuideControls,
     });
   }
   const page: GuidePage = {
-    snapshot: newRound => send({ kind: 'snapshot', newRound }),
+    snapshot: (newRound, goal) => send({ kind: 'snapshot', newRound, goal }),
     read: queries => send({ kind: 'read', queries }),
+    recall: (entries, show) => send({ kind: 'recall', entries, show }),
+    recallEntrances: (entries, lookups, allowRepeat) => send({ kind: 'recall-entrances', entries, lookups, allowRepeat }),
     apply: decision => send({ kind: 'apply', decision }),
-    verify: (proofs, finish, reveal) => send({ kind: 'verify', proofs, finish, reveal }),
+    verify: (proofs, finish, reveal, learnHeadingSize, learnEntrance, learnLookup) =>
+      send({ kind: 'verify', proofs, finish, reveal, learnHeadingSize, learnEntrance, learnLookup }),
     trackScroll: id => { void send({ kind: 'track-scroll', id }).catch(() => {}); },
     clear: invalidate => { void send({ kind: 'clear', invalidate }).catch(() => {}); },
   };
@@ -76,6 +79,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   mayOpen: () => boolean, controls: GuideControls) {
   let closed = false;
   let connection: PagePort | undefined;
+  let opening: PagePort | undefined;
   let lastStyled: string | undefined;
   const relatedTabs = new Set<number>();
   const openedAddresses = new Set<string>();
@@ -112,6 +116,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     cancelRefresh();
     const old = connection;
     connection = undefined;
+    opening = undefined;
     session.detach(trigger);
     old?.disconnect();
   }
@@ -132,7 +137,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
         event === 'boundary' ? 'navigation' : event === 'visible' ? 'new-round' : 'page-action');
       firstSignal ||= Date.now();
       queueRefresh(Math.min(200, Math.max(0, 650 - (Date.now() - firstSignal))));
-    } else if (refresh === undefined) {
+    } else if (!opening && refresh === undefined) {
       void session.refresh(event === 'lost' ? 'lost' : 'soft');
     }
   }
@@ -162,7 +167,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       }
       const { origin, hostname } = new URL(tab.url);
       if (tab.pendingUrl && tab.pendingUrl !== tab.url) return;
-      const [injected] = await browser.scripting.executeScript({ target: { tabId }, files: ['guide-page.js'] });
+      // 控件可能已经可用，浏览器的 document_idle 仍在等网站的脚本。
+      const [injected] = await browser.scripting.executeScript({ target: { tabId }, files: ['guide-page.js'], injectImmediately: true });
       if (attempt !== generation) return;
       const nextDocument = injected?.documentId;
       if (!nextDocument) throw new Error('页面暂时无法连接。');
@@ -208,11 +214,16 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
             || (catalogOrigin && origin === destination.origin && currentPage.pathname === destination.pathname)
             || (currentTab.pendingUrl && currentTab.pendingUrl !== currentTab.url)) return false;
           openedAddresses.add(destination.href);
+          opening = port;
           try {
             await browser.tabs.update(tabId, { url: destination.href });
+            // 等浏览器提交新文档。跳转若取消，也会在待跳转地址消失后重读原页。
+            if (connection === port) queueRefresh(200);
           } catch (error) {
             openedAddresses.delete(destination.href);
             throw error;
+          } finally {
+            if (opening === port) opening = undefined;
           }
           return true;
         },

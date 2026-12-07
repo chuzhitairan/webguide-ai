@@ -31,6 +31,7 @@ export function createFontSizeMeasurements(view: Window) {
 
   return {
     evidence,
+    pixels,
     elements: () => tracked.keys(),
     watch(element: Element, identity: TextIdentity) {
       if (identity.role !== 'heading' && identity.role !== 'text') return;

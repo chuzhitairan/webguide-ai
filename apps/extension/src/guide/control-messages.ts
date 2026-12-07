@@ -15,6 +15,7 @@ export const dockClose = 'webguide-dock-close';
 export const nativePanelPort = 'webguide-native:';
 export const modelSessionKey = 'webguide-model-session';
 export const modelSettingsKey = 'webguide-model-settings';
+export const goalDraftKey = (windowId: number) => `webguide-goal-draft:${windowId}`;
 export type ModelSession = { settings: ModelSettings; key: string };
 export type DockGrip = [left: number, top: number, width: number, height: number];
 export const initialStatus: GuideStatus = { kind: 'waiting', text: '输入你想在当前网页完成的事。' };
@@ -37,6 +38,7 @@ export type GuideControl =
   | { kind: 'allow-open'; allowed: boolean }
   | { kind: 'consent'; enabled: boolean }
   | { kind: 'dock-size'; height: number; grip?: DockGrip }
-  | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'return-to-task' | 'minimize' | 'fold-ball' | 'expand' | 'close-dock' };
+  | { kind: 'fold-ball'; goalDraft?: string }
+  | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'return-to-task' | 'minimize' | 'expand' | 'close-dock' };
 
 export type CompactState = { kind: GuideStatus['kind']; text: string; active: boolean; pausedByUser?: boolean };

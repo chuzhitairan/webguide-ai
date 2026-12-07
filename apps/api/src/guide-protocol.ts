@@ -11,6 +11,9 @@ export interface Evidence {
   expanded?: boolean;
   selected?: boolean;
   checked?: boolean;
+  // 同一文档中，刚操作过的控件已被收起。只能用实时属性核对状态。
+  stateOnly?: true;
+  editable?: boolean;
   canScrollUp?: boolean;
   canScrollDown?: boolean;
   fontSize?: { currentPx: number; beforeActionPx?: number };
@@ -30,18 +33,31 @@ export interface Observation {
 export type ReadQuery =
   | { type: 'region'; id: number; includeOffscreen?: boolean }
   | { type: 'search'; query: string; region?: number }
-  | { type: 'inspect'; id: number; property?: 'fontSize' };
+  | { type: 'inspect'; id: number; property?: 'fontSize' | 'scope' };
 
 export interface ReadResult {
   query: ReadQuery;
   nodes: Evidence[];
   truncated: boolean;
   status: 'ok' | 'empty' | 'unavailable';
+  // 搜索命中折叠内容时，只返回当前可以展开它的控件编号。
+  expandFirst?: number[];
+  // 扩展已在当前页面核对 query.id 的对象归属。每个编号都来自这条补看。
+  entrance?: { scopeId: number; subjectId: number; witnessId: number };
+}
+
+export function explicitTermsMissingFrom(goal: string, labels: Iterable<string>): string[] {
+  // 英文大写标识可以和网页文字直接核对，普通自然语言仍交给模型。
+  const terms = new Set(goal.normalize('NFKC').match(/(?<![\p{Script=Latin}\p{N}])[A-Z][A-Z0-9]{2,15}(?![\p{Script=Latin}\p{N}])/gu));
+  if (!terms.size) return [];
+  const words = new Set([...labels].flatMap(label =>
+    label.normalize('NFKC').toLowerCase().split(/[^\p{Script=Latin}\p{N}]+/u)));
+  return [...terms].filter(term => !words.has(term.toLowerCase())).slice(0, 3);
 }
 
 export interface EvidenceCheck {
   id: number;
-  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport' | 'fontSize';
+  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport' | 'fontSize' | 'editable';
   equals: string | boolean;
 }
 
@@ -57,7 +73,16 @@ export function matchesEvidenceCheck(evidence: Evidence, check: EvidenceCheck): 
 export interface Requirement {
   quote: string;
   result: string;
-  source: 'point' | 'arrival' | 'page' | 'user';
+  source: 'point' | 'arrival' | 'page' | 'disclosure' | 'user';
+}
+
+export function requestsEditorArrival(quote: string): boolean {
+  const action = /打开|进入|到达|切到|\b(?:open|enter|go to)\b/i.exec(quote);
+  const editor = /编辑器|编辑界面|编辑页面|编辑区|\beditor\b|\bediting (?:view|screen|interface)\b/i.test(quote);
+  if (!action || !editor) return false;
+  // 「指出打开编辑器的按钮」是指路，「找到入口并打开编辑器」还要求到达。
+  const point = /(?:找|指出|定位|\b(?:find|point(?: me)? to|where)\b).*?(?:入口|按钮|\b(?:button|link)\b)/i.exec(quote);
+  return !point || point.index >= action.index || point.index + point[0].length <= action.index;
 }
 
 export interface RequirementProof {
@@ -94,10 +119,16 @@ type NavigationDecision =
   | { kind: 'complete'; instruction: string; targetId?: number; checks: EvidenceCheck[] };
 
 type Target = { targetId: number; scopeId?: number };
-type CompletionFields = { requirements?: Requirement[]; proofs?: RequirementProof[] };
+export type LookupSuggestion = { term: string; query: string };
+export function isLookupQuery(value: unknown): value is string {
+  // 可以保留一小段站内用词。带扩展名的文件名和地址不会写进经验。
+  return typeof value === 'string' && value === value.trim() && /^[\p{L}\p{N}][\p{L}\p{N} _-]{1,31}$/u.test(value);
+}
+type CompletionFields = { requirements?: Requirement[]; proofs?: RequirementProof[]; lookup?: LookupSuggestion };
 
 export type PageDestination = VerifiedDestination | { targetId: number; title: string };
-export type Decision = (NavigationDecision | { kind: 'openPage'; destination: PageDestination; index: number }) & CompletionFields;
+export type Decision = (NavigationDecision | { kind: 'openPage'; destination: PageDestination; index: number }) & CompletionFields
+  & { needsNewEvidence?: true };
 type ModelDecision = (NavigationDecision | ({ kind: 'point'; index?: number } & Target)
   | ({ kind: 'openPage'; index?: number } & ({ destinationId: string } | { targetId: number }))) & CompletionFields;
 
@@ -132,7 +163,7 @@ function isReadQuery(value: unknown): value is ReadQuery {
         && (value.region === undefined || isId(value.region));
     case 'inspect':
       return hasOnlyKeys(value, ['type', 'id', 'property']) && isId(value.id)
-        && (value.property === undefined || value.property === 'fontSize');
+        && (value.property === undefined || value.property === 'fontSize' || value.property === 'scope');
     default:
       return false;
   }
@@ -150,6 +181,7 @@ function parseCheck(value: unknown): EvidenceCheck | undefined {
     case 'checked':
     case 'expanded':
     case 'available':
+    case 'editable':
     case 'viewport':
       return typeof equals === 'boolean' ? { id, field, equals } : undefined;
   }
@@ -163,7 +195,8 @@ function parseChecks(value: unknown): EvidenceCheck[] | undefined {
 
 function isRequirementResult(value: unknown): value is Pick<Requirement, 'result' | 'source'> & Record<string, unknown> {
   return isRecord(value) && isText(value.result, 120, false)
-    && (value.source === 'point' || value.source === 'arrival' || value.source === 'page' || value.source === 'user');
+    && (value.source === 'point' || value.source === 'arrival' || value.source === 'page'
+      || value.source === 'disclosure' || value.source === 'user');
 }
 
 function isRequirement(value: unknown): value is Requirement {
@@ -298,7 +331,12 @@ function parseCompletionFields(value: Record<string, unknown>, goal?: string): C
     : goal === undefined ? undefined : requirementsFromStarts(goal, value.requirements);
   const proofs = Array.isArray(value.proofs) && value.proofs.length <= 5
     ? value.proofs.map(parseProof).filter(proof => proof !== undefined) : undefined;
-  return { ...(requirements?.length ? { requirements } : {}), ...(proofs?.length ? { proofs } : {}) };
+  const { lookup } = value;
+  const suggestion = isRecord(lookup) && typeof lookup.term === 'string' && isLookupQuery(lookup.query)
+    && /^[\p{L}\p{N}][\p{L}\p{N} _-]{1,39}$/u.test(lookup.term)
+    ? { term: lookup.term, query: lookup.query } : undefined;
+  return { ...(requirements?.length ? { requirements } : {}), ...(proofs?.length ? { proofs } : {}),
+    ...(suggestion ? { lookup: suggestion } : {}) };
 }
 
 export function parseDecision(value: unknown): Decision | undefined {
@@ -328,7 +366,7 @@ export function parseModelDecision(value: unknown, goal: string): ModelDecision 
   return decision && { ...decision, ...parseCompletionFields(value, goal) };
 }
 
-const optionalStates = ['expanded', 'selected', 'checked', 'canScrollUp', 'canScrollDown'] as const;
+const optionalStates = ['expanded', 'selected', 'checked', 'editable', 'canScrollUp', 'canScrollDown'] as const;
 
 function isFontSize(value: unknown): boolean {
   const isPixels = (size: unknown) => typeof size === 'number' && Number.isFinite(size) && size >= 0;
@@ -338,12 +376,14 @@ function isFontSize(value: unknown): boolean {
 
 function isEvidence(value: unknown): value is Evidence {
   return isRecord(value)
-    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', 'fontSize', ...optionalStates])
+    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', 'fontSize', 'stateOnly', ...optionalStates])
     && isId(value.id) && isText(value.role, 64, false) && isText(value.label, 240)
     && typeof value.viewport === 'boolean' && typeof value.available === 'boolean'
     && (value.region === undefined || isId(value.region))
     && (value.object === undefined || isId(value.object))
     && (value.fontSize === undefined || isFontSize(value.fontSize))
+    && (value.stateOnly === undefined || (value.stateOnly === true && !value.viewport && !value.available
+      && typeof value.checked === 'boolean' && (value.role === 'radio' || value.role === 'checkbox')))
     && optionalStates.every(key => value[key] === undefined || typeof value[key] === 'boolean');
 }
 
@@ -356,10 +396,21 @@ function isObservation(value: unknown): value is Observation {
 }
 
 function isReadResult(value: unknown): value is ReadResult {
-  return isRecord(value) && hasOnlyKeys(value, ['query', 'nodes', 'truncated', 'status'])
+  if (!(isRecord(value) && hasOnlyKeys(value, ['query', 'nodes', 'truncated', 'status', 'entrance', 'expandFirst'])
     && isReadQuery(value.query) && typeof value.truncated === 'boolean'
     && (value.status === 'ok' || value.status === 'empty' || value.status === 'unavailable')
-    && Array.isArray(value.nodes) && value.nodes.length <= 100 && value.nodes.every(isEvidence);
+    && Array.isArray(value.nodes) && value.nodes.length <= 100 && value.nodes.every(isEvidence))) return false;
+  const { query, nodes, entrance, status } = value;
+  const { expandFirst } = value;
+  if (expandFirst !== undefined && !(status === 'ok' && query.type === 'search'
+    && Array.isArray(expandFirst) && expandFirst.length > 0 && expandFirst.length <= 3
+    && expandFirst.every(id => isId(id) && nodes.some(node => node.id === id && node.available
+      && node.expanded === false && pointRoles.has(node.role))))) return false;
+  if (entrance === undefined) return true;
+  return status === 'ok' && query.type === 'inspect' && query.property === 'scope'
+    && nodes.some(node => node.id === query.id && node.available && pointRoles.has(node.role))
+    && isRecord(entrance) && hasOnlyKeys(entrance, ['scopeId', 'subjectId', 'witnessId'])
+    && [entrance.scopeId, entrance.subjectId, entrance.witnessId].every(id => isId(id) && nodes.some(node => node.id === id));
 }
 
 function isPrevious(value: unknown): value is NonNullable<GuideRequest['previous']> {

@@ -44,6 +44,7 @@ summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 details label { margin-top: 7px; }
 label.checkbox { display: flex; align-items: flex-start; }
 label.checkbox input { accent-color: var(--accent); flex: none; margin: 3px 3px 0 0; }
+label.checkbox .setting-note { display: block; font-weight: 400; }
 .guide-state { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 8px 10px;
   background: #e8f1ec; border: 1px solid #d7e5de; border-radius: 8px; font-weight: 600; overflow-wrap: anywhere; }
 .guide-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #527b6b; flex: none; margin-top: 7px; }
