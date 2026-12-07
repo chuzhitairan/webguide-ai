@@ -11,7 +11,6 @@ import { dockClose, expandGuide } from '../src/guide/control-messages.js';
 import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
 import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
 import { matchesEvidenceCheck, pointRoles } from '../../api/src/guide-protocol.js';
-import { isSharedLookupPage } from '../../api/src/shared-lookup.js';
 import type { Evidence, ReadResult, RecentClick } from '../../api/src/guide-protocol.js';
 import type { PageProof } from '../src/guide/session.js';
 import type { HeadingSizeExperience } from '../src/guide/learned-experience.js';
@@ -535,8 +534,7 @@ function connect(port: Port): () => void {
       const source = observation;
       const goal = goalAtRead;
       const entrances = source.recallEntrances(command.entries, goal);
-      const lookup = source.recallLookups((command.lookups ?? []).filter(entry => entry.site === location.hostname
-        && (!entry.sharedId || isSharedLookupPage(location.href))));
+      const lookup = source.recallLookups((command.lookups ?? []).filter(entry => entry.site === location.hostname));
       const reads = rememberReads([
         ...entrances.map(match => match.read),
         ...(lookup ? [lookup.read] : []),
@@ -638,7 +636,7 @@ function connect(port: Port): () => void {
         && proof.checks.some(check => check.id === heading.id && check.field === 'fontSize' && check.equals === direction))
         ? { site: location.hostname, ...clickedOption.choice, direction, beforePx } : undefined;
       finishGuide();
-      if (entrance || lookup) return { entrance, lookup, shareLookup: Boolean(lookup && isSharedLookupPage(location.href)) };
+      if (entrance || lookup) return { entrance, lookup };
       return experience && heading ? { experience, source: { path: location.pathname, heading: heading.label } } : true;
     }
 

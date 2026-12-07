@@ -8,7 +8,8 @@ import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
 import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { TrialStore } from './trial-store.js';
-import { parseSharedLookup, sharedLookupPath, sharedLookupSite, sharedLookupVersion } from './shared-lookup.js';
+import { isExperienceSite, parseSharedExperience, sharedLookupLegacyVersion, sharedLookupPath, sharedLookupSite,
+  sharedLookupVersion } from './shared-lookup.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 
 const guidePath = '/api/v1/guide';
@@ -44,21 +45,27 @@ export function createApp(service?: GuideService, report?: (diagnostic: GuideDia
     app.addHook('onClose', async () => sharedLookups.close());
     app.get(sharedLookupPath, async (request, reply) => {
       const { site, version } = request.query as { site?: string; version?: string };
-      if (site !== sharedLookupSite || version !== String(sharedLookupVersion)) {
+      const legacy = version === String(sharedLookupLegacyVersion) && site === sharedLookupSite;
+      if (!isExperienceSite(site) || (!legacy && version !== String(sharedLookupVersion))) {
         return reply.code(400).send({ error: '站点或经验目录版本不受支持。' });
       }
-      return { version: sharedLookupVersion, site, entries: sharedLookups.list(site) };
+      const entries = sharedLookups.list(site);
+      return { version: legacy ? sharedLookupLegacyVersion : sharedLookupVersion, site, entries: legacy
+        ? entries.filter(entry => !('kind' in entry) && entry.panel.role === 'table'
+          && entry.panel.label.split(' / ').length >= 2 && entry.panel.label.split(' / ').every(label =>
+            /^[\p{L}\p{N}][\p{L}\p{N} -]*(?: ×[2-9]\d*)?$/u.test(label) && label === label.trim()))
+        : entries };
     });
     let minute = -1;
     let submissions = 0;
-    app.post(sharedLookupPath, { bodyLimit: 2_048, onRequest: async (_request, reply) => {
+    app.post(sharedLookupPath, { bodyLimit: 4_096, onRequest: async (_request, reply) => {
       const current = Math.floor(Date.now() / 60_000);
       if (minute !== current) { minute = current; submissions = 0; }
       if (++submissions > 120) return reply.code(429).send({ error: '经验提交过多。' });
     } }, async (request, reply) => {
-      const lookup = parseSharedLookup(request.body);
-      if (!lookup) return reply.code(400).send({ error: '搜索经验格式不正确。' });
-      return { id: sharedLookups.save(lookup) };
+      const experience = parseSharedExperience(request.body);
+      if (!experience) return reply.code(400).send({ error: '经验格式不正确。' });
+      return { id: sharedLookups.save(experience) };
     });
   }
 

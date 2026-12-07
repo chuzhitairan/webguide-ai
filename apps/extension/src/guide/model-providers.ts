@@ -28,11 +28,11 @@ export type ModelSettings = { provider: ProviderId; address: string; name: strin
 type SavedSettings = Partial<ModelSettings> & { useDeepSeekSearch?: boolean };
 
 export const defaultSettings: ModelSettings = { provider: 'deepseek', address: modelProviders.deepseek.address,
-  name: modelProviders.deepseek.name, useExperience: false, useWebSearch: false };
+  name: modelProviders.deepseek.name, useExperience: true, useWebSearch: false };
 
 export function restoreModelSettings(saved?: SavedSettings): ModelSettings {
   if (!saved) return defaultSettings;
-  const { address = defaultSettings.address, name = defaultSettings.name, useExperience = false } = saved;
+  const { address = defaultSettings.address, name = defaultSettings.name, useExperience = defaultSettings.useExperience } = saved;
   const endpoint = address.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
   // 旧版本保存的是地址，没有服务商编号。只识别原样的预设，其他配置照原值保留。
   const known = (Object.keys(modelProviders) as Exclude<ProviderId, 'custom'>[]).find(id => {

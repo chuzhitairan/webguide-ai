@@ -32,7 +32,7 @@ export interface GuidePage {
   verify(proofs: PageProof[], finish?: string, reveal?: true, learnHeadingSize?: SizeDirection, learnEntrance?: true,
     learnLookup?: LookupSuggestion):
     Promise<boolean | { experience: HeadingSizeExperience; source?: HeadingSizeSample }
-      | { entrance?: ScopedEntrance; lookup?: ScopedLookup; shareLookup?: boolean }>;
+      | { entrance?: ScopedEntrance; lookup?: ScopedLookup }>;
   trackScroll(id?: number): void;
   clear(invalidate?: boolean): void;
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
@@ -52,7 +52,7 @@ interface SessionOptions {
     recall(site: string): Promise<ScopedEntrance[]>;
     save(entry: ScopedEntrance): Promise<void>;
     recallLookups?(site: string, goal: string): Promise<ScopedLookup[]>;
-    saveLookup?(entry: ScopedLookup, share?: boolean): Promise<void>;
+    saveLookup?(entry: ScopedLookup): Promise<void>;
     recordShared?(id: string, outcome: 'received' | 'used' | 'matched'): void;
   };
   headingExperience?: {
@@ -185,7 +185,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if ('experience' in verification) void learn?.save(verification.experience, directHeadingGoal ? verification.source : undefined).catch(() => {});
         else {
           if (verification.entrance) void options.entranceExperience?.save(verification.entrance).catch(() => {});
-          if (verification.lookup) void options.entranceExperience?.saveLookup?.(verification.lookup, verification.shareLookup).catch(() => {});
+          if (verification.lookup) void options.entranceExperience?.saveLookup?.(verification.lookup).catch(() => {});
         }
       }
       if (sharedMatch) options.entranceExperience?.recordShared?.(sharedMatch, 'matched');

@@ -2,7 +2,7 @@
 
 WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协作时，组员可以直接说出想做的事。AI 根据眼前的页面给出高亮和提示，用户自己操作，扩展随后核对结果。
 
-**组内试用**　[下载 v0.0.8（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.8/webguide-ai-v0.0.8-chrome-edge.zip) · [安装与试用说明](#试用新引导)
+**组内试用**　[下载 v0.0.9（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.9/webguide-ai-v0.0.9-chrome-edge.zip) · [安装与试用说明](#试用新引导)
 
 **当前进度**　实时引导原型已能试用，支持自然语言目标、局部补看、操作后复查和故障恢复。扩展用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md) · [试用新引导](#试用新引导)
 
@@ -29,7 +29,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 ## 试用新引导
 
-下载 [v0.0.8 安装包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.8)并解压。在 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions` 打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。
+下载 [v0.0.9 安装包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.9)并解压。在 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions` 打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。
 
 已经加载过旧版时，可以将新版文件解压到原目录，在扩展管理页点「重新加载」，再刷新正在试用的网页。
 
@@ -43,7 +43,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 关闭时，打开卡片右上角的「⋯」菜单（更多操作），选择「关闭 WebGuide AI」。运行中也可以点状态球，在操作面板底部选「关闭并结束引导」。关闭后可用浏览器工具栏的扩展图标重新打开。
 
-「启用导航经验（试验）」默认关闭，普通引导可以直接使用。开启后，扩展会在本机保存部分已经核对过的入口或搜索方法。若同时开启「共享公开搜索经验（试验）」，扩展可自动收发 Python 官网版本发布页的表头和搜索短词。[经验模块设计](docs/design/WebGuideAI-经验模块设计.md) · [共享经验开启方式](deploy/trials/README.md#怎么用共享搜索经验)
+「启用导航经验（试验）」和「共享导航经验（试验）」默认开启。扩展会按站点自动收发已经现场核对的入口、查找词和标题字号设置。换到另一个页面时，扩展会重新检查这条经验能否使用。可以在「模型设置」中关闭其中任一开关。[经验模块设计](docs/design/WebGuideAI-经验模块设计.md) · [共享经验说明](deploy/trials/README.md#怎么用共享搜索经验)
 
 首次打开卡片时，扩展会说明组内试用记录的内容。勾选同意后开始自动记录，实际结果和卡点可以在引导后补填。[开启和查看试用记录](deploy/trials/README.md)
 
