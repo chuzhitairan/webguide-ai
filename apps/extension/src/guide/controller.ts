@@ -4,7 +4,7 @@ import type { ModelConfig } from '../../../api/src/guide.js';
 import { trialTraceLimits } from '../../../api/src/trial-record.js';
 import type { TrialEvent, TrialSnapshot, TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from './browser-link.js';
-import { initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
+import { goalDraftKey, initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
 import { modelProviders, restoreModelSettings } from './model-providers.js';
 import { chooseGuide } from './model-client.js';
@@ -234,6 +234,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
         browser.storage.session.set({ [modelSessionKey]: { settings, key: model.key } satisfies ModelSession }),
+        browser.storage.session.remove(goalDraftKey(windowId)),
         save(draft),
       ]);
       if (action !== task) return;

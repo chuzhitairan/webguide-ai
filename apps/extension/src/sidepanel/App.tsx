@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { browser } from 'wxt/browser';
-import { controlMessage, defaultSettings, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
+import { controlMessage, defaultSettings, goalDraftKey, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
 import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
@@ -64,12 +64,13 @@ export function App({ dock = false }: { dock?: boolean }) {
       const accepted = await control({ kind: 'expand' });
       if (!mounted || !accepted) return;
       const [model, preferences] = await Promise.all([
-        browser.storage.session.get(modelSessionKey),
+        browser.storage.session.get([modelSessionKey, goalDraftKey(id)]),
         browser.storage.local.get([modelSettingsKey, trialConsentKey, sharedLookupEnabledKey]),
       ]);
       if (!mounted) return;
       if (!receivedUpdate) setView(accepted);
-      setGoal(accepted.goal);
+      const savedGoal = model[goalDraftKey(id)];
+      setGoal(dock && !accepted.active && typeof savedGoal === 'string' ? savedGoal : accepted.goal);
       const session = model[modelSessionKey] as ModelSession | undefined;
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings(restoreModelSettings(savedSettings));
@@ -112,7 +113,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   function foldCard() {
     condense.current = null;
     setShowWindowActions(false);
-    void control({ kind: 'fold-ball' });
+    void control({ kind: 'fold-ball', goalDraft: showForm && !active ? goal : undefined });
   }
 
   useEffect(() => {
@@ -127,7 +128,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     }
     document.addEventListener('keydown', onEscape);
     return () => document.removeEventListener('keydown', onEscape);
-  }, [dock, showWindowActions]);
+  }, [dock, showWindowActions, goal, active, showForm]);
 
   useEffect(() => {
     if (!showWindowActions) return;

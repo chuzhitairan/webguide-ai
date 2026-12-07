@@ -237,7 +237,14 @@ test('拖动悬浮球会贴边而不误展开，卡片沿用位置，刷新后�
   const card = frame.contentFrame();
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   await card.getByRole('button', { name: '暂不开启' }).click();
-  await card.getByLabel('我想做什么').fill('草稿仍会保留');
+  const goalEditor = card.getByLabel('我想做什么');
+  // 直接在卡片里准备草稿，避免并行浏览器的键盘输入争抢焦点。
+  await goalEditor.evaluate((element: HTMLTextAreaElement, text) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    setter.call(element, text);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  }, '草稿仍会保留');
+  await expect(goalEditor).toHaveValue('草稿仍会保留');
   await card.getByRole('button', { name: '收起卡片' }).click();
   await expect(ball).toBeVisible();
   await expect(frame).toBeHidden();
@@ -256,6 +263,15 @@ test('拖动悬浮球会贴边而不误展开，卡片沿用位置，刷新后�
   await expect(host.locator('iframe')).toBeHidden();
   await ball.press('ArrowDown');
   await expect.poll(async () => (await host.boundingBox())?.y).toBeCloseTo(pinnedTop + 48, 0);
+  // 模拟卡片所在框架被重建，确认恢复的是会话草稿而非上一份组件内存。
+  await frame.evaluate((element: HTMLIFrameElement) => new Promise<void>(resolve => {
+    const address = element.src;
+    element.addEventListener('load', () => {
+      element.addEventListener('load', () => resolve(), { once: true });
+      element.src = address;
+    }, { once: true });
+    element.src = 'about:blank';
+  }));
   await ball.press('Enter');
   await expect(card.getByLabel('我想做什么')).toHaveValue('草稿仍会保留');
   await expect(host).toHaveCSS('left', '12px');
