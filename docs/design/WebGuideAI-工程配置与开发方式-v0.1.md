@@ -1,10 +1,10 @@
 # WebGuide AI 工程配置与开发方式 v0.1
 
-初稿于 2026-11-17，工程状态更新于 2026-11-22。本页说明 Harness 分支的基础工程如何运行，并保留旧版模型接入记录。[浏览器导航原型](WebGuideAI-浏览器导航原型.md)
+初稿于 2026-11-17，开发入口更新于 2026-12-08。本页说明怎样运行当前工程、怎样读代码，并保留早期选型和模型接入记录。[浏览器导航原型](WebGuideAI-浏览器导航原型.md)
 
 ## 1. 采用方式及理由
 
-采用 **npm workspaces 单仓库，扩展直接调用模型**。现有 Fastify 服务保留为本机实验入口。团队需要多人贡献和发布经验时，再规划共享服务。
+项目使用 **npm workspaces**，扩展和服务端共用根目录的依赖锁文件。扩展直接调用用户配置的模型。组内服务器负责共享导航经验和保存试用记录，本机 Fastify 服务也可用于测试模型接口。
 
 | 选择 | 本项目取舍 |
 | --- | --- |
@@ -38,8 +38,9 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 软件工程课程设计/
 ├─ apps/
 │  ├─ extension/                 WXT、侧栏、元素检查、页面观察、高亮
-│  └─ api/                       Fastify 健康服务，后续从这里接入模型
-├─ tests/e2e/                    独立 Chromium 的扩展加载检查
+│  └─ api/                       共享协议、模型适配和 Fastify 服务
+├─ tests/e2e/                    在独立 Chromium 中执行浏览器回归
+├─ deploy/trials/                组内服务器的容器配置和部署步骤
 ├─ scripts/                      扩展构建产物检查
 ├─ docs/                         需求、设计和开发记录
 ├─ research/                     保留资料；repos/ 不加入产品版本控制
@@ -47,7 +48,19 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 └─ package.json / package-lock.json / 配置文件
 ```
 
-扩展和后端可分别运行和构建。接入模型时再定义两端共用的请求与响应格式。
+扩展和服务可分别构建。扩展复用 `apps/api/src/` 中的模型适配和消息格式来直连模型。Fastify 的路由、SQLite 和监听端口在服务端运行。
+
+### 顺着一次任务读源码
+
+以「在当前仓库找到 Releases」为例，先在卡片输入任务，再顺着下面的入口读一遍。
+
+| 顺序 | 从哪里读 | 这段处理什么 |
+| --- | --- | --- |
+| 1. 开始任务 | [App.tsx](../../apps/extension/src/sidepanel/App.tsx) · [controller.ts](../../apps/extension/src/guide/controller.ts) | 卡片收集目标和模型设置，后台保存这一窗口的引导状态。 |
+| 2. 观察网页 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [snapshot.ts](../../apps/extension/src/page/snapshot.ts) · [page-semantics.ts](../../apps/extension/src/page/page-semantics.ts) | 页面脚本读取控件和所属区域，为本轮可引用的候选分配编号。 |
+| 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-client.ts](../../apps/extension/src/guide/model-client.ts) · [guide-protocol.ts](../../apps/api/src/guide-protocol.ts) | 会话决定何时请求模型、补看或收尾。协议定义模型和扩展可以互相发送什么。 |
+| 4. 显示和核对 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [renderer.ts](../../apps/extension/src/page/renderer.ts) | 页面按当前编号重新检查位置，再画蓝框。用户点击或换页后回到观察。 |
+| 5. 保存与复用 | [session-experience.ts](../../apps/extension/src/guide/session-experience.ts) · [trial-routes.ts](../../apps/api/src/trial-routes.ts) | 扩展读取和贡献核对过的经验。服务端分别保存共享经验与试用记录。 |
 
 2026-11-18 更新：课程 Git 仓库已经建立，文档基线通过组长直接验收的 PR #3 交付；工程实施沿用现有仓库，从合入 main 的基线创建独立 codex/ 分支，不重复初始化。可提交范围为 apps、packages、scripts、tests、docs、必要根配置与研究摘要。research/repos、课程原件、tmp、浏览器配置、构建输出、依赖、日志与 .env 排除；已有课程文件保持原位。提交前核对实际暂存清单，不运行无差别 git add .。
 
@@ -55,14 +68,14 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 
 ## 4. 构建与开发入口
 
-下列脚本已在根目录 `package.json` 定义，在仓库根目录运行。首次安装用 `npm ci`。
+下列命令都从仓库根目录运行。首次开发先用 `node --version` 和 `npm --version` 核对上一节，再运行 `npm ci`。首次运行浏览器回归前，用 `npx playwright install chromium` 安装配套浏览器。
 
 | 命令 | 含义 |
 | --- | --- |
 | npm run dev:extension | WXT 开发模式，默认不自动打开浏览器 |
 | npm run dev:api | 仅监听 127.0.0.1:43130；端口占用明确报错 |
 | npm run check | 依次运行类型检查、静态检查、单元测试、生产构建和产物核对 |
-| npm run test:e2e | 构建生产扩展，在独立 Chromium 配置中检查侧栏 |
+| npm run test:e2e | 构建并加载扩展，在独立 Chromium 中回归页面观察、指路、完成、经验和恢复 |
 
 WXT 设置关闭自动启动浏览器，避免进入个人 Edge 配置；需要调试时显式选择独立配置。正式 Edge 加载仍是发布前的兼容检查，不把它分解成连续要求用户操作的小实验。[WXT 浏览器启动配置](https://wxt.dev/guide/essentials/config/browser-startup)提供关闭自动启动的入口；[Playwright 扩展文档](https://playwright.dev/docs/chrome-extensions)说明使用其配套 Chromium 与持久化上下文，不能依赖个人 Edge 的命令行加载。
 

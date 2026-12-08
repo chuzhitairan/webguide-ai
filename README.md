@@ -6,6 +6,64 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 **当前进度**　实时引导原型已能试用，支持自然语言目标、局部补看、操作后复查和故障恢复。扩展用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md) · [试用新引导](#试用新引导)
 
+## 试用新引导
+
+### 安装扩展
+
+1. 下载 [v0.0.9 安装包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.9)并解压。
+2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
+3. 打开「开发者模式」，点「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。升级时把新版解压到原目录，再点扩展管理页的「重新加载」。
+
+### 开始第一次引导
+
+1. 打开一个普通网页，在浏览器工具栏点 WebGuide AI。卡片顶部的「使用指南」可以随时打开。
+2. 选择模型服务，填入对应的 API 密钥。新安装默认选 DeepSeek 官方。扩展会把任务目标和必要的网页线索发给该模型服务。 [模型配置](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#6-扩展直连与模型配置)
+3. 输入一个具体目标，例如 `在这个 GitHub 仓库中找到 Releases 入口`，点「开始引导」。蓝框会指向当前建议的控件。屏外控件可能随自动滚动进入视口，由你点击并继续操作。
+
+密钥保存在当前浏览器会话中。退出浏览器后需要再次填写。如果扩展询问细节，可以补充目标再继续。
+
+### 使用卡片和悬浮球
+
+- 拖动标题栏移动卡片。点「收起」或按 Esc，卡片会缩成悬浮球。开始显示指引后也会自动收起。
+- 点悬浮球可以暂停、继续或查看详情。球可以拖动，松开后贴边。键盘方向键也能移动卡片或悬浮球。
+- 想退出时，打开卡片右上角「⋯」并选择「关闭 WebGuide AI」。运行中可以在状态球里点「关闭并结束引导」。网页限制嵌入时，可以按提示打开 WebGuide 的小窗口。
+
+### 经验、试用记录与联网
+
+| 设置 | 默认状态和用途 |
+| --- | --- |
+| 导航经验 | 本机和共享经验默认开启。扩展会按站点保存和共享已核对的入口、查找词和标题字号设置。 [共享经验说明](deploy/trials/README.md#怎么用共享搜索经验) |
+| 试用记录 | 首次使用时由组员选择是否开启。引导结束后可以补填实际结果和卡点。 [试用记录说明](deploy/trials/README.md) |
+| 直接开页 | 默认开启。扩展可以打开相关网页，再继续原任务。 [开页与接续实测](docs/design/导航Harness-真实站点验证-2026-11-23.md#开页接入开发版后的复测) |
+| 联网搜索 | 默认关闭。需要查找网页之外的信息时，选支持搜索的模型服务再打开此项。 [各服务的联网支持](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#常见模型-api-的联网搜索) |
+
+## 本机开发
+
+开发时使用项目固定的 Node 24.22.3 和 npm 11.19.1。在仓库根目录运行以下命令。
+
+```sh
+node --version
+npm --version
+npm ci
+npm run check
+```
+
+`npm run check` 会检查类型和代码规范、运行单元测试，并构建扩展和服务。用浏览器的「加载解压缩的扩展」打开 `apps/extension/.output/chrome-mv3`，就能试用刚构建的版本。
+
+第一次执行浏览器回归时，先运行 `npx playwright install chromium`，再运行 `npm run test:e2e`。测试会启动独立的 Chromium 配置。想看某一类用例，先打开测试地图。 [浏览器回归地图](tests/e2e/README.md)
+
+想顺着一次实际任务读代码，可以从卡片提交目标的地方开始。 [按任务读源码](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#顺着一次任务读源码)
+
+## 从哪里找文件
+
+| 我想找 | 入口 |
+| --- | --- |
+| 实现和部署 | [浏览器扩展](apps/extension/) · [模型协议与试用服务](apps/api/) · [服务器部署](deploy/trials/README.md) |
+| 自动化测试 | [浏览器回归地图](tests/e2e/README.md) · [GitHub Actions](https://github.com/chuzhitairan/webguide-ai/actions) |
+| 产品需求、设计与实施记录 | [项目文档](docs/README.md) |
+| 实验和开源借鉴 | [经验对照](experiments/experience-comparison/) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](research/README.md) |
+| 如何参与开发 | [贡献流程](CONTRIBUTING.md)、[项目经验](docs/experience/README.md) |
+
 ## 课程设计检查
 
 | 周次 | 教师检查内容与仓库入口 |
@@ -18,54 +76,9 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 分析建模以 SRS v1.0 的需求编号为依据，覆盖实时引导和后续经验复用。[需求基线 Release](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0) · [原固定教程方案 v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md) · [导航 Harness 设计](docs/design/WebGuideAI-导航-Harness-设计.md)
 
-## 本机开发
-
-1. 使用 Node 24.22.3 和 npm 11.19.1。在仓库根目录运行 `npm ci`。
-2. 运行 `npm run check`，检查类型、运行测试并构建扩展与本机服务。
-3. 在 Chrome 或 Edge 的扩展管理页打开开发者模式，加载 `apps/extension/.output/chrome-mv3`。已有本机安装时可点击「重新加载」。
-
-- 首次执行浏览器测试前运行 `npx playwright install chromium`。随后运行 `npm run test:e2e`，在独立 Chromium 中验证侧栏和模拟引导。
-- `npm run dev:api` 供本机服务实验使用。常规试用从扩展侧栏开始。
-
-## 试用新引导
-
-下载 [v0.0.9 安装包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.9)并解压。在 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions` 打开开发者模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。扩展可访问普通网页，引导运行时会读取当前任务的页面。
-
-已经加载过旧版时，可以将新版文件解压到原目录，在扩展管理页点「重新加载」，再刷新正在试用的网页。
-
-1. 在练习网页点击工具栏上的 WebGuide AI 图标，打开网页角落的小卡片。首次使用可以点卡片顶部的「使用指南」。
-2. 默认使用「DeepSeek 官方」。在「模型 API 密钥」填入对应的密钥，也可以在「模型服务」里选择其他预设。已保存的密钥可在「模型设置」里修改。输入目标，例如「带我找到这个页面的导出设置」，然后点「开始引导」。扩展会把目标和必要的页面线索发给你选的模型服务。[模型配置与接口说明](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#6-扩展直连与模型配置)
-3. 跟着蓝框和提示操作。定位到屏外控件后，扩展可以滚到它的位置再高亮。点击、输入和提交由你完成。密钥在本次浏览器会话中有效，退出浏览器后重新填写。模型地址和名称可以继续沿用。
-
-遇到几个不同的设置方向时，引导会在确认共同路径后请你选一个。补看仍缺线索时会结束本轮，你可以修改目标、继续引导或进入相关页面。
-
-拖动标题栏可以移动卡片。点击「收起」或按 Esc，卡片会收成悬浮球。出现可执行的指引后，卡片也会自动收成状态球。球上的图标提示当前进度，点击球可暂停、继续或打开详情。球可以拖动，松手后自动贴边。标题栏和球的移动区也支持方向键。完成后可查看结果、补填反馈或开始新任务。网页限制嵌入时，可在提示中打开 WebGuide 的小窗口。
-
-关闭时，打开卡片右上角的「⋯」菜单（更多操作），选择「关闭 WebGuide AI」。运行中也可以点状态球，在操作面板底部选「关闭并结束引导」。关闭后可用浏览器工具栏的扩展图标重新打开。
-
-「启用导航经验（试验）」和「共享导航经验（试验）」默认开启。扩展会按站点自动收发已经现场核对的入口、查找词和标题字号设置。换到另一个页面时，扩展会重新检查这条经验能否使用。可以在「模型设置」中关闭其中任一开关。[经验模块设计](docs/design/WebGuideAI-经验模块设计.md) · [共享经验说明](deploy/trials/README.md#怎么用共享搜索经验)
-
-首次打开卡片时，扩展会说明组内试用记录的内容。勾选同意后开始自动记录，实际结果和卡点可以在引导后补填。[开启和查看试用记录](deploy/trials/README.md)
-
-直接开页默认开启。扩展可在当前标签页打开相关网页，随后继续引导。Google 表单的账号由你核对。选账号在同一窗口打开新标签时，引导会自动接过去。[试验记录](docs/design/导航Harness-真实站点验证-2026-11-23.md#开页接入开发版后的复测)
-
-「联网搜索」默认关闭。打开后，支持搜索的模型服务可在新任务开始时搜索。需要扩展打开查到的入口时，保持「允许引导直接打开网页」开启。例如输入「联网查找并打开 Google 账号归属地更改申请表」，收到来源后卡片会提示正在核对。[各服务的联网支持](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#常见模型-api-的联网搜索)
-
-试用时可以先做一项明确任务，例如在 GitHub 找仓库的 Releases，或在英文维基百科找到词条当前版本的永久链接。复杂目标、动态加载的菜单和个别模型接口可能需要分步或重试。Chrome 和 Edge 普通网页是当前试用范围。[真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md)
-
 ## 试用旧版实时引导
 
 早期 GitHub 和 Figma 引导保存在[原型快照 `52a1b0e`](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0e)。固定路线、协作练习和文件核对的设计见[旧版运行契约](docs/design/WebGuideAI-运行契约-v0.1.md)。
-
-## 从哪里找文件
-
-| 我想找 | 入口 |
-| --- | --- |
-| 实现和部署 | [浏览器扩展](apps/extension/) · [模型协议与试用服务](apps/api/) · [服务器部署](deploy/trials/README.md) |
-| 自动化测试 | [浏览器测试](tests/e2e/) · [GitHub Actions](https://github.com/chuzhitairan/webguide-ai/actions) |
-| 产品需求、设计与实施记录 | [项目文档](docs/README.md) |
-| 实验和开源借鉴 | [经验对照](experiments/experience-comparison/) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](research/README.md) |
-| 如何参与开发 | [贡献流程](CONTRIBUTING.md)、[项目经验](docs/experience/README.md) |
 
 ## 项目章程
 
