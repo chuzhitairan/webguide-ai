@@ -78,7 +78,7 @@ npm run check
 
 ## 试用旧版实时引导
 
-早期 GitHub 和 Figma 引导保存在[原型快照 `52a1b0e`](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0e)。固定路线、协作练习和文件核对的设计见[旧版运行契约](docs/design/WebGuideAI-运行契约-v0.1.md)。
+早期 GitHub 和 Figma 引导保存在[原型快照 `52a1b0e`](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4)。固定路线、协作练习和文件核对的设计见[旧版运行契约](docs/design/WebGuideAI-运行契约-v0.1.md)。
 
 ## 项目章程
 
@@ -86,7 +86,7 @@ npm run check
 | --- | --- |
 | 目标 | 帮助刚接触网页工具的组员完成自己的操作目标，从眼前的界面开始，一步步找到入口并核对结果。 |
 | 当前增量 | 桌面 Chrome／Edge 扩展，覆盖自然语言目标、网页高亮、用户操作后的观察与恢复。以公开或练习页面验证实际任务。 |
-| 后续范围 | 用试用记录验证经验积累和复用，逐步评估共享与维护。原固定教程方案及其操作用户、作者／维护者、管理员角色见[原项目提案](docs/requirements/项目提案-WebGuideAI.md)和 [SRS v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md)。 |
+| 后续范围 | 扩大共享经验的试用场景，对照记录经验命中、回退和引导耗时。原固定教程方案及其操作用户、作者／维护者、管理员角色见[原项目提案](docs/requirements/项目提案-WebGuideAI.md)和 [SRS v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md)。 |
 | 团队 | 五人，组长负责主线与集成，成员按实际参与认领可独立验收的工作包。[团队台账](docs/course/week10/团队与过程台账.md) |
 
 ## 过程模型与交付
