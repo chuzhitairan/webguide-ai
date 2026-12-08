@@ -61,10 +61,10 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 | 我想找 | 入口 |
 | --- | --- |
-| 实现 | [浏览器扩展](apps/extension/) · [模型协议与本机服务实验](apps/api/) |
+| 实现和部署 | [浏览器扩展](apps/extension/) · [模型协议与试用服务](apps/api/) · [服务器部署](deploy/trials/README.md) |
 | 自动化测试 | [浏览器测试](tests/e2e/) · [GitHub Actions](https://github.com/chuzhitairan/webguide-ai/actions) |
 | 产品需求、设计与实施记录 | [项目文档](docs/README.md) |
-| 早期实验和开源借鉴 | [可行性实验](experiments/)、[开源研究](research/README.md) |
+| 实验和开源借鉴 | [经验对照](experiments/experience-comparison/) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](research/README.md) |
 | 如何参与开发 | [贡献流程](CONTRIBUTING.md)、[项目经验](docs/experience/README.md) |
 
 ## 项目章程
@@ -73,7 +73,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 | --- | --- |
 | 目标 | 帮助刚接触网页工具的组员完成自己的操作目标，从眼前的界面开始，一步步找到入口并核对结果。 |
 | 当前增量 | 桌面 Chrome／Edge 扩展，覆盖自然语言目标、网页高亮、用户操作后的观察与恢复。以公开或练习页面验证实际任务。 |
-| 后续范围 | 用试用记录验证经验积累和复用，逐步评估共享与维护。原固定教程方案及其操作用户、作者／维护者、管理员角色见[原项目提案](项目提案-WebGuideAI.md)和 [SRS v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md)。 |
+| 后续范围 | 用试用记录验证经验积累和复用，逐步评估共享与维护。原固定教程方案及其操作用户、作者／维护者、管理员角色见[原项目提案](docs/requirements/项目提案-WebGuideAI.md)和 [SRS v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md)。 |
 | 团队 | 五人，组长负责主线与集成，成员按实际参与认领可独立验收的工作包。[团队台账](docs/course/week10/团队与过程台账.md) |
 
 ## 过程模型与交付
@@ -97,7 +97,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 改动通过 PR 合入 `main`。查看[贡献流程](CONTRIBUTING.md)了解验证、评审和合并方式。[仓库配置记录](docs/course/week10/仓库配置与提交清单.md)记录分支保护、看板和里程碑。
 
-本地 `research/repos/` 为上游学习副本，`软工设计课/` 为教师原始资料，`tmp/` 为临时数据，均不进入课程仓库。研究结论、来源链接与必要的原创实验保留。访谈只提交获准的匿名摘要。既有实验的运行说明见各实验目录。
+本地的上游学习副本放在 `research/repos/`，教师原始资料放在 `软工设计课/`，临时输出放在 `tmp/`。研究结论、来源与可复用的实验脚本随仓库维护，访谈只提交获准的匿名摘要。
 
 ## AI 使用
 

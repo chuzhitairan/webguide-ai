@@ -1,6 +1,6 @@
 # WebGuide AI：可持续进化的网页智能操作引导平台
 
-这是项目最初的提案。当前从教程驱动推进到 AI 实时指路与经验复用，见[浏览器导航原型](docs/design/WebGuideAI-浏览器导航原型.md)。
+这是项目最初的提案。当前从教程驱动推进到 AI 实时指路与经验复用，见[浏览器导航原型](../design/WebGuideAI-浏览器导航原型.md)。
 
 ## 1. 一句话定位
 一个能不断积累新教程、并在真实网页上动态指路的智能操作教练。
@@ -21,7 +21,7 @@
 
 ## 3. 核心架构与流程
 
-![WebGuide AI 核心架构与业务流程图](./webguide_ai_architecture.jpg)
+提案 PDF 和原始架构图存放于本机 `private/原始提案附件/`。现行架构见[导航 Harness 设计](../design/WebGuideAI-导航-Harness-设计.md)。
 
 ---
 
