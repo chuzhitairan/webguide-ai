@@ -49,5 +49,3 @@ WebGuide AI 帮用户找到网页上的操作入口。用户输入目标，扩�
 - 最初的完整方案以教程为入口，涵盖教程生成、现场高亮和 AI 纠偏。运行契约和 Schema 可与旧版本对照查阅。[原始提案](requirements/项目提案-WebGuideAI.md) · [SRS v0.2](requirements/WebGuideAI-SRS-v0.2.md) · [核心设计 v0.1](design/WebGuideAI-核心设计-v0.1.md) · [引导交互 v0.1](design/WebGuideAI-引导交互-v0.1.md)
 - 完整 GitHub 协作练习包括认领 Issue、修改指定文档、创建可评审 PR。已有本机模拟流程，真实 GitHub 的 14 项验收待执行。文件、提交和 PR 核对已有专项工具入口。[GitHub 协作场景 SC02](requirements/GitHub协作首场景规格-v0.1.md) · [协作适配契约](design/GitHub协作适配契约-v0.1.md)
 - 原方案的需求来源、用户故事和首轮评审记录。早期 Pages 与扩展生命周期实验的源码和实测材料可在同一个快照查阅。[需求调研报告](course/week10/调研报告.md) · [原方案用户故事](course/week10/用户故事.md) · [PR #3](https://github.com/chuzhitairan/webguide-ai/pull/3) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](../research/README.md)
-
-原型结果出来后，再决定完整协作、教程作者工具和公共经验库的推进顺序。
