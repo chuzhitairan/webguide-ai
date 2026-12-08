@@ -1,6 +1,6 @@
 # WebGuide AI 浏览器导航原型
 
-更新于 2026-11-22。本页记录浏览器导航的产品方向及早期原型结果。`codex/ai-navigation` 保存 GitHub 和 Figma 的预设原型，`codex/navigation-harness` 已清理到可独立验证的工程基础。固定路线与 GitHub 文件核对保存在 `codex/github-raw-source`。[开发顺序](../requirements/版本交付范围-2026-11-17.md#当前开发顺序)
+本页记录 2026-11-22 时的产品方向和早期原型结果。[预设引导原型](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4)保存 GitHub 和 Figma 的预设任务，[Harness 起始基线](https://github.com/chuzhitairan/webguide-ai/tree/f4a15a34a8b8f6418b2f12b7fff6c32064c0a2e3)保留了可独立验证的工程基础。更早的固定路线与 GitHub 文件核对保存在本地 `codex/github-raw-source` 分支。[当前开发顺序](../requirements/版本交付范围-2026-11-17.md#当前开发顺序)
 
 新一轮的页面观察、模型循环和验收设计集中在评审稿。[导航 Harness 设计](WebGuideAI-导航-Harness-设计.md)
 
@@ -79,4 +79,4 @@ Figma 的这个任务以指出位置为完成条件。扩展确认目标已高�
 
 ### 查看原型的浏览器回归
 
-原测试保留在 `codex/ai-navigation` 的 `tests/e2e/`。`sidepanel.spec.ts` 覆盖 Issue 和慢资源，`readme.spec.ts` 覆盖编辑菜单和 Fork，`adaptive.spec.ts` 覆盖页面变化与迟到响应，`figma.spec.ts` 覆盖图层、布局、高亮与收起。在仓库根目录可用 `git show codex/ai-navigation:tests/e2e/figma.spec.ts` 查看其中一个测试。
+原测试保留在[预设引导原型的 `tests/e2e/`](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/tests/e2e)。`sidepanel.spec.ts` 覆盖 Issue 和加载较慢的资源，`readme.spec.ts` 覆盖编辑菜单和 Fork，`adaptive.spec.ts` 覆盖页面变化和迟到的模型响应，`figma.spec.ts` 覆盖图层、布局、高亮与收起。
