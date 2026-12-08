@@ -43,7 +43,7 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 ├─ scripts/                      扩展构建产物检查
 ├─ docs/                         需求、设计和开发记录
 ├─ research/                     保留资料；repos/ 不加入产品版本控制
-├─ experiments/                  保留实验历史，不被产品 import
+├─ experiments/                  经验对照和观察回放
 └─ package.json / package-lock.json / 配置文件
 ```
 
@@ -161,7 +161,7 @@ CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run c
 | 适用范围 | 预检使用实验的 `panel.html` 与本机模拟页。首轮工程已用 `npm run test:e2e` 加载 WXT 构建并跑通练习。Edge 原生侧栏和真实 GitHub 采集待验证。 |
 | 开源复用 | 9 个本地上游副本的 HEAD 均与[来源清单](../../research/sources.json)一致。Driver.js 为渲染依赖候选，具体许可与可移植代码见[源码阅读索引](../../research/notes/源码阅读索引.md)。 |
 
-原版可从 `codex/github-raw-source` 运行首轮协作检查。要单独验证页面生命周期，可按[实验说明](../../experiments/extension-lifecycle-spike/README.md)运行。
+原版可从 `codex/github-raw-source` 运行首轮协作检查。要单独验证页面生命周期，可按[实验说明](https://github.com/chuzhitairan/webguide-ai/blob/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments/extension-lifecycle-spike/README.md)运行。
 
 ### 开工后的接入顺序
 
