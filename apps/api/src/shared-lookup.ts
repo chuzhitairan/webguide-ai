@@ -2,7 +2,7 @@ import { isLookupQuery } from './guide-protocol.js';
 
 export const sharedLookupPath = '/api/v1/experience/lookups';
 export const sharedLookupUrl = 'https://webguide.chuzhitairan.com' + sharedLookupPath;
-export const sharedLookupSite = 'www.python.org';
+export const legacySharedLookupSite = 'www.python.org';
 export const sharedLookupLegacyVersion = 1;
 export const sharedLookupVersion = 2;
 export const sharedLookupLimit = 30;
@@ -41,6 +41,12 @@ function parseLabelledRole(input: unknown): LabelledRole | undefined {
   return isRole(role) && isLabel(label) ? { role, label } : undefined;
 }
 
+function isEntranceIntents(value: unknown): value is string[][] {
+  if (!Array.isArray(value) || value.length > 3) return false;
+  return value.every(words => Array.isArray(words) && words.length >= 1 && words.length <= 4
+    && words.every(word => typeof word === 'string' && /^(?=.*\p{L})[\p{L}\p{N}]{2,24}$/u.test(word)));
+}
+
 export function parseSharedExperience(value: unknown): SharedExperienceInput | undefined {
   if (!value || typeof value !== 'object') return;
   const entry = value as Record<string, unknown>;
@@ -56,11 +62,11 @@ export function parseSharedExperience(value: unknown): SharedExperienceInput | u
   if (entry.kind === 'entrance' && size === ('intents' in entry ? 6 : 5) && isRole(entry.subjectRole)) {
     const panel = parseLabelledRole(entry.panel);
     const control = parseLabelledRole(entry.control);
-    const intents = entry.intents;
-    if (!panel || !control || ('intents' in entry && (!Array.isArray(intents) || intents.length > 3
-      || !intents.every(words => Array.isArray(words) && words.length >= 1 && words.length <= 4
-        && words.every(word => typeof word === 'string' && /^(?=.*\p{L})[\p{L}\p{N}]{2,24}$/u.test(word)))))) return;
-    return { kind: 'entrance', site, subjectRole: entry.subjectRole, panel, control, ...(intents ? { intents: intents as string[][] } : {}) };
+    if (!panel || !control) return;
+    const entrance = { kind: 'entrance' as const, site, subjectRole: entry.subjectRole, panel, control };
+    if (!('intents' in entry)) return entrance;
+    if (isEntranceIntents(entry.intents)) return { ...entrance, intents: entry.intents };
+    return;
   }
   if (entry.kind === 'heading' && size === 6 && isLabel(entry.caption) && isLabel(entry.option)
     && (entry.direction === 'increased' || entry.direction === 'decreased') && typeof entry.beforePx === 'number'
@@ -69,7 +75,15 @@ export function parseSharedExperience(value: unknown): SharedExperienceInput | u
   }
 }
 
-export function parseSharedLookupCatalog(value: unknown, expectedSite: string): SharedExperience[] | undefined {
+// v0.0.8 的客户端只认识带有这类表头的 Python 下载经验。
+export function isLegacyPythonLookup(entry: SharedExperience): boolean {
+  if ('kind' in entry || entry.panel.role !== 'table') return false;
+  const headers = entry.panel.label.split(' / ');
+  return headers.length >= 2 && headers.every(label =>
+    /^[\p{L}\p{N}][\p{L}\p{N} -]*(?: ×[2-9]\d*)?$/u.test(label) && label === label.trim());
+}
+
+export function parseSharedExperienceCatalog(value: unknown, expectedSite: string): SharedExperience[] | undefined {
   if (!value || typeof value !== 'object') return;
   const { version, site, entries } = value as { version?: unknown; site?: unknown; entries?: unknown };
   if (version !== sharedLookupVersion || site !== expectedSite

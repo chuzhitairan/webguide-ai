@@ -1,6 +1,6 @@
 # 组内试用记录
 
-试用记录帮助小组看出引导经常停在哪个阶段，以及模型调用了几次。组员开启一次自动记录就可以照常试用，遇到特别有价值的卡点再补充说明。
+组内服务器负责两件事。试用记录帮助小组复盘模型请求、网页高亮和操作卡点。共享经验帮助另一位组员在相似页面找到入口。组员可以在扩展里分别设置这两项。导航用的模型由扩展直接调用。
 
 ## 组员怎么开启
 
@@ -20,13 +20,14 @@ v0.0.8 仍可用原来的开关共享 Python 官网发布页的查找词。第 5
 
 ## 怎么部署
 
-服务在 `https-gateway_default` 网络内运行。将仓库放在 `/opt/webguide-trials/`，从 `deploy/trials/` 执行以下操作。
+部署目录是 `/opt/webguide-trials/`。服务容器和 Caddy 在同一个 Docker 网络 `https-gateway_default` 中，Caddy 按域名把 HTTPS 请求转给服务。更新代码后进入服务器的 `deploy/trials/` 目录运行。
 
 ```bash
 docker compose up -d --build --wait
+docker compose ps
 ```
 
-更新时保留 `webguide-trials_records` 数据卷。试用记录和共享经验分别存在 `trials.sqlite` 和 `experience.sqlite`。服务器对写入请求限制大小和频率。可通过 `.env` 选择 Node 镜像来源。
+更新时保留 `webguide-trials_records` 数据卷。它相当于容器重新创建时继续挂载的硬盘目录。试用记录在 `trials.sqlite`，共享经验在 `experience.sqlite`。`.env.example` 里的 `WG_TRIAL_NODE_IMAGE` 用于选择构建镜像。
 
 在 `/opt/https-gateway/caddy/sites/webguide.caddy` 的站点块中加入以下路由，保留已有的 `/healthz`。
 

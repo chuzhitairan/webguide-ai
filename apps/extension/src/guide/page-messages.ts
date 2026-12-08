@@ -12,6 +12,7 @@ export function isGuideUi(element: Element) {
   return element.localName === compactGuideTag || element.localName === dockGuideTag;
 }
 
+// 后台通过浏览器端口发命令，页面脚本在当前文档读取控件和绘制指引。
 export type PageCommand =
   | { kind: 'snapshot'; newRound: boolean; goal?: string }
   | { kind: 'read'; queries: ReadQuery[] }

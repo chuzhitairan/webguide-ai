@@ -6,11 +6,9 @@ import { experienceForSite } from './experience.js';
 import { isGuideRequest } from './guide-protocol.js';
 import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
-import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { TrialStore } from './trial-store.js';
-import { isExperienceSite, parseSharedExperience, sharedLookupLegacyVersion, sharedLookupPath, sharedLookupSite,
-  sharedLookupVersion } from './shared-lookup.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
+import { registerSharedExperienceRoutes, registerTrialRecordRoute } from './trial-routes.js';
 
 const guidePath = '/api/v1/guide';
 // 比扩展的 15 秒多留一点时间。收到浏览器断开通知时会立即中止上游。
@@ -41,59 +39,8 @@ export function createApp(service?: GuideService, report?: (diagnostic: GuideDia
   const app = Fastify();
   app.get('/health', async () => ({ status: 'ok' }));
 
-  if (sharedLookups) {
-    app.addHook('onClose', async () => sharedLookups.close());
-    app.get(sharedLookupPath, async (request, reply) => {
-      const { site, version } = request.query as { site?: string; version?: string };
-      const legacy = version === String(sharedLookupLegacyVersion) && site === sharedLookupSite;
-      if (!isExperienceSite(site) || (!legacy && version !== String(sharedLookupVersion))) {
-        return reply.code(400).send({ error: '站点或经验目录版本不受支持。' });
-      }
-      const entries = sharedLookups.list(site);
-      return { version: legacy ? sharedLookupLegacyVersion : sharedLookupVersion, site, entries: legacy
-        ? entries.filter(entry => !('kind' in entry) && entry.panel.role === 'table'
-          && entry.panel.label.split(' / ').length >= 2 && entry.panel.label.split(' / ').every(label =>
-            /^[\p{L}\p{N}][\p{L}\p{N} -]*(?: ×[2-9]\d*)?$/u.test(label) && label === label.trim()))
-        : entries };
-    });
-    let minute = -1;
-    let submissions = 0;
-    app.post(sharedLookupPath, { bodyLimit: 4_096, onRequest: async (_request, reply) => {
-      const current = Math.floor(Date.now() / 60_000);
-      if (minute !== current) { minute = current; submissions = 0; }
-      if (++submissions > 120) return reply.code(429).send({ error: '经验提交过多。' });
-    } }, async (request, reply) => {
-      const experience = parseSharedExperience(request.body);
-      if (!experience) return reply.code(400).send({ error: '经验格式不正确。' });
-      return { id: sharedLookups.save(experience) };
-    });
-  }
-
-  if (trials) {
-    app.addHook('onClose', async () => trials.close());
-    // 组内试用接口允许直接写入，每分钟最多接收 600 次，读取仍走服务器 SQLite。
-    let minute = -1;
-    let writes = 0;
-    app.post(trialRecordPath, {
-      bodyLimit: trialTraceLimits.bytes,
-      onRequest: async (_request, reply) => {
-        const current = Math.floor(Date.now() / 60_000);
-        if (minute !== current) { minute = current; writes = 0; }
-        if (++writes > 600) return reply.code(429).send({ error: '试用记录请求过多。' });
-      },
-    }, async (request, reply) => {
-      const snapshot = parseTrialSnapshot(request.body);
-      if (snapshot) {
-        trials.saveProgress(snapshot);
-        return { id: snapshot.id };
-      }
-      const record = parseTrialRecord(request.body);
-      if (!record) return reply.code(400).send({ error: '试用记录格式不正确。' });
-      const saved = trials.save(record);
-      if (saved === 'conflict') return reply.code(409).send({ error: '试用记录编号已被使用。' });
-      return reply.code(saved === 'created' ? 201 : 200).send({ id: record.id });
-    });
-  }
+  if (sharedLookups) registerSharedExperienceRoutes(app, sharedLookups);
+  if (trials) registerTrialRecordRoute(app, trials);
 
   app.options(guidePath, (request, reply) => {
     if (!service || !allowOrigin(request, reply, service)) {

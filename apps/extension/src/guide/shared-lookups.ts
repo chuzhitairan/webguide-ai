@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import { isExperienceSite, parseSharedExperience, parseSharedLookupCatalog, sharedLookupLimit, sharedLookupUrl,
+import { isExperienceSite, parseSharedExperience, parseSharedExperienceCatalog, sharedLookupLimit, sharedLookupUrl,
   sharedLookupVersion } from '../../../api/src/shared-lookup.js';
 import type { SharedExperience, SharedExperienceInput } from '../../../api/src/shared-lookup.js';
 
@@ -43,7 +43,7 @@ function refresh(site: string): Promise<SharedExperience[] | undefined> {
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(requestTimeMs),
     });
     if (!reply.ok) return;
-    const entries = parseSharedLookupCatalog(await reply.json(), site);
+    const entries = parseSharedExperienceCatalog(await reply.json(), site);
     if (entries) await saveCache(site, entries);
     return entries;
   })().catch(() => undefined).finally(() => { refreshing.delete(site); });

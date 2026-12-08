@@ -10,6 +10,7 @@ let app: ReturnType<typeof createApp> | undefined;
 try {
   const address = readConfig(process.env);
   const guide = readGuideConfig(process.env);
+  // 试用容器用这两个配置连接数据卷。本机开发也可以只启用模型接口。
   const trialDatabase = process.env.WG_TRIAL_DATABASE?.trim();
   const experienceDatabase = process.env.WG_EXPERIENCE_DATABASE?.trim();
   let catalog: ExperienceCatalog | undefined;

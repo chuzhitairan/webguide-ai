@@ -1,5 +1,6 @@
 import type { VerifiedDestination } from './experience-catalog.js';
 
+// 证据是模型看到的一条页面线索。id、region 和 object 都引用当前观察生成的编号。
 export interface Evidence {
   id: number;
   role: string;

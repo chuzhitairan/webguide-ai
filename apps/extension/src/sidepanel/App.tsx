@@ -72,6 +72,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       const savedGoal = model[goalDraftKey(id)];
       setGoal(dock && !accepted.active && typeof savedGoal === 'string' ? savedGoal : accepted.goal);
       const session = model[modelSessionKey] as ModelSession | undefined;
+      // 当前浏览器会话保存密钥和运行配置。重开浏览器时从本地恢复模型选项。
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings(restoreModelSettings(savedSettings));
       setUseSharedLookups(preferences[sharedLookupEnabledKey] !== false);
@@ -158,6 +159,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     setAnswer('');
     if (dock) condense.current = 'waiting';
     // 用户可以在打开共享后立刻开始。先让后台读到刚保存的选择。
+    // 用户刚切换共享开关时，等设置写入后再让后台决定这次是否取共享经验。
     void sharedSettingWrite.current.then(() => control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume }));
   }
 
