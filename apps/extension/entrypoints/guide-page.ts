@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { createObservation, describeClick, describesTerm } from '../src/page/snapshot.js';
+import { describeClick, describesTerm } from '../src/page/page-semantics.js';
+import { createObservation } from '../src/page/snapshot.js';
 import type { RecentChoice } from '../src/page/snapshot.js';
 import { createFontSizeMeasurements } from '../src/page/font-size.js';
 import { clipsOverflow, fitsClientRange, insidePageScope as inside, pageParent, revealVertically } from '../src/page/locator.js';
@@ -43,6 +44,7 @@ function connect(port: Port): () => void {
   const renderer = createRenderer();
   const fontSizes = createFontSizeMeasurements(window);
   let observation: ReturnType<typeof createObservation> | undefined;
+  // 每次作废页面观察时提升版本号。后台回复回来时，只有版本一致才能沿用上次的控件编号。
   let generation = 0;
   let observed = -1;
   let sentIds = new Set<number>();

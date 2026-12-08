@@ -75,6 +75,7 @@ function connectPage(port: PagePort, site: string, controls: GuideControls,
     send<{ source: string; url?: string } | false>({ kind: 'check-open-context', targetId }) };
 }
 
+// 一个任务可以跨文档继续。这里把浏览器的连接、换页和切换标签事件转给同一个会话。
 export function bindGuide(binding: Binding, windowId: number, session: GuideSession, report: (status: GuideStatus) => void,
   mayOpen: () => boolean, controls: GuideControls) {
   let closed = false;

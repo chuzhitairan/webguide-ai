@@ -38,7 +38,9 @@ export interface GuidePage {
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
-interface SessionOptions {
+export type SharedExperienceOutcome = 'received' | 'used' | 'matched';
+
+export interface SessionOptions {
   choose(input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext, experience?: readonly ExperienceHint[]):
     Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
   useNativeSearch?: boolean;
@@ -53,7 +55,7 @@ interface SessionOptions {
     save(entry: ScopedEntrance): Promise<void>;
     recallLookups?(site: string, goal: string): Promise<ScopedLookup[]>;
     saveLookup?(entry: ScopedLookup): Promise<void>;
-    recordShared?(id: string, outcome: 'received' | 'used' | 'matched'): void;
+    recordShared?(id: string, outcome: SharedExperienceOutcome): void;
   };
   headingExperience?: {
     direction: SizeDirection;
@@ -80,6 +82,7 @@ function queryKey(query: ReadQuery) {
 export function createGuideSession(goal: string, options: SessionOptions) {
   let page: GuidePage | undefined;
   let inFlight: AbortController | undefined;
+  // 本轮的判断和计时在用户继续操作时重置。used 是整项任务累计的模型请求数。
   let round = { judgments: 0, elapsed: 0, retried: false };
   let used = options.used ?? 0;
   let shown: NonNullable<GuideRequest['previous']> | undefined;
@@ -97,6 +100,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let requirements = options.progress?.requirements ?? [];
   const confirmed = new Set(options.progress?.confirmed);
   const pointed = new Set(options.progress?.pointed);
+  // 网页证明引用当前观察的编号。换到新页面后重新取证。
   const proofs = new Map<number, PageProof>();
   let arrivalConfirmation = options.progress?.arrivalConfirmation;
   let pending: { index: number; source: 'point' | 'user' } | undefined;
@@ -162,28 +166,36 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       && result.kind === 'highlight' && result.targetId !== onlyTarget;
   }
 
-  async function settle(view: GuidePage, current: () => boolean, reveal = false, lookup?: LookupSuggestion, sharedMatch?: string) {
+  // 先让网页复核，再决定展示完成提示、逐个标出入口，还是请用户确认。
+  async function presentVerifiedResult(view: GuidePage, current: () => boolean, reveal = false,
+    lookup?: LookupSuggestion, sharedMatch?: string) {
     const userIndex = requirements.findIndex((item, index) =>
       (item.source === 'user' || arrivalConfirmation?.index === index) && !confirmed.has(index));
     const unshown = [...proofs.entries()].flatMap(([index, proof]) => proof.source === 'point' ? [{ index, proof }] : []);
     const [nextPoint] = unshown;
     const morePoints = new Set(unshown.map(item => item.proof.targetId)).size > 1;
-    const verifyOnly = userIndex >= 0 || morePoints;
+    const needsConfirmation = userIndex >= 0 || morePoints;
     const text = '已完成。' + requirements.map((item, index) => item.result.replace(/[。！？.!?]+$/, '')
       + (item.source === 'user' || arrivalConfirmation?.index === index ? '（由你确认）' : '')).join('，') + '。';
-    const learn = !verifyOnly && !answer && requirements.length === 1 && requirements[0].source === 'page'
+    const headingExperience = !needsConfirmation && !answer && requirements.length === 1 && requirements[0].source === 'page'
       ? options.headingExperience : undefined;
-    const learnEntrance = !verifyOnly && !answer && requirements.length === 1 && !!nextPoint && options.entranceExperience;
+    const learnEntrance = !needsConfirmation && !answer && requirements.length === 1 && !!nextPoint && options.entranceExperience;
     const checks = [...proofs.values()];
-    const verification = learn ? await view.verify(checks, text, undefined, learn.direction)
-      : learnEntrance ? await view.verify(checks, text, reveal ? true : undefined, undefined, true, lookup)
-      : await view.verify(checks, verifyOnly ? undefined : text, ...(reveal && nextPoint ? [true as const] : []));
+    let verification: Awaited<ReturnType<GuidePage['verify']>>;
+    if (headingExperience) {
+      verification = await view.verify(checks, text, undefined, headingExperience.direction);
+    } else if (learnEntrance) {
+      verification = await view.verify(checks, text, reveal ? true : undefined, undefined, true, lookup);
+    } else {
+      verification = await view.verify(checks, needsConfirmation ? undefined : text, ...(reveal && nextPoint ? [true as const] : []));
+    }
     if (!verification || !current()) return false;
-    if (!verifyOnly) {
+    if (!needsConfirmation) {
       completed = true;
       if (typeof verification === 'object') {
-        if ('experience' in verification) void learn?.save(verification.experience, directHeadingGoal ? verification.source : undefined).catch(() => {});
-        else {
+        if ('experience' in verification) {
+          void headingExperience?.save(verification.experience, directHeadingGoal ? verification.source : undefined).catch(() => {});
+        } else {
           if (verification.entrance) void options.entranceExperience?.save(verification.entrance).catch(() => {});
           if (verification.lookup) void options.entranceExperience?.saveLookup?.(verification.lookup).catch(() => {});
         }
@@ -563,7 +575,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           }
           const match = finalPoint?.source === 'point' && sharedLookup?.candidates.includes(finalPoint.targetId)
             ? sharedLookup.id : undefined;
-          if (await settle(targetPage, current, [...proofs.values()].some(canReveal), lookup, match) || !current()) return;
+          if (await presentVerifiedResult(targetPage, current, [...proofs.values()].some(canReveal), lookup, match) || !current()) return;
           const point = [...proofs.values()].find(proof => proof.source === 'point');
           if (point?.source === 'point') unverifiedTarget = evidence.get(point.targetId)?.label;
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
@@ -752,7 +764,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         confirmed.add(index);
         saveProgress();
       }
-      const settled = await settle(targetPage, current, true).catch(() => false);
+      const settled = await presentVerifiedResult(targetPage, current, true).catch(() => false);
       if (!current()) return;
       confirming = false;
       if (!settled) await refresh('user');

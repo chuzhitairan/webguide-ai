@@ -1,21 +1,17 @@
 import { browser } from 'wxt/browser';
 import { configureModel } from '../../../api/src/guide.js';
 import type { ModelConfig } from '../../../api/src/guide.js';
-import type { SharedExperience } from '../../../api/src/shared-lookup.js';
 import { trialTraceLimits } from '../../../api/src/trial-record.js';
 import type { TrialEvent, TrialSnapshot, TrialSummary } from '../../../api/src/trial-record.js';
 import { bindGuide, readActiveBinding } from './browser-link.js';
 import { goalDraftKey, initialStatus, modelSessionKey, modelSettingsKey } from './control-messages.js';
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
 import { modelProviders, restoreModelSettings } from './model-providers.js';
-import { mentionsSubject } from './experience-map.js';
 import { chooseGuide } from './model-client.js';
-import { headingSizeDirection, readExperienceComparison, recallHeadingSizes, recallScopedEntrances, recallScopedLookups, saveHeadingSize,
-  saveScopedEntrance, saveScopedLookup } from './learned-experience.js';
 import { createGuideSession, guideRequestLimit } from './session.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { describeModelStep, sendTrial, trialConsentKey } from './trial-client.js';
-import { contributeSharedExperience, prepareSharedLookups, sharedExperienceFor } from './shared-lookups.js';
+import { loadSessionExperience } from './session-experience.js';
 import type { HighlightDiagnostic, Interruption, RequestDiagnostic } from './diagnostics.js';
 
 type TrialRun = TrialSummary & { id: string; revision: number; startedAt: number; events: TrialEvent[] };
@@ -245,59 +241,11 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         return;
       }
       const mayOpen = () => allowOpenPage && mayOpenPage;
-      const startingSite = binding.site;
-      const prefetched = settings.useExperience ? prepareSharedLookups(startingSite) : undefined;
-      const catalogs = new Map<string, Promise<SharedExperience[]>>();
-      function sharedCatalog(site: string) {
-        let catalog = catalogs.get(site);
-        if (!catalog) {
-          catalog = sharedExperienceFor(site, site === startingSite ? prefetched : undefined).catch(() => []);
-          catalogs.set(site, catalog);
-        }
-        return catalog;
-      }
-      const direction = settings.useExperience ? headingSizeDirection(goal) : undefined;
-      const mode = direction ? await readExperienceComparison().catch(() => 'adaptive' as const) : 'adaptive';
+      const experience = settings.useExperience ? await loadSessionExperience(binding.site, goal,
+        (id, outcome) => log('experience', JSON.stringify({ id, outcome }))) : undefined;
       if (action !== task) return;
       const guiding = createGuideSession(goal, {
-        used, progress, report,
-        entranceExperience: settings.useExperience ? {
-          async recall(site) {
-            const [local, shared] = await Promise.all([recallScopedEntrances(site), sharedCatalog(site)]);
-            return [...local, ...shared.filter(entry => 'kind' in entry && entry.kind === 'entrance')];
-          },
-          async save(entry) {
-            await saveScopedEntrance(entry);
-            // 同页快捷定位的摘要只用于原安装。服务器收发可在当前页面复查的入口线索。
-            const { site, subjectRole, panel, control, intents } = entry;
-            await contributeSharedExperience({ kind: 'entrance', site, subjectRole, panel, control, ...(intents ? { intents } : {}) });
-          },
-          async recallLookups(site, taskGoal) {
-            const [local, entries] = await Promise.all([recallScopedLookups(site, taskGoal).catch(() => []), sharedCatalog(site)]);
-            const shared = entries.flatMap(entry => 'kind' in entry || !mentionsSubject(taskGoal, entry.term) ? []
-              : [{ site, term: entry.term, query: entry.query, panel: entry.panel, sharedId: entry.id }]).slice(0, 3);
-            for (const entry of shared) log('experience', JSON.stringify({ id: entry.sharedId, outcome: 'received' }));
-            return [...local, ...shared];
-          },
-          async saveLookup(entry) {
-            await saveScopedLookup(entry);
-            const { site, term, query, panel } = entry;
-            await contributeSharedExperience({ site, term, query, panel });
-          },
-          recordShared(id, outcome) { log('experience', JSON.stringify({ id, outcome })); },
-        } : undefined,
-        headingExperience: direction ? { direction, mode,
-          async recall(site, requestedDirection) {
-            const [local, shared] = await Promise.all([recallHeadingSizes(site, requestedDirection), sharedCatalog(site)]);
-            const matching = shared.filter(entry => 'kind' in entry && entry.kind === 'heading')
-              .filter(entry => entry.direction === requestedDirection);
-            return [...local, ...matching];
-          },
-          async save(entry, source) {
-            await saveHeadingSize(entry, source);
-            await contributeSharedExperience({ kind: 'heading', ...entry });
-          },
-        } : undefined,
+        used, progress, report, ...experience,
         highlight(event, site, call) { logHighlight(event, site, earlierCalls + call); },
         async choose(observation, signal, context, experience) {
           const call = trial?.modelCalls ?? 0;

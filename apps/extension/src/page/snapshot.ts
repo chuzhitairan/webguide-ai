@@ -1,11 +1,14 @@
 import { explicitTermsMissingFrom, pointRoles } from '../../../api/src/guide-protocol.js';
-import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
+import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult } from '../../../api/src/guide-protocol.js';
 import type { createFontSizeMeasurements } from './font-size.js';
 import { isGuideUi } from '../guide/page-messages.js';
 import type { HeadingSizeExperience } from '../guide/learned-experience.js';
 import { appliesScopedEntrance, mentionsSubject, sameScopedEntrance, scopedLabel } from '../guide/experience-map.js';
 import type { ScopedEntrance, ScopedLookup } from '../guide/experience-map.js';
-import { clipsOverflow, controlLabel, insidePageScope, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
+import { controlLabel, insidePageScope, isEnabledTarget, isVisibleTarget, pageParent, verticalScrollRange } from './locator.js';
+import { definitionsOf, describeElement, describesTerm, entryRoles, objectRoles, regionRoles, semanticRole, standaloneText,
+  tableHeaders } from './page-semantics.js';
+import type { Candidate } from './page-semantics.js';
 
 const pageLimit = 40;
 const readLimit = 20;
@@ -13,43 +16,10 @@ const scanLimit = 6000;
 const entryLinkLimit = 3;
 const entryScanLimit = 120;
 const foldedControlSelector = '[aria-expanded="false"], details:not([open]) > summary, input[type="checkbox"][aria-haspopup]';
-
-const regionRoles = new Set([
-  'alertdialog', 'application', 'article', 'banner', 'complementary', 'contentinfo', 'dialog', 'form', 'grid', 'group',
-  'listbox', 'main', 'menu', 'menubar', 'navigation', 'region', 'search', 'table', 'tablist', 'tabpanel', 'toolbar', 'tree', 'treegrid',
-]);
-
-const observedRoles = new Set([
-  ...regionRoles, 'alert', 'button', 'checkbox', 'combobox', 'gridcell', 'heading', 'link', 'listitem', 'menuitem',
-  'menuitemcheckbox', 'menuitemradio', 'option', 'progressbar', 'radio', 'row', 'searchbox', 'slider',
-  'spinbutton', 'status', 'switch', 'tab', 'textbox', 'treeitem',
-]);
-const entryRoles = new Set(['listitem', 'row']);
-const objectRoles = new Set([...entryRoles, 'treeitem', 'option']);
-const clickRoles = new Set(['link', 'button', 'option', 'menuitem', 'menuitemradio', 'radio', 'tab', 'treeitem', 'row']);
 const subjectRoles = new Set(['treeitem', 'row', 'option', 'listitem', 'gridcell']);
 const subjectPanels = new Set(['region', 'complementary', 'group', 'tabpanel', 'form', 'dialog', 'article']);
 const lookupPanels = new Set(['region', 'tabpanel', 'table']);
 const lookupPanelSelector = '[role~="region"], [role~="tabpanel"], section[aria-label], section[aria-labelledby], table';
-
-const nativeRoles: Record<string, string> = {
-  article: 'article', aside: 'complementary', button: 'button', dialog: 'dialog', fieldset: 'group',
-  footer: 'contentinfo', form: 'form', header: 'banner',
-  h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', main: 'main',
-  nav: 'navigation', option: 'option', output: 'status', progress: 'progressbar', summary: 'button', textarea: 'textbox',
-};
-
-const inputRoles: Record<string, string> = {
-  button: 'button', checkbox: 'checkbox', image: 'button', number: 'spinbutton', radio: 'radio', range: 'slider',
-  reset: 'button', search: 'searchbox', submit: 'button',
-};
-
-interface Candidate {
-  element: Element;
-  control: Element;
-  isRegion: boolean;
-  details: Omit<Evidence, 'id' | 'region'>;
-}
 
 interface Context {
   region?: number;
@@ -76,186 +46,6 @@ export type RecentChoice = {
 
 function compact(value: string, limit: number): string {
   return value.replace(/\s+/g, ' ').trim().slice(0, limit);
-}
-
-function tableHeaders(element: Element): string {
-  if (element.localName !== 'table') return '';
-  const cells = (element as HTMLTableElement).tHead?.rows;
-  if (cells?.length !== 1) return '';
-  const headers = [...cells[0].cells];
-  if (headers.length < 2 || headers.some(cell =>
-    cell.localName !== 'th' || cell.scope === 'row' || cell.rowSpan !== 1)) return '';
-  const labels = headers.map(cell => controlLabel(cell));
-  // 一行表头可以把两列归在同一个名称下，列跨度也是布局的一部分。
-  const signature = labels.map((label, index) =>
-    headers[index].colSpan === 1 ? label : `${label} ×${headers[index].colSpan}`).join(' / ');
-  return signature.length <= 120 && labels.every(Boolean) && new Set(labels).size === labels.length ? signature : '';
-}
-
-function semanticRole(element: Element): string | undefined {
-  const explicit = element.getAttribute('role')?.trim().split(/\s+/)[0];
-  if (explicit && observedRoles.has(explicit)) return explicit;
-  switch (element.localName) {
-    case 'a': return element.hasAttribute('href') ? 'link' : undefined;
-    case 'li': return explicit === 'none' || explicit === 'presentation' ? undefined : 'listitem';
-    case 'tr': return explicit === 'none' || explicit === 'presentation' ? undefined : 'row';
-    case 'table': return explicit === 'none' || explicit === 'presentation' ? undefined : 'table';
-    case 'input': {
-      const type = (element as HTMLInputElement).type;
-      return type === 'hidden' ? undefined : inputRoles[type] ?? 'textbox';
-    }
-    case 'section': return controlLabel(element, { useContents: false }) ? 'region' : undefined;
-    case 'select': return (element as HTMLSelectElement).multiple || (element as HTMLSelectElement).size > 1
-      ? 'listbox' : 'combobox';
-    case 'option': {
-      const select = element.closest('select');
-      return !select || select.multiple || select.size > 1 ? 'option' : undefined;
-    }
-    default: return nativeRoles[element.localName];
-  }
-}
-
-// 几何上位于页面视口内，还可能被内层滚动容器裁掉。
-function inViewport(element: Element, view: Window): boolean {
-  const box = element.getBoundingClientRect();
-  let left = Math.max(box.left, 0);
-  let right = Math.min(box.right, view.innerWidth);
-  let top = Math.max(box.top, 0);
-  let bottom = Math.min(box.bottom, view.innerHeight);
-  // 整页滚动由视口负责裁剪。文档滚动元素本身的矩形会随滚动移到视口外。
-  for (let node = pageParent(element); node && node !== element.ownerDocument.scrollingElement
-    && right > left && bottom > top; node = pageParent(node)) {
-    const style = view.getComputedStyle(node);
-    const clipsX = clipsOverflow(style, 'x');
-    const clipsY = clipsOverflow(style, 'y');
-    if (!clipsX && !clipsY) continue;
-    const bounds = node.getBoundingClientRect();
-    if (clipsX) {
-      left = Math.max(left, bounds.left);
-      right = Math.min(right, bounds.right);
-    }
-    if (clipsY) {
-      top = Math.max(top, bounds.top);
-      bottom = Math.min(bottom, bounds.bottom);
-    }
-  }
-  return right > left && bottom > top;
-}
-
-// display: contents 保留了正文或面板的语义，布局框由子元素提供。
-function contentsInViewport(element: Element, document: Document, view: Window): boolean | undefined {
-  let hasVisibleChild = false;
-  for (const child of element.children) {
-    const viewport = view.getComputedStyle(child).display === 'contents'
-      ? contentsInViewport(child, document, view)
-      : isVisibleTarget(child, document) ? inViewport(child, view) : undefined;
-    if (viewport === true) return true;
-    hasVisibleChild ||= viewport === false;
-  }
-  return hasVisibleChild ? false : undefined;
-}
-
-function ariaState(value: string | null): boolean | undefined {
-  return value === 'true' ? true : value === 'false' ? false : undefined;
-}
-
-function inDescriptionList(element: Element): boolean {
-  const parent = element.parentElement;
-  return parent?.localName === 'dl' || (parent?.localName === 'div' && parent.parentElement?.localName === 'dl');
-}
-
-function* definitionsOf(term: Element): Iterable<Element> {
-  // 一组可以有多个术语和多条解释，也可以整体包在 div 里。下一个术语组有自己的解释。
-  let foundDefinition = false;
-  for (let sibling = term.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-    if (sibling.localName === 'dt' && foundDefinition) return;
-    if (sibling.localName === 'dd') {
-      foundDefinition = true;
-      yield sibling;
-    }
-  }
-}
-
-export function describesTerm(term: Element, content: Element): boolean {
-  const definition = content.closest('dd, dl');
-  return term.localName === 'dt' && inDescriptionList(term)
-    && Array.from(definitionsOf(term)).some(item => item === definition);
-}
-
-function standaloneText(element: Element): boolean {
-  // 一段正文可能把对象名加粗，或把切换入口放进同一句。保留整句与上下文。
-  if (element.localName !== 'p' && (element.childElementCount || !element.matches('div, span') || element.closest('p'))) return false;
-  for (let node = pageParent(element); node; node = pageParent(node)) {
-    if (node.localName === 'label' && (node as HTMLLabelElement).control) return false;
-    const role = semanticRole(node);
-    if (role && !regionRoles.has(role) && !entryRoles.has(role)) return false;
-  }
-  return true;
-}
-
-function describe(element: Element, document: Document, includeText = false): Candidate | undefined {
-  // 一些网站只画出 label，真正的单选框或开关是透明的。用 label 的位置和输入控件的状态。
-  const associated = element.localName === 'label' ? (element as HTMLLabelElement).control : null;
-  const control = associated?.matches('input[type="radio"], input[type="checkbox"]')
-    && !associated.closest('[aria-hidden="true"]') && !isVisibleTarget(associated, document) ? associated : element;
-  const scrollRange = verticalScrollRange(element);
-  const descriptionRole = element.localName === 'dt' && inDescriptionList(element) ? 'term'
-    : element.localName === 'dd' && !element.childElementCount && inDescriptionList(element) ? 'text' : undefined;
-  // 只采集编辑能力。可编辑区的文字仍由 locator 当作输入内容跳过。
-  const editor = (control.localName === 'textarea' || control.hasAttribute('contenteditable')
-    && (control as HTMLElement).isContentEditable)
-    && !control.matches('[readonly], [aria-readonly="true"]') && isEnabledTarget(control);
-  const role = semanticRole(control) ?? (editor ? 'textbox' : undefined) ?? descriptionRole ?? (scrollRange ? 'region' : undefined)
-    ?? (includeText && standaloneText(element) ? 'text' : undefined);
-  const view = document.defaultView;
-  if (!role || !view) return;
-  const isRegion = regionRoles.has(role) || scrollRange > 0;
-  const viewport = isRegion && view.getComputedStyle(element).display === 'contents'
-    ? contentsInViewport(element, document, view)
-    : isVisibleTarget(element, document, { asControlLabel: control !== element }) ? inViewport(element, view) : undefined;
-  if (viewport === undefined) return;
-
-  const regionHeading = isRegion ? element.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > legend') : null;
-  // 行内操作可能仅在悬停时出现。它们各有自己的编号，不参与对象名称。
-  const entryLabel = role === 'listitem' || control.localName === 'tr' ? listEntryLabel(control) : '';
-  const tableCaption = element.localName === 'table' ? (element as HTMLTableElement).caption : null;
-  const name = entryLabel || controlLabel(control, { useContents: !isRegion, excludeRowActions: objectRoles.has(role) })
-    || (tableCaption ? controlLabel(tableCaption) : '')
-    || (regionHeading && isVisibleTarget(regionHeading, document) ? controlLabel(regionHeading) : '')
-    || tableHeaders(element)
-    || (isRegion ? role : '');
-  // 签名的对象名、标点和参数可能分别由内联标签组成。保留可直接搜索的标识符。
-  const label = role === 'term' ? name.replace(/\s*([.(])\s*/g, '$1').replace(/\s+([,)])/g, '$1') : name;
-  if ((role === 'text' || role === 'term') && !label) return;
-  const popup = control.getAttribute('aria-haspopup');
-  const checkboxPopup = role === 'button' && control.localName === 'input' && (control as HTMLInputElement).type === 'checkbox'
-    && popup && popup !== 'false' ? (control as HTMLInputElement).checked : undefined;
-  const expanded = ariaState(control.getAttribute('aria-expanded')) ?? checkboxPopup
-    ?? (element.localName === 'summary' && element.parentElement?.localName === 'details'
-      ? (element.parentElement as HTMLDetailsElement).open : undefined);
-  const current = control.getAttribute('aria-current');
-  const selected = ariaState(control.getAttribute('aria-selected'))
-    ?? (current && current !== 'false' ? true : undefined)
-    ?? (element.localName === 'option' ? (element as HTMLOptionElement).selected : undefined);
-  const checked = ariaState(control.getAttribute('aria-checked'))
-    ?? (control.localName === 'input' && (role === 'checkbox' || role === 'radio')
-      ? (control as HTMLInputElement).checked : undefined);
-
-  return {
-    element, control, isRegion,
-    details: {
-      role, label, viewport,
-      available: isEnabledTarget(element) && (control === element || isEnabledTarget(control)),
-      ...(editor ? { editable: true } : {}),
-      ...(expanded === undefined ? {} : { expanded }),
-      ...(selected === undefined ? {} : { selected }),
-      ...(checked === undefined ? {} : { checked }),
-      ...(scrollRange ? {
-        canScrollUp: element.scrollTop > 1,
-        canScrollDown: element.scrollTop < scrollRange - 1,
-      } : {}),
-    },
-  };
 }
 
 function* descendants(root: Element | Document): Iterable<Element> {
@@ -319,22 +109,6 @@ function containsFoldedAction(content: Element, control: Element, query: string)
   return false;
 }
 
-// 从真实点击路径找最近的控件。跨页保留名称，不保留地址、表单输入或旧编号。
-export function describeClick(path: EventTarget[], document: Document, highlighted?: Evidence): RecentClick | undefined {
-  function namedClick(role: string, name: string): RecentClick | undefined {
-    const label = name.replace(/https?:\/\/\S+/gi, '[地址]')
-      .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+/gu, '[邮箱]').slice(0, 120);
-    if (label) return { site: document.location.hostname, role, label };
-  }
-  for (const target of path) {
-    if (!(target instanceof Element)) continue;
-    const role = semanticRole(target);
-    if (!role || !clickRoles.has(role) || !isVisibleTarget(target, document) || !isEnabledTarget(target)) continue;
-    return namedClick(role, controlLabel(target));
-  }
-  if (highlighted?.role === 'text') return namedClick(highlighted.role, highlighted.label);
-}
-
 type EntranceContext = { entry: ScopedEntrance; panel: Evidence; witness: Evidence };
 type RecalledEntrance = EntranceContext & { read: ReadResult; target: Evidence };
 
@@ -370,7 +144,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       const role = semanticRole(node) ?? '';
       const isObject = objectRoles.has(role);
       if (!isObject && !regionRoles.has(role) && !verticalScrollRange(node)) continue;
-      const candidate = describe(node, document);
+      const candidate = describeElement(node, document);
       if (candidate) ancestors.push({ candidate, isObject });
     }
     // 从外到内复查，整行被复用或区域换了名字时，下面的旧控件一并失效。
@@ -419,7 +193,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     const previous = bindings.get(id);
     if (!previous) return;
     const { element } = previous;
-    const candidate = describe(element, document, previous.role === 'text') ?? readHiddenChoice(element);
+    const candidate = describeElement(element, document, previous.role === 'text') ?? readHiddenChoice(element);
     const { region, object } = candidate ? contextFor(element) : {};
     if (!candidate || previous.control !== candidate.control || previous.role !== candidate.details.role || previous.label !== candidate.details.label
       || previous.region !== region || previous.object !== object) {
@@ -456,7 +230,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     for (const control of controls) {
       if (checked++ >= 24) break;
       const label = control instanceof HTMLInputElement ? control.labels?.[0] : undefined;
-      const target = describe(control, document) ?? (label ? describe(label, document) : undefined);
+      const target = describeElement(control, document) ?? (label ? describeElement(label, document) : undefined);
       if (!target?.details.available || target.details.expanded !== false || !pointRoles.has(target.details.role)) continue;
       const content = collapsedContent(control);
       if (!content || !containsFoldedAction(content, control, query)) continue;
@@ -503,7 +277,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       } else {
         const heading = [...panelHeadings(panel.element)]
           .filter(element => mentionsSubject(controlLabel(element), subject.label))
-          .map(element => describe(element, document)).find(candidate => candidate?.details.role === 'heading');
+          .map(element => describeElement(element, document)).find(candidate => candidate?.details.role === 'heading');
         witness = mentionsSubject(panel.evidence.label, subject.label) ? panel.evidence : heading && remember(heading);
       }
       if (!witness) continue;
@@ -525,7 +299,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     for (const element of descendants(document.body ?? document)) {
       if (scanned++ >= scanLimit) return requireComplete ? [] : matches;
       // 和观察器用同一套控件名称，保留滚动区域外已经渲染的可用控件。
-      const candidate = describe(element, document);
+      const candidate = describeElement(element, document);
       if (candidate?.details.available && roles.has(candidate.details.role)
         && candidate.details.label.toLowerCase() === name) matches.push({ element, id: remember(candidate).id });
     }
@@ -569,7 +343,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       if (semanticRole(element) !== 'link') continue;
       // 只带回这个条目直接拥有的链接，跳过嵌套条目。相邻条目也不在扫描范围内。
       if (owningEntry(element) !== entry) continue;
-      const link = describe(element, document);
+      const link = describeElement(element, document);
       if (link) {
         links++;
         yield link;
@@ -583,14 +357,14 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     const next = element.nextElementSibling;
     if (!next || pageParent(next) !== pageParent(element) || next.childElementCount < 2 || next.childElementCount > 6) return [];
     return Array.from(next.children).flatMap(child => {
-      const option = describe(child, document, true);
+      const option = describeElement(child, document, true);
       if (!option?.details.viewport || !option.details.label || option.details.label.length > 60) return [];
       return option.details.role === 'text' || pointRoles.has(option.details.role) ? [option] : [];
     });
   }
 
   function optionCaption(element: Element): Candidate | undefined {
-    const caption = describe(element, document, true);
+    const caption = describeElement(element, document, true);
     if (caption?.details.viewport && caption.details.label && caption.details.label.length <= 60
       && ['text', 'heading'].includes(caption.details.role)) return caption;
   }
@@ -599,7 +373,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     for (const definition of definitionsOf(term)) {
       const text = definition.querySelector('p') ?? definition;
       if (!describesTerm(term, text)) continue;
-      const candidate = describe(text, document, true);
+      const candidate = describeElement(text, document, true);
       if (candidate?.details.role === 'text') return candidate;
     }
   }
@@ -620,7 +394,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       const role = semanticRole(element);
       if (!keyword && (role === 'listitem' || (element.localName === 'tr' && !element.hasAttribute('role')))) continue;
       // 首读和区域补看带上正文段落。普通 div、span 文字仍由关键词补看。
-      const candidate = describe(element, document, Boolean(keyword) || element.localName === 'p');
+      const candidate = describeElement(element, document, Boolean(keyword) || element.localName === 'p');
       if (!candidate) continue;
       const { label, viewport, selected } = candidate.details;
       if (!heading && element.localName === 'h1') heading = label;
@@ -647,7 +421,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       }
       for (const option of adjacentOptions(candidate.element, role)) nearby.set(option.element, option);
       const owner = role === 'text' ? owningEntry(candidate.element) : undefined;
-      const entry = entryRoles.has(role) ? candidate : owner && describe(owner, document);
+      const entry = entryRoles.has(role) ? candidate : owner && describeElement(owner, document);
       if (!entry || expanded.has(entry.element)) continue;
       expanded.add(entry.element);
       selected.set(entry.element, entry);
@@ -662,7 +436,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     return { heading, nodes, context, truncated: truncated || matches.length > limit || selected.size > limit };
   }
 
-  const focusCandidate = focus && describe(focus, document, true);
+  const focusCandidate = focus && describeElement(focus, document, true);
   const focusId = focusCandidate && remember(focusCandidate).id;
 
   const observation = {
@@ -690,7 +464,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       }
       for (const root of roots) {
         for (const element of root.querySelectorAll(lookupPanelSelector)) {
-          const panel = describe(element, document);
+          const panel = describeElement(element, document);
           if (panel && lookupPanels.has(panel.details.role)) panels.push(panel);
         }
       }
@@ -744,7 +518,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     primaryHeading() {
       const headings = Array.from(document.querySelectorAll('h1')).filter(element => isVisibleTarget(element, document));
       if (headings.length !== 1) return;
-      const heading = describe(headings[0], document);
+      const heading = describeElement(headings[0], document);
       if (heading?.details.viewport && heading.details.role === 'heading' && heading.details.label) return remember(heading);
     },
     recallOption(entries) {
@@ -798,7 +572,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       }
       // 带回已经补看的字号，免得用户每点击一次就需要等模型再请求一次测量。
       for (const element of fontSizes?.elements() ?? []) {
-        const candidate = describe(element, document, true);
+        const candidate = describeElement(element, document, true);
         if (candidate?.details.viewport) {
           const node = remember(candidate);
           if (node.fontSize) first.set(node.id, node);
@@ -839,7 +613,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
         // 紧挨着的语义标题为同区的无名图标提供少量上下文。
         const previous = target.element.previousElementSibling;
         if (previous && semanticRole(previous) === 'heading') {
-          const heading = describe(previous, document);
+          const heading = describeElement(previous, document);
           if (heading) nodes.push(remember(heading));
         }
         if (!query.property) {
