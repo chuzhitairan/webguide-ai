@@ -1,8 +1,9 @@
-import { acceptsRequirements, canReviewRequirements, pointRoles, requestsEditorArrival } from '../../../api/src/guide-protocol.js';
+import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '../../../api/src/guide-protocol.js';
 import type { Decision, EvidenceCheck, GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
 import type { ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
+import { decisionCorrection, recoveryQueries } from './decision-recovery.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
 import { headingSizeHints, inferLookupTerm, isDirectHeadingSizeGoal, mentionsSubject } from './experience-map.js';
@@ -269,36 +270,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       : noEvidence;
     if (!shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
-    async function decide(input: Omit<GuideRequest, 'finishOnly'>) {
-      async function send(correction?: string) {
-        signal.throwIfAborted();
-        if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
-        // 只有新任务的第一条模型请求可以联网。网络重试沿用普通指引。
-        const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
-        const call = ++used;
-        // 重试也占一次额度。最后一次请求必须用手头的证据给出可交付的判断。
-        const finishOnly = finishWithKnownEvidence || runningRound.judgments === maxJudgments || used === guideRequestLimit;
-        await options.saveUsed?.(used);
-        signal.throwIfAborted();
-        const request = { ...input, finishOnly, ...(correction ? {
-          feedback: [input.feedback, correction].filter(Boolean).join('\n'),
-        } : {}) };
-        const webSearch = options.useNativeSearch || webResults.length ? { available: canSearch, results: webResults } : undefined;
-        const result = localHints?.length ? await options.choose(request, signal, webSearch, localHints)
-          : webSearch ? await options.choose(request, signal, webSearch) : await options.choose(request, signal);
-        return { result, finishOnly, call };
-      }
-      try {
-        return await send();
-      } catch (error) {
-        if (signal.aborted || error instanceof GuideSearchError || finishWithKnownEvidence || runningRound.retried || used >= guideRequestLimit) throw error;
-        runningRound.retried = true;
-        return await send(error instanceof RejectedGuideDecision
-          ? '上次决定未通过核对。请重新给出协议规定的一步，使用 kind 字段和本轮有效编号。requirements 为空时要在同一回复给出完整的终点条件。'
-          : undefined);
-      }
-    }
-
     try {
       let snapshot = await targetPage.snapshot(reason === 'user', goal);
       const reads: ReadResult[] = [];
@@ -318,6 +289,16 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           queried.add(queryKey(item.query));
           for (const node of item.nodes) evidence.set(node.id, node);
         }
+      }
+
+      function newQueries(queries: ReadQuery[]) {
+        const seen = new Set(queried);
+        return queries.filter(query => {
+          const key = queryKey(query);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }).slice(0, Math.min(3, Math.max(0, guideReadLimit - reads.length)));
       }
 
       async function readQueries(queries: ReadQuery[]) {
@@ -423,9 +404,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
         // 高亮复核需要刚找到的候选。重新执行这些查询，让模型能引用仍然有效的编号。
         feedback = hint;
-        if (queries.length && current()) {
-          for (const query of queries) queried.add(queryKey(query));
-          const results = await targetPage.read(queries);
+        const remaining = queries.slice(0, Math.max(0, guideReadLimit - reads.length));
+        if (remaining.length && current()) {
+          for (const query of remaining) queried.add(queryKey(query));
+          const results = await targetPage.read(remaining);
           if (!current()) return;
           addReads(results.filter(read => queryKey(read.query) !== scopeKey || read.status === 'ok'));
           if (results.some(read => read.status === 'ok' && queryKey(read.query) === scopeKey)) {
@@ -435,12 +417,55 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
       }
 
+      async function decide(input: Omit<GuideRequest, 'finishOnly' | 'reads'>) {
+        const lastRequest = () => runningRound.judgments === maxJudgments || used + 1 >= guideRequestLimit;
+        async function send(correction?: string) {
+          signal.throwIfAborted();
+          if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
+          // 只有新任务的第一条模型请求可以联网。重试沿用普通指引。
+          const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
+          const finishOnly = finishWithKnownEvidence || lastRequest();
+          const call = ++used;
+          await options.saveUsed?.(used);
+          signal.throwIfAborted();
+          const request = { ...input, reads: [...reads], finishOnly, ...(correction ? {
+            feedback: [input.feedback?.slice(0, 499 - correction.length), correction].filter(Boolean).join('\n'),
+          } : {}) };
+          const webSearch = options.useNativeSearch || webResults.length ? { available: canSearch, results: webResults } : undefined;
+          const result = localHints?.length ? await options.choose(request, signal, webSearch, localHints)
+            : webSearch ? await options.choose(request, signal, webSearch) : await options.choose(request, signal);
+          return { result, finishOnly, call };
+        }
+        try {
+          return await send();
+        } catch (error) {
+          if (!current() || error instanceof GuideSearchError || finishWithKnownEvidence
+            || runningRound.retried || used >= guideRequestLimit) throw error;
+          runningRound.retried = true;
+          if (!(error instanceof RejectedGuideDecision)) return await send();
+
+          let correction = decisionCorrection(error.rejection);
+          // 补看是浏览器本地的只读操作。最后一次模型请求仍然只用已有证据。
+          if (!lastRequest()) {
+            const queries = newQueries(recoveryQueries(error.rejection, input, evidence));
+            if (queries.length) {
+              const results = await readQueries(queries);
+              signal.throwIfAborted();
+              correction += results?.some(result => result.status === 'ok' && result.nodes.length)
+                ? ' 扩展已补看当前页面，请核对新出现的候选及其所属区域。'
+                : ' 本地补看未找到候选。请用已有线索给出一步，或说明当前缺什么。';
+            }
+          }
+          return await send(correction);
+        }
+      }
+
       while (current() && runningRound.judgments < maxJudgments && used < guideRequestLimit) {
         runningRound.judgments++;
         const confirmationHint = arrivalConfirmation
           ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若已有实际选择线索，目的页也显示对应对象，请提交到达证明，由侧栏确认。'
           : undefined;
-        const { result, finishOnly, call } = await decide({ goal, page: snapshot, reads: [...reads], previous: shown, recentAction,
+        const { result, finishOnly, call } = await decide({ goal, page: snapshot, previous: shown, recentAction,
           ...(recentClick === undefined ? {} : { recentClick }),
           feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined });
@@ -590,15 +615,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           continue;
         }
         if (result.kind === 'observe' && !finishOnly) {
-          const fresh = result.queries.filter(query => {
-            const key = queryKey(query);
-            if (queried.has(key)) return false;
-            queried.add(key);
-            return true;
-          });
+          const fresh = newQueries(result.queries);
           if (!fresh.length) {
             finishWithKnownEvidence = true;
-            feedback = '本轮已经执行过这些补看。请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
+            const reason = reads.length >= guideReadLimit ? '本轮补看已达到上限。' : '本轮已经执行过这些补看。';
+            feedback = reason + '请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
             continue;
           }
           const queryResults = await readQueries(fresh);

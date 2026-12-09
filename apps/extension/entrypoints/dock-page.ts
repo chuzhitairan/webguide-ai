@@ -24,21 +24,21 @@ export default defineUnlistedScript(() => {
     :host([data-folded]) { width: max-content; }
     :host([hidden]) { display: none; }
     iframe { display: block; width: 100%; height: 236px; max-height: calc(100dvh - 24px); box-sizing: border-box;
-      border: 1px solid #cfded5; border-radius: 14px; box-shadow: 0 14px 40px #223a3330; background: #fff; }
+      border: 1px solid var(--wg-line); border-radius: 14px; box-shadow: 0 14px 40px var(--wg-shadow); background: var(--wg-paper); }
     iframe[data-loading] { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
-    .fallback { display: grid; gap: 7px; padding: 12px; border-radius: 10px; background: #183b33; color: #fff;
+    .fallback { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--wg-line); border-radius: 10px;
+      background: var(--wg-paper); color: var(--wg-ink); box-shadow: 0 8px 22px var(--wg-shadow);
       font: 500 13px/1.4 system-ui, sans-serif; }
     .fallback-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-    .fallback button { width: max-content; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+    .fallback button { width: max-content; padding: 4px 9px; border: 1px solid var(--wg-line); border-radius: 6px;
+      background: var(--wg-surface); color: var(--wg-blue-deep); font: inherit; cursor: pointer; }
+    .fallback button:hover { background: var(--wg-blue-pale); }
     ${dockBallStyle}
-    .ball::before { content: ''; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 4px; }
-    .ball[data-task-paused] { color: #fff3d6; border-color: #e1bd83;
-      background: radial-gradient(ellipse at 36% 15%, #a16a32, #68401d 62%, #472d18); }
-    .ball[data-task-paused]::before { content: 'Ⅱ'; width: auto; height: auto; border: 0; font: 700 20px/1 system-ui; }
+    .ball[data-task-paused]::before { content: 'Ⅱ'; font: 700 20px/1 system-ui, sans-serif; }
     .grip { position: absolute; display: block; z-index: 1; appearance: none; padding: 0; border: 0;
       border-radius: 5px; background: transparent; cursor: grab; touch-action: none; max-width: calc(100% - 62px); }
     .grip.dragging { cursor: grabbing; }
-    .grip:focus-visible { outline: 2px solid #1d684f; outline-offset: 3px; }
+    .grip:focus-visible, .fallback button:focus-visible { outline: 2px solid var(--wg-focus); outline-offset: 3px; }
     [hidden] { display: none !important; }
   `;
   const frame = document.createElement('iframe');
@@ -63,6 +63,7 @@ export default defineUnlistedScript(() => {
   fallback.append(fallbackActions);
   const ball = document.createElement('button');
   ball.className = 'ball';
+  ball.setAttribute('data-brand', '');
   ball.type = 'button';
   ball.title = '点击展开，拖动调整位置';
   ball.setAttribute('aria-label', '展开 WebGuide AI');

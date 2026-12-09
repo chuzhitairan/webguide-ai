@@ -47,6 +47,8 @@ export interface ReadResult {
   entrance?: { scopeId: number; subjectId: number; witnessId: number };
 }
 
+export const guideReadLimit = 9;
+
 export function explicitTermsMissingFrom(goal: string, labels: Iterable<string>): string[] {
   // 英文大写标识可以和网页文字直接核对，普通自然语言仍交给模型。
   const terms = new Set(goal.normalize('NFKC').match(/(?<![\p{Script=Latin}\p{N}])[A-Z][A-Z0-9]{2,15}(?![\p{Script=Latin}\p{N}])/gu));
@@ -132,6 +134,14 @@ export type Decision = (NavigationDecision | { kind: 'openPage'; destination: Pa
   & { needsNewEvidence?: true };
 type ModelDecision = (NavigationDecision | ({ kind: 'point'; index?: number } & Target)
   | ({ kind: 'openPage'; index?: number } & ({ destinationId: string } | { targetId: number }))) & CompletionFields;
+
+// 失败诊断只使用固定字段名，不把模型返回的任意文字写进试用记录。
+export type InvalidDecisionShape = { reason: 'invalid-shape'; field: 'object' | 'kind' | 'instruction' | 'queries'
+  | 'targetId' | 'scopeId' | 'scrollRegion' | 'checks' | 'index' | 'destination' | 'openPageFields' };
+
+function invalidShape(field: InvalidDecisionShape['field']): InvalidDecisionShape {
+  return { reason: 'invalid-shape', field };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -281,15 +291,16 @@ function parseProof(value: unknown): RequirementProof | undefined {
   return targetId === undefined ? { index, checks } : { index, targetId, checks };
 }
 
-function parseTarget({ targetId, scopeId }: Record<string, unknown>): Target | undefined {
+function parseTarget({ targetId, scopeId }: Record<string, unknown>): Target | InvalidDecisionShape {
   // 模型偶尔用 null 表示省略可选区域。浏览器仍会照常核对同名控件的归属。
   const scope = scopeId ?? undefined;
-  if (!isId(targetId) || (scope !== undefined && !isId(scope))) return;
+  if (!isId(targetId)) return invalidShape('targetId');
+  if (scope !== undefined && !isId(scope)) return invalidShape('scopeId');
   return { targetId, ...(scope === undefined ? {} : { scopeId: scope }) };
 }
 
 // 只从允许的字段重建决定。编号是否属于当前轮由调用方根据现场证据核对。
-function parseNavigation(value: Record<string, unknown>): NavigationDecision | undefined {
+function parseNavigation(value: Record<string, unknown>): NavigationDecision | InvalidDecisionShape {
   const { kind, targetId } = value;
   if (kind === 'keep') return { kind };
   if (kind === 'observe') {
@@ -297,20 +308,22 @@ function parseNavigation(value: Record<string, unknown>): NavigationDecision | u
     if (Array.isArray(queries) && queries.length >= 1 && queries.length <= 3 && queries.every(isReadQuery)) {
       return { kind, queries };
     }
-    return;
+    return invalidShape('queries');
   }
 
-  if (!isText(value.instruction, 500, false)) return;
+  if (kind !== 'highlight' && kind !== 'message' && kind !== 'wait' && kind !== 'ask'
+    && kind !== 'blocked' && kind !== 'complete') return invalidShape('kind');
+  if (!isText(value.instruction, 500, false)) return invalidShape('instruction');
   const instruction = value.instruction.trim();
   switch (kind) {
     case 'highlight': {
       const target = parseTarget(value);
-      return target && { kind, instruction, ...target };
+      return 'reason' in target ? target : { kind, instruction, ...target };
     }
     case 'message': {
       const { scrollRegion } = value;
       if (scrollRegion === undefined) return { kind, instruction };
-      return isId(scrollRegion) ? { kind, instruction, scrollRegion } : undefined;
+      return isId(scrollRegion) ? { kind, instruction, scrollRegion } : invalidShape('scrollRegion');
     }
     case 'wait':
     case 'ask':
@@ -318,7 +331,8 @@ function parseNavigation(value: Record<string, unknown>): NavigationDecision | u
       return { kind, instruction };
     case 'complete': {
       const checks = parseChecks(value.checks);
-      if (!checks || (targetId !== undefined && !isId(targetId))) return;
+      if (!checks) return invalidShape('checks');
+      if (targetId !== undefined && !isId(targetId)) return invalidShape('targetId');
       return targetId === undefined
         ? { kind, instruction, checks }
         : { kind, instruction, targetId, checks };
@@ -343,28 +357,30 @@ function parseCompletionFields(value: Record<string, unknown>, goal?: string): C
 export function parseDecision(value: unknown): Decision | undefined {
   if (!isRecord(value)) return;
   const decision = parseNavigation(value);
-  return decision && { ...decision, ...parseCompletionFields(value) };
+  if ('reason' in decision) return;
+  return { ...decision, ...parseCompletionFields(value) };
 }
 
-export function parseModelDecision(value: unknown, goal: string): ModelDecision | undefined {
-  if (!isRecord(value)) return;
+export function parseModelDecision(value: unknown, goal: string): ModelDecision | InvalidDecisionShape {
+  if (!isRecord(value)) return invalidShape('object');
   if (value.kind === 'openPage') {
     const { destinationId, targetId, index } = value;
-    if (!hasOnlyKeys(value, ['kind', 'destinationId', 'targetId', 'index', 'requirements'])
-      || (index !== undefined && !isRequirementIndex(index))) return;
+    if (!hasOnlyKeys(value, ['kind', 'destinationId', 'targetId', 'index', 'requirements'])) return invalidShape('openPageFields');
+    if (index !== undefined && !isRequirementIndex(index)) return invalidShape('index');
     const reference = targetId === undefined && isText(destinationId, 100, false) ? { destinationId }
       : destinationId === undefined && isId(targetId) ? { targetId } : undefined;
-    return reference && { kind: 'openPage', ...reference, ...(index === undefined ? {} : { index }),
-      ...parseCompletionFields(value, goal) };
+    return reference ? { kind: 'openPage', ...reference, ...(index === undefined ? {} : { index }),
+      ...parseCompletionFields(value, goal) } : invalidShape('destination');
   }
   if (value.kind === 'point') {
     const target = parseTarget(value);
     const { index } = value;
-    if (!target || (index !== undefined && !isRequirementIndex(index))) return;
+    if ('reason' in target) return target;
+    if (index !== undefined && !isRequirementIndex(index)) return invalidShape('index');
     return { kind: 'point', ...target, ...(index === undefined ? {} : { index }), ...parseCompletionFields(value, goal) };
   }
   const decision = parseNavigation(value);
-  return decision && { ...decision, ...parseCompletionFields(value, goal) };
+  return 'reason' in decision ? decision : { ...decision, ...parseCompletionFields(value, goal) };
 }
 
 const optionalStates = ['expanded', 'selected', 'checked', 'editable', 'canScrollUp', 'canScrollDown'] as const;
@@ -434,7 +450,7 @@ export function isGuideRequest(value: unknown): value is GuideRequest {
   return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'recentAction', 'recentClick',
     'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
     && isObservation(value.page) && typeof value.finishOnly === 'boolean'
-    && Array.isArray(value.reads) && value.reads.length <= 9 && value.reads.every(isReadResult)
+    && Array.isArray(value.reads) && value.reads.length <= guideReadLimit && value.reads.every(isReadResult)
     && (value.previous === undefined || isPrevious(value.previous))
     && (value.recentAction === undefined || isText(value.recentAction, 500, false))
     && (value.recentClick === undefined || isRecentClick(value.recentClick))

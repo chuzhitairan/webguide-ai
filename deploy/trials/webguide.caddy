@@ -1,0 +1,39 @@
+https://webguide.chuzhitairan.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+
+	@trialRecord {
+		path /api/v1/trial-records
+		method POST
+	}
+	handle @trialRecord {
+		reverse_proxy webguide-trials:43130
+	}
+
+	@sharedLookup {
+		path /api/v1/experience/lookups
+		method GET POST
+	}
+	handle @sharedLookup {
+		reverse_proxy webguide-trials:43130
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	@homepage path / /index.html /styles.css /motion.js /demo.js
+	handle @homepage {
+		root * /etc/caddy/public/webguide
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	handle {
+		respond 404
+	}
+}

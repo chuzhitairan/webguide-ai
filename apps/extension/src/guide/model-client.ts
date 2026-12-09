@@ -1,6 +1,6 @@
 import catalog from '../../../api/experience-catalog.json';
-import { createModelGuide, ModelRequestError, requestsWebSearch, validateDecision } from '../../../api/src/guide.js';
-import type { ModelConfig } from '../../../api/src/guide.js';
+import { checkDecision, createModelGuide, ModelRequestError, requestsWebSearch } from '../../../api/src/guide.js';
+import type { DecisionRejection, ModelConfig } from '../../../api/src/guide.js';
 import { destinationsForSite, experienceForSite } from '../../../api/src/experience-catalog.js';
 import type { ExperienceCatalog, ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
@@ -13,8 +13,10 @@ const requestTimeoutMs = 15_000;
 export type WebSearchContext = { available: boolean; results: readonly VerifiedDestination[] };
 
 export class RejectedGuideDecision extends Error {
-  constructor() {
-    super('模型返回了无法识别的指引，可以重试。');
+  constructor(readonly rejection: DecisionRejection) {
+    super(rejection.reason === 'unknown-reference' || rejection.reason === 'point-target-unverified'
+      ? '这次指引的位置未能核对。可以调整页面后继续引导。'
+      : '模型返回了无法识别的指引，可以重试。');
   }
 }
 
@@ -121,10 +123,10 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     report({ outcome: 'web-sources' });
     return { kind: 'webSources', results: webSources } as const;
   }
-  const decision = validateDecision(value, input, allowOpenPage ? destinations : [], allowOpenPage);
-  if (!decision) {
-    report({ outcome: 'decision-rejected' });
-    throw new RejectedGuideDecision();
+  const decision = checkDecision(value, input, allowOpenPage ? destinations : [], allowOpenPage);
+  if ('reason' in decision) {
+    report({ outcome: 'decision-rejected', rejection: decision });
+    throw new RejectedGuideDecision(decision);
   }
   report({ outcome: 'ok' });
   return decision;

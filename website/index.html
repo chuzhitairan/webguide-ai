@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WebGuide AI 是一款 Chrome 和 Edge 网页引导扩展。说出目标，跟着页面上的高亮找到下一步。">
+  <meta name="theme-color" content="#f8faff">
+  <title>WebGuide AI — 网页引导扩展</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="motion.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="reading-progress" aria-hidden="true"></div>
+    <div class="site-header-inner shell">
+      <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span> WebGuide AI</a>
+      <nav aria-label="网站导航">
+        <a href="#journey">使用场景</a>
+        <a href="#install">安装指南</a>
+        <a class="nav-repository" href="https://github.com/chuzhitairan/webguide-ai">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="showcase shell" aria-label="产品介绍与使用场景">
+      <div class="intro">
+        <p class="eyebrow" data-reveal>Chrome 和 Edge 网页引导扩展</p>
+        <h1><span data-reveal>复杂网页，</span><span data-reveal>下一步看得见。</span></h1>
+        <p class="lede" data-reveal>说出你想做的事，WebGuide AI 会在网页上标出该点哪里。你操作之后，引导会跟上页面的变化。</p>
+        <div class="intro-actions" data-reveal>
+          <a class="button button-primary" href="https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.10/webguide-ai-v0.0.10-chrome-edge.zip">下载预览版</a>
+          <p class="release-note">v0.0.10 · ZIP 安装包</p>
+        </div>
+      </div>
+
+      <figure class="showcase-stage" aria-hidden="true" data-scenario="design">
+        <div class="stage-heading">
+          <span id="scene-name" class="scene-name">Figma</span>
+          <span class="stage-label">模拟界面</span>
+        </div>
+        <div class="browser-window">
+          <div class="browser-bar">
+            <span class="browser-controls"><i></i><i></i><i></i></span>
+            <span id="preview-site">Figma · Quick actions</span>
+          </div>
+          <div class="browser-content" id="browser-content">
+            <noscript><p class="no-script">从底部工具栏切回 Design，右侧属性栏就会显示 Layout。</p></noscript>
+          </div>
+          <div class="scene-curtain"></div>
+          <div class="target-ring"></div>
+          <div class="cursor-tap"></div>
+          <div class="demo-pointer"></div>
+        </div>
+        <figcaption class="guide-strip">
+          <span class="guide-mark brand-mark"></span>
+          <div class="guide-text">
+            <p class="task-text" id="task-text">找回 Figma 的自动布局</p>
+            <p class="step-text" id="step-text">现在是 Draw 模式。点底部的 Design 切回设计模式。</p>
+          </div>
+        </figcaption>
+        <div class="stage-progress">
+          <span data-progress="design"></span><span data-progress="review"></span><span data-progress="account"></span>
+        </div>
+      </figure>
+
+      <div class="journey" id="journey">
+        <article class="story-chapter" aria-labelledby="design-title">
+          <header class="chapter-title">
+            <p class="eyebrow">Figma</p>
+            <h2 id="design-title">自动布局去哪了？</h2>
+            <a class="story-source" href="https://forum.figma.com/ask-the-community-7/update-125-5-6-where-are-the-auto-layout-options-42936" target="_blank" rel="noopener noreferrer" aria-label="Figma 社区求助原帖">社区求助原帖 <span aria-hidden="true">↗</span></a>
+          </header>
+          <section class="story-beat" data-story-frame="design-draw">
+            <div class="beat-copy">
+              <h3>选中了 Frame，右侧却没找到布局</h3>
+              <p>右侧只有描边和填充。底部工具栏亮着 Draw，蓝框指向旁边的 Design。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="design-mode">
+            <div class="beat-copy">
+              <h3>切回 Design，找到布局入口</h3>
+              <p>同一个 Frame 仍然选中。切回设计模式后，右侧出现 Layout，旁边的加号可以启用自动布局。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="design-layout">
+            <div class="beat-copy">
+              <h3>看见方向、间距和内边距</h3>
+              <p>启用后，属性区标题变成 Auto layout。蓝框跟到实际设置所在的位置。</p>
+            </div>
+          </section>
+        </article>
+        <article class="story-chapter" aria-labelledby="review-title">
+          <header class="chapter-title">
+            <p class="eyebrow">GitHub</p>
+            <h2 id="review-title">评审评论发出去了吗？</h2>
+            <a class="story-source" href="https://github.com/orgs/community/discussions/10369" target="_blank" rel="noopener noreferrer" aria-label="GitHub 社区求助原帖">社区求助原帖 <span aria-hidden="true">↗</span></a>
+          </header>
+          <section class="story-beat" data-story-frame="review-pending">
+            <div class="beat-copy">
+              <h3>先看懂 Pending</h3>
+              <p>逐行评论已经写好。这里的 Pending 表示你还没提交评审，现在只有你能看到这条评论。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="review-submit">
+            <div class="beat-copy">
+              <h3>打开评审菜单，提交评论</h3>
+              <p>在 Files changed 里打开 Review changes，选 Comment，然后点 Submit review。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="review-published">
+            <div class="beat-copy">
+              <h3>在对话里核对已发布的评审</h3>
+              <p>Conversation 出现这次评审，展开可以看到刚才写的同一条逐行评论。</p>
+            </div>
+          </section>
+        </article>
+        <article class="story-chapter" aria-labelledby="account-title">
+          <header class="chapter-title">
+            <p class="eyebrow">Google 账号</p>
+            <h2 id="account-title">提交申请前，先核对账号</h2>
+            <p class="story-context">一位用户用错账号提交了 Google 归属地更改申请，随后到社区询问能否撤回。</p>
+            <a class="story-source" href="https://support.google.com/accounts/thread/476532888/how-can-i-cancel-an-accidentally-submitted-google-account-country-association-change-request?hl=en" target="_blank" rel="noopener noreferrer" aria-label="Google 账号社区求助原帖">社区求助原帖 <span aria-hidden="true">↗</span></a>
+          </header>
+          <section class="story-beat" data-story-frame="account-find">
+            <div class="beat-copy">
+              <h3>认出 Google 的官方入口</h3>
+              <p>在搜索结果中找到 <code>policies.google.com</code> 下的归属地申请表。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="account-form">
+            <div class="beat-copy">
+              <h3>表单打开了，账号还要核对</h3>
+              <p>页面当前使用账号 A。这次要用账号 B，蓝框指向 Switch accounts。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="account-picker">
+            <div class="beat-copy">
+              <h3>圈出整个列表，由你选账号</h3>
+              <p>引导高亮账号列表。演示中选的是账号 B，实际使用时由你自己决定。</p>
+            </div>
+          </section>
+          <section class="story-beat" data-story-frame="account-return">
+            <div class="beat-copy">
+              <h3>回到表单，确认换号成功</h3>
+              <p>表单重新打开，蓝框指向当前的账号 B。核对无误后，你就可以自行填表。</p>
+            </div>
+          </section>
+        </article>
+      </div>
+    </section>
+
+    <section class="install-section" id="install" aria-labelledby="install-title">
+      <div class="shell install-layout">
+        <div class="install-intro">
+          <p class="eyebrow" data-reveal>安装指南</p>
+          <h2 id="install-title" data-reveal>在自己的浏览器里试试</h2>
+          <p data-reveal>下载后解压。首次启动时，选择模型服务并填入对应的 API 密钥。</p>
+          <a class="text-link" href="https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.10" data-reveal>查看版本说明</a>
+        </div>
+        <div class="install-guide" data-reveal>
+          <div class="install-tabs" role="group" aria-label="选择浏览器">
+            <button type="button" class="install-tab" data-browser="chrome" aria-pressed="true">Chrome</button>
+            <button type="button" class="install-tab" data-browser="edge" aria-pressed="false">Edge</button>
+          </div>
+          <ol class="install-steps">
+            <li data-reveal>在浏览器地址栏打开扩展管理页。
+              <div class="address-row"><code id="browser-address">chrome://extensions</code><button class="text-button" id="copy-address" type="button">复制地址</button></div>
+            </li>
+            <li data-reveal>开启「开发者模式」，选择「加载解压缩的扩展」。</li>
+            <li data-reveal>选中包含 <code>manifest.json</code> 的文件夹。</li>
+            <li data-reveal>打开一个网页，从浏览器工具栏的扩展菜单启动 WebGuide AI。</li>
+          </ol>
+          <p class="copy-status" id="copy-status" role="status"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer shell">
+    <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span> WebGuide AI</a>
+    <a href="https://github.com/chuzhitairan/webguide-ai">项目仓库</a>
+  </footer>
+</body>
+</html>

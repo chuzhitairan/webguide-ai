@@ -116,6 +116,64 @@ for (const searchFirst of [false, true]) test(`同名入口落错区域后主动
   }
 });
 
+test('被拒绝的控件编号触发本地补看，选中图层后核对自己的导出入口', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/recover-frame-export';
+  const token = 'webguide-test-token-000000';
+  const goal = '找到「练习卡片」图层自己的 Export 加号';
+  const calls: GuideRequest[] = [];
+  const closeMock = await mockModel(panel, token, async input => {
+    calls.push(input);
+    if (calls.length === 1) return { kind: 'highlight', targetId: 9999, instruction: '选中图层。' };
+    const nodes = [...input.page.nodes, ...input.reads.flatMap(read => read.nodes)];
+    const properties = nodes.find(node => node.label === '练习卡片属性');
+    const target = nodes.find(node => node.label === 'Export settings' && node.region === properties?.id);
+    if (target && properties) return { kind: 'point', targetId: target.id, scopeId: properties.id,
+      requirements: [{ quote: goal, result: '找到练习卡片图层的 Export 加号', source: 'point' }] };
+    if (input.previous?.target?.label === '练习卡片') return { kind: 'keep' };
+    const layer = input.reads.flatMap(read => read.nodes).find(node => node.label === '练习卡片');
+    if (layer) return { kind: 'highlight', targetId: layer.id, instruction: '先选中「练习卡片」图层。' };
+    return { kind: 'blocked', instruction: '当前页面没有读到指定图层。' };
+  });
+  try {
+    await panel.context().route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+      <style>#layers{padding-top:1200px} main{min-height:1800px}</style>
+      <main>
+        <section aria-label="页面属性"><button id="page-export" aria-label="Export settings">＋</button></section>
+        <section id="layers" aria-label="图层列表">
+          <button role="treeitem" id="frame" aria-selected="false"
+            onclick="this.setAttribute('aria-selected', 'true'); document.querySelector('#properties').hidden = false">练习卡片</button>
+        </section>
+        <section id="properties" aria-label="练习卡片属性" hidden>
+          <button id="frame-export" aria-label="Export settings">＋</button>
+        </section>
+      </main>` }));
+    const site = await panel.context().newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(token);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+    const frame = site.getByRole('treeitem', { name: '练习卡片' });
+    await expect(frame).toHaveClass(/driver-active-element/);
+    expect(calls[0].page.nodes.some(node => node.label === '练习卡片')).toBe(false);
+    expect(calls[1].feedback).toContain('targetId 引用了当前证据中没有的编号 9999');
+    expect(calls[1].reads).toContainEqual(expect.objectContaining({
+      query: { type: 'search', query: '练习卡片' }, status: 'ok',
+      nodes: expect.arrayContaining([expect.objectContaining({ label: '练习卡片' })]),
+    }));
+    await expect(site.locator('#page-export')).not.toHaveClass(/driver-active-element/);
+
+    await frame.click();
+    await expect(site.locator('#frame-export')).toHaveClass(/driver-active-element/);
+    await expect(site.locator('#page-export')).not.toHaveClass(/driver-active-element/);
+    await expect(panel.getByRole('status')).toHaveText('已完成。找到练习卡片图层的 Export 加号。');
+  } finally {
+    await closeMock();
+  }
+});
+
 test('文字提示之后滚动面板，即使没有区域编号也会重新观察', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/scroll-settings';
   const token = 'webguide-test-token-000000';

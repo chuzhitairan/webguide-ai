@@ -9,6 +9,42 @@ const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', 
 const search: ReadQuery = { type: 'search', query: 'Publish' };
 const inspect: ReadQuery = { type: 'inspect', id: 1 };
 
+it('协议字段不符时只纠正具体字段，并沿用本轮一次重试', async () => {
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockRejectedValueOnce(new RejectedGuideDecision({ reason: 'invalid-shape', field: 'queries' }))
+    .mockResolvedValueOnce({ kind: 'blocked', instruction: '当前页面没有发布入口。' });
+  const read = vi.fn<GuidePage['read']>();
+  const report = vi.fn();
+  const session = createGuideSession('找到发布入口', { choose, report });
+  await session.attach({
+    async snapshot() { return { site: 'example.test', title: '项目', nodes: [], truncated: false }; },
+    read, async apply() { return true; }, async verify() { return true; }, trackScroll() {}, clear() {},
+  });
+  expect(read).not.toHaveBeenCalled();
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.lastCall?.[0]).toMatchObject({ feedback: expect.stringContaining('queries 要包含 1 到 3 条补看。') });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'paused', text: '当前页面没有发布入口。' });
+});
+
+it('本地补看和重试都没有定位到目标时暂停，不应用无效指引', async () => {
+  const error = new RejectedGuideDecision({ reason: 'unknown-reference', field: 'targetId', id: 37 });
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>().mockRejectedValue(error);
+  const query: ReadQuery = { type: 'search', query: '发布设置' };
+  const read = vi.fn<GuidePage['read']>().mockResolvedValue([{ query, nodes: [], truncated: false, status: 'empty' }]);
+  const apply = vi.fn<GuidePage['apply']>();
+  const report = vi.fn();
+  const session = createGuideSession('找到「发布设置」入口', { choose, report });
+  await session.attach({
+    async snapshot() { return { site: 'example.test', title: '项目', nodes: [], truncated: true }; },
+    read, apply, async verify() { return true; }, trackScroll() {}, clear() {},
+  });
+  expect(read).toHaveBeenCalledExactlyOnceWith([query]);
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.lastCall?.[0].feedback).toContain('本地补看未找到候选');
+  expect(apply).not.toHaveBeenCalled();
+  expect(report).toHaveBeenLastCalledWith({ kind: 'paused', text: error.message });
+});
+
 it('设置入口分岔时等用户回答，网页点击和重连不会重开判断', async () => {
   const question = '你要找 DNS 管理、域名信息，还是安全设置？';
   const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
@@ -41,7 +77,7 @@ it('重复补看无结果时只用已有证据收尾，普通点击不会重启�
   const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
     .mockResolvedValueOnce({ kind: 'observe', queries: [search] })
     .mockResolvedValueOnce({ kind: 'observe', queries: [{ type: 'search', query: '  publish  ' }] })
-    .mockRejectedValueOnce(new RejectedGuideDecision())
+    .mockRejectedValueOnce(new RejectedGuideDecision({ reason: 'observation-budget' }))
     .mockResolvedValueOnce({ kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' });
   const read = vi.fn<GuidePage['read']>().mockResolvedValue([{ query: search, nodes: [], status: 'empty', truncated: false }]);
   const report = vi.fn();
@@ -281,7 +317,7 @@ it.each([{ declared: true, proved: true }, { declared: true, proved: false }, { 
   });
   if (proved) choose.mockResolvedValueOnce({ kind: 'keep', proofs: [{ ...proof, checks: [...proof.checks] }],
     ...(declared ? {} : { requirements }) });
-  else choose.mockRejectedValueOnce(new RejectedGuideDecision());
+  else choose.mockRejectedValueOnce(new RejectedGuideDecision({ reason: 'keep-without-evidence' }));
   const apply = vi.fn<GuidePage['apply']>().mockResolvedValue(true);
   const verify = vi.fn<GuidePage['verify']>().mockResolvedValue(true);
   const report = vi.fn();

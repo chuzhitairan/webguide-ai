@@ -194,14 +194,21 @@ export function App({ dock = false }: { dock?: boolean }) {
   }
 
   const heading = <header className="panel-heading">
-    <div className={embeddedDock ? 'brand dock-brand' : 'brand'}><span className="brand-mark" aria-hidden="true" /><h1>WebGuide AI</h1></div>
+    <div className={embeddedDock ? 'brand dock-brand' : 'brand'}>
+      <img className="brand-mark" src="/icon/48.png" alt="" width="24" height="24" />
+      <h1>WebGuide AI</h1>
+    </div>
     <div className={dock ? 'dock-window-actions' : 'actions'} ref={windowActions}>
       <QuickGuide />
       {dock ? <>
         <button className="quiet dock-fold" type="button" aria-label="收起卡片" onClick={foldCard}>收起</button>
         <button className="quiet dock-more" type="button" aria-label="更多操作" title="更多操作" ref={moreButton}
           aria-expanded={showWindowActions} aria-controls="dock-window-menu"
-          onClick={() => setShowWindowActions(open => !open)}>⋯</button>
+          onClick={() => setShowWindowActions(open => !open)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+            <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+          </svg>
+        </button>
         <div className="dock-window-menu" id="dock-window-menu" hidden={!showWindowActions}>
           <button className="quiet dock-close" type="button" onClick={() => {
             condense.current = null;
