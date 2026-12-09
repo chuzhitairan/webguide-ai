@@ -1,7 +1,18 @@
 @import 'driver.js/dist/driver.css';
+@import '../src/ui/theme.css';
 
-.webguide-popover { font-family: system-ui, sans-serif; }
+.driver-popover.webguide-popover {
+  border: 1px solid var(--wg-line);
+  border-radius: 12px;
+  background: var(--wg-surface);
+  color: var(--wg-ink);
+  box-shadow: 0 10px 28px var(--wg-shadow);
+  font-family: Inter, "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+.webguide-popover .driver-popover-title { color: var(--wg-blue-deep); font-size: 16px; }
+.webguide-popover .driver-popover-description { color: var(--wg-muted); line-height: 1.55; overflow-wrap: anywhere; }
 .webguide-popover.webguide-popover-obstructing { visibility: hidden; }
+.webguide-guiding .driver-active-element:not(:focus-visible) { outline: 2px solid #376bff; outline-offset: 2px; }
 
 /* 提示框只显示文字，覆盖到的网页控件仍由用户操作。 */
 .webguide-guiding .driver-overlay,

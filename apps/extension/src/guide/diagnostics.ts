@@ -1,4 +1,4 @@
-import type { ModelFailure } from '../../../api/src/guide.js';
+import type { DecisionRejection, ModelFailure } from '../../../api/src/guide.js';
 
 export type Interruption = 'page-action' | 'navigation' | 'tab-switch' | 'page-hidden' | 'tab-closed'
   | 'connection-lost' | 'target-lost' | 'new-round' | 'user-pause' | 'user-stop' | 'task-replaced' | 'window-closed' | 'task-complete';
@@ -11,8 +11,9 @@ export class GuideInterrupted extends DOMException {
 
 export type RequestResult = ModelFailure
   | { outcome: 'guide-interrupted'; trigger?: Interruption }
+  | { outcome: 'decision-rejected'; rejection: DecisionRejection }
   | { outcome: 'ok' | 'web-sources' | 'search-no-sources' | 'request-deadline' | 'round-deadline'
-    | 'decision-rejected' | 'input-rejected' | 'unexpected-error' };
+    | 'input-rejected' | 'unexpected-error' };
 export type RequestDiagnostic = RequestResult & { elapsedMs: number; headersMs?: number };
 
 export type HighlightOutcome = 'shown' | 'target-missing' | 'target-unavailable' | 'not-in-viewport' | 'clipped'

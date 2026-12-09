@@ -10,6 +10,28 @@ const input: GuideRequest = {
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([
+  { reply: { kind: 'private text' }, rejection: { reason: 'invalid-shape', field: 'kind' } },
+  { reply: { kind: 'highlight', targetId: '37', instruction: '查看设置' },
+    rejection: { reason: 'invalid-shape', field: 'targetId' } },
+  { reply: { kind: 'highlight', targetId: 37, instruction: '查看设置' },
+    rejection: { reason: 'unknown-reference', field: 'targetId', id: 37 } },
+  { reply: { kind: 'point', targetId: 37 }, rejection: { reason: 'missing-requirements' } },
+])('记录百炼导航回复被拒的原因 $rejection.reason', async ({ reply, rejection }) => {
+  const model = { url: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation',
+    name: 'qwen-plus', key: 'test-only-key' };
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+    output: { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply) } }] },
+  }));
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+  const diagnostic = vi.fn();
+  await expect(chooseGuide({ ...input, requirements: [] }, model, new AbortController().signal,
+    false, false, undefined, diagnostic)).rejects.toMatchObject({ rejection });
+  expect(diagnostic).toHaveBeenCalledExactlyOnceWith({ outcome: 'decision-rejected', rejection,
+    elapsedMs: expect.any(Number), headersMs: expect.any(Number) });
+  expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('private text');
+});
+
 it('直接开页需要授权和本轮登记的入口，地址由扩展提供', async () => {
   const form = 'https://policies.google.com/country-association-form';
   const request = { ...input, goal: '打开 Google 账号归属地更改申请表',

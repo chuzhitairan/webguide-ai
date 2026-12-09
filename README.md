@@ -2,7 +2,7 @@
 
 WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协作时，组员可以直接说出想做的事。AI 根据眼前的页面给出高亮和提示，用户自己操作，扩展随后核对结果。
 
-**组内试用**　[下载 v0.0.9（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.9/webguide-ai-v0.0.9-chrome-edge.zip) · [安装与试用说明](#试用新引导)
+**组内试用**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.10（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.10/webguide-ai-v0.0.10-chrome-edge.zip) · [安装与试用说明](#试用新引导)
 
 **当前进度**　实时引导原型已能试用，支持自然语言目标、局部补看、操作后复查和故障恢复。扩展用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md) · [试用新引导](#试用新引导)
 
@@ -10,7 +10,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 ### 安装扩展
 
-1. 下载 [v0.0.9 安装包](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.0.9)并解压。
+1. 下载 [v0.0.10 安装包](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.10/webguide-ai-v0.0.10-chrome-edge.zip)并解压。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
 3. 打开「开发者模式」，点「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。升级时把新版解压到原目录，再点扩展管理页的「重新加载」。
 

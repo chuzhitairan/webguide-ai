@@ -1,6 +1,6 @@
 import { acceptsRequirements, explicitTermsMissingFrom, matchesEvidenceCheck, parseModelDecision, pointRoles,
   requestsEditorArrival } from './guide-protocol.js';
-import type { Decision, Evidence, EvidenceCheck, GuideRequest, ReadQuery, ReadResult } from './guide-protocol.js';
+import type { Decision, Evidence, EvidenceCheck, GuideRequest, InvalidDecisionShape, ReadResult } from './guide-protocol.js';
 import type { ExperienceCatalog, ExperienceHint } from './experience-catalog.js';
 import type { VerifiedDestination } from './experience-catalog.js';
 import { selectModelTransport } from './model-transport.js';
@@ -21,6 +21,12 @@ export type ModelFailure =
   | { outcome: 'model-http'; upstreamStatus: number }
   | { outcome: 'model-connection' | 'model-body' | 'model-empty' | 'model-truncated' | 'model-json'
     | 'search-not-configured' | 'search-failed' };
+
+export type DecisionRejection = InvalidDecisionShape
+  | { reason: 'unknown-reference'; field: 'targetId' | 'scopeId' | 'queryId' | 'scrollRegion' | 'checks.id'; id: number; targetId?: number }
+  | { reason: 'point-target-unverified'; targetId: number }
+  | { reason: 'missing-requirements' | 'invalid-requirement-index' | 'point-requirement-mismatch' | 'open-requirement-mismatch'
+      | 'unverified-destination' | 'keep-without-evidence' | 'observation-budget' | 'legacy-completion' };
 
 export class ModelRequestError extends Error {
   constructor(readonly failure: ModelFailure) {
@@ -298,10 +304,10 @@ function missingEntranceLiterals(targetId: number, goal: string, input: GuideReq
 }
 
 // 旧提示提供语境，不授予旧编号任何权限。页面脚本在绘制前再次检查实际目标。
-export function validateDecision(value: unknown, input: GuideRequest,
-  destinations: readonly VerifiedDestination[] = [], allowPageLinks = false): Decision | undefined {
+export function checkDecision(value: unknown, input: GuideRequest,
+  destinations: readonly VerifiedDestination[] = [], allowPageLinks = false): Decision | DecisionRejection {
   const parsed = parseModelDecision(value, input.goal);
-  if (!parsed) return;
+  if ('reason' in parsed) return parsed;
   const { requirements: declared, proofs: candidates, lookup, ...decision } = parsed;
   // 明确要求打开编辑界面时，收尾按实际到达核对。
   const proposed = declared?.map(item => requestsEditorArrival(item.quote) && item.source !== 'arrival'
@@ -330,24 +336,35 @@ export function validateDecision(value: unknown, input: GuideRequest,
   const conditions = requirements ? { requirements } : {};
   if (decision.kind === 'openPage') {
     const index = decision.index ?? (active?.length === 1 ? 0 : undefined);
-    if (index === undefined) return;
+    if (!active?.length) return { reason: 'missing-requirements' };
+    if (index === undefined || !active[index]) return { reason: 'invalid-requirement-index' };
     const source = active?.[index]?.source;
     const previousSource = input.requirements?.[index]?.source;
     // 开页可以是状态任务的途中一步。仅找入口和需要用户确认的条件不触发跳转。
-    if ((source !== 'arrival' && source !== 'page') || previousSource === 'point' || previousSource === 'user') return;
+    if ((source !== 'arrival' && source !== 'page') || previousSource === 'point' || previousSource === 'user') {
+      return { reason: 'open-requirement-mismatch' };
+    }
+    if ('targetId' in decision && allowPageLinks && !known(decision.targetId)) {
+      return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
+    }
     const link = 'targetId' in decision && allowPageLinks ? evidence.get(decision.targetId) : undefined;
     const destination = 'destinationId' in decision ? destinations.find(entry => entry.id === decision.destinationId)
       : link?.role === 'link' && link.available ? { targetId: link.id, title: link.label } : undefined;
-    return destination && { kind: decision.kind, destination, index, ...conditions };
+    return destination ? { kind: decision.kind, destination, index, ...conditions } : { reason: 'unverified-destination' };
   }
   if (decision.kind === 'point') {
     const index = decision.index ?? (active?.length === 1 ? 0 : undefined);
-    if (index === undefined) return;
-    const condition = active?.[index];
+    if (!active?.length) return { reason: 'missing-requirements' };
+    if (index === undefined || !active[index]) return { reason: 'invalid-requirement-index' };
+    const condition = active[index];
+    if (condition.source !== 'point' || requestsEditorArrival(condition.quote)) return { reason: 'point-requirement-mismatch' };
     const candidate = evidence.get(decision.targetId);
-    if (condition?.source !== 'point' || requestsEditorArrival(condition.quote) || !candidate || !known(decision.scopeId)) return;
+    if (!candidate) return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
+    if (decision.scopeId !== undefined && !known(decision.scopeId)) {
+      return { reason: 'unknown-reference', field: 'scopeId', id: decision.scopeId, targetId: candidate.id };
+    }
     const target = pointTarget(candidate, evidence);
-    if (!target) return;
+    if (!target) return { reason: 'point-target-unverified', targetId: candidate.id };
     const targetId = target.id;
     const scopeId = decision.scopeId ?? (targetId !== candidate.id ? candidate.id : undefined);
     if (needsExpansion(targetId)) {
@@ -375,20 +392,43 @@ export function validateDecision(value: unknown, input: GuideRequest,
   switch (decision.kind) {
     case 'keep':
       return input.previous || proofs.length || (active?.length && active.every(item => item.source === 'user'))
-        ? reply : undefined;
+        ? reply : { reason: 'keep-without-evidence' };
     case 'observe': {
-      const knownQuery = (query: ReadQuery) => known(query.type === 'search' ? query.region : query.id);
-      return !input.finishOnly && decision.queries.every(knownQuery) ? reply : undefined;
+      if (input.finishOnly) return { reason: 'observation-budget' };
+      for (const query of decision.queries) {
+        const id = query.type === 'search' ? query.region : query.id;
+        if (id !== undefined && !known(id)) return { reason: 'unknown-reference', field: 'queryId', id };
+      }
+      return reply;
     }
-    case 'highlight':
-      if (!known(decision.targetId) || !known(decision.scopeId)) return;
+    case 'highlight': {
+      if (!known(decision.targetId)) return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
+      if (decision.scopeId !== undefined && !known(decision.scopeId)) {
+        return { reason: 'unknown-reference', field: 'scopeId', id: decision.scopeId, targetId: decision.targetId };
+      }
       return needsExpansion(decision.targetId) ? { ...reply, needsNewEvidence: true } : reply;
+    }
     case 'message':
-      return known(decision.scrollRegion) ? reply : undefined;
-    case 'complete':
-      return input.requirements === undefined && known(decision.targetId)
-        && decision.checks.every(check => evidence.has(check.id)) ? reply : undefined;
+      if (decision.scrollRegion !== undefined && !known(decision.scrollRegion)) {
+        return { reason: 'unknown-reference', field: 'scrollRegion', id: decision.scrollRegion };
+      }
+      return reply;
+    case 'complete': {
+      if (input.requirements !== undefined) return { reason: 'legacy-completion' };
+      if (decision.targetId !== undefined && !known(decision.targetId)) {
+        return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
+      }
+      const missingCheck = decision.checks.find(check => !evidence.has(check.id));
+      return missingCheck ? { reason: 'unknown-reference', field: 'checks.id', id: missingCheck.id } : reply;
+    }
     default:
       return reply;
   }
+}
+
+// 旧版代理和外部调用只需要通过的决定。
+export function validateDecision(value: unknown, input: GuideRequest,
+  destinations: readonly VerifiedDestination[] = [], allowPageLinks = false): Decision | undefined {
+  const result = checkDecision(value, input, destinations, allowPageLinks);
+  return 'kind' in result ? result : undefined;
 }

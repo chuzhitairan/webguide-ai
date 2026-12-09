@@ -7,7 +7,7 @@ import { clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, rea
 
 const appearances: Record<CompactState['kind'], { label: string; icon: string }> = {
   reading: { label: '正在判断', icon: '' },
-  guiding: { label: '等你操作', icon: '›' },
+  guiding: { label: '等你操作', icon: '' },
   waiting: { label: '等待中', icon: '···' },
   asking: { label: '待补充', icon: '?' },
   confirm: { label: '待确认', icon: '!' },
@@ -23,35 +23,31 @@ export function createCompactGuide(document: Document, actions: { expand(): void
     :host { all: initial; display: block; position: fixed; z-index: 2147483647; }
     ${dockBallStyle}
     .ball { font: 700 21px/1 system-ui, sans-serif; }
-    .ball:is([data-kind="asking"], [data-kind="confirm"], [data-kind="paused"]) {
-      color: #fff3d6; background: radial-gradient(ellipse at 36% 15%, #a16a32, #68401d 62%, #472d18);
-      border-color: #e1bd83;
-    }
     .ball[data-kind="reading"] .icon { width: 15px; height: 15px; box-sizing: border-box;
-      border: 2px solid #d4f7e653; border-top-color: #e0fbee; border-radius: 50%; }
+      border: 2px solid #edf4ff53; border-top-color: var(--wg-mark-front); border-radius: 50%; }
     @media (prefers-reduced-motion: no-preference) {
       .ball[data-kind="reading"] .icon { animation: spin .95s linear infinite; }
       @keyframes spin { to { transform: rotate(360deg); } }
     }
     .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); }
     .controls { position: absolute; box-sizing: border-box; display: grid; gap: 6px; padding: 10px;
-      border: 1px solid #bfd7c9; border-radius: 12px; color: #203b31; background: #f8fbf8;
-      box-shadow: 0 8px 26px #18382a35; font: 500 13px/1.4 system-ui, sans-serif; }
+      border: 1px solid var(--wg-line); border-radius: 12px; color: var(--wg-ink); background: var(--wg-paper);
+      box-shadow: 0 8px 26px var(--wg-shadow); font: 500 13px/1.4 system-ui, sans-serif; }
     .controls[data-inward="right"] { left: calc(100% + 8px); }
     .controls[data-inward="left"] { right: calc(100% + 8px); }
     strong, p { margin: 0; }
-    p { color: #455d53; overflow: auto; overflow-wrap: anywhere; max-height: 4.2em; }
+    p { color: var(--wg-muted); overflow: auto; overflow-wrap: anywhere; max-height: 4.2em; }
     .actions { display: flex; flex-wrap: wrap; gap: 4px; }
-    .actions button { padding: 4px 7px; border: 1px solid #bed3c7; border-radius: 6px; background: #fff;
+    .actions button { padding: 4px 7px; border: 1px solid var(--wg-control-line); border-radius: 6px; background: var(--wg-surface);
       color: inherit; font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
-    .actions button:hover { background: #e7f3eb; }
-    .actions button:focus-visible { outline: 2px solid #27805d; outline-offset: 1px; }
-    .controls-footer { border-top: 1px solid #dbe6de; padding-top: 4px; }
+    .actions button:hover { background: var(--wg-blue-pale); }
+    .controls button:focus-visible { outline: 2px solid var(--wg-focus); outline-offset: 1px; }
+    .controls-footer { border-top: 1px solid var(--wg-line); padding-top: 4px; }
     .close { padding: 5px 7px; min-height: 28px; border: 0; border-radius: 5px;
-      background: transparent; color: #823e39; font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
-    .close:hover { background: #fbefeb; }
-    .actions .toggle { background: #205d48; color: #fff; border-color: #205d48; }
-    .actions .toggle:hover { background: #174733; }
+      background: transparent; color: var(--wg-danger); font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
+    .close:hover { background: var(--wg-danger-bg); }
+    .actions .toggle { background: var(--wg-blue); color: #fff; border-color: var(--wg-blue); }
+    .actions .toggle:hover { background: var(--wg-blue-deep); }
     [hidden] { display: none !important; }
   `;
   const group = document.createElement('div');
@@ -196,6 +192,7 @@ export function createCompactGuide(document: Document, actions: { expand(): void
       last = state;
       const appearance = appearances[state.kind];
       ball.dataset.kind = state.kind;
+      ball.toggleAttribute('data-brand', state.kind === 'guiding');
       ball.title = appearance.label;
       icon.textContent = appearance.icon;
       if (status.textContent !== appearance.label) status.textContent = appearance.label;

@@ -1,0 +1,27 @@
+/* 浮窗、悬浮球和引导气泡共用发布页的蓝色与叠方块标志。变量只在扩展界面里生效。 */
+:root[data-webguide-ui], :host, .webguide-popover {
+  --wg-paper: #f8faff;
+  --wg-surface: #fff;
+  --wg-ink: #152139;
+  --wg-muted: #4d5c73;
+  --wg-line: #dce4f1;
+  --wg-control-line: #bbc9e0;
+  --wg-blue: #1949da;
+  --wg-blue-deep: #153aab;
+  --wg-blue-pale: #edf2ff;
+  --wg-focus: #376bff;
+  --wg-brand: #1745ca;
+  --wg-mark-back: #a9c4ff;
+  --wg-mark-front: #edf4ff;
+  --wg-attention: #8b561e;
+  --wg-attention-bg: #fff5e6;
+  --wg-attention-line: #ead6b8;
+  --wg-attention-mark: #ffc675;
+  --wg-success: #14674e;
+  --wg-success-bg: #edf8f2;
+  --wg-success-line: #cde6d9;
+  --wg-success-mark: #82e0ba;
+  --wg-danger: #923e48;
+  --wg-danger-bg: #fff0f2;
+  --wg-shadow: #263d642b;
+}

@@ -8,7 +8,11 @@ export default defineConfig({
   webExt: { disabled: true },
   manifest: {
     name: 'WebGuide AI',
-    action: { default_title: '打开 WebGuide AI' },
+    icons: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
+    action: {
+      default_title: '打开 WebGuide AI',
+      default_icon: { 16: 'icon/16.png', 24: 'icon/24.png', 32: 'icon/32.png' },
+    },
     permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'webNavigation'],
     // 安装时授予普通网页访问权限。引导开始后才按需注入页面脚本。
     host_permissions: ['*://*/*'],
