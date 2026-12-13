@@ -31,6 +31,21 @@ node apps/api/dist/governance/migrate.js import-sqlite /data/experience-snapshot
 
 专项 MySQL 测试使用独立的 `webguide_test` 库，设置 `WG_TEST_MYSQL_URL` 后运行 `npm test -- apps/api/tests/mysql-governance.test.ts`。普通单测沿用 SQLite 和内存；遇到 MySQL 未配置时，该文件会跳过。
 
+### 验证 Redis 和事件消费者
+
+运行上面的 MySQL 迁移，创建每日核验统计表。按 `.env.example` 配置 Redis 密码及连接地址。随后用三层 Compose 配置构建和启动。API 与消费者共用镜像，消费者只连接数据库私网。只有确认 API 的外部流量经过 Caddy 时，才启用这一层设置的单跳代理信任。
+
+```shell
+docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml up -d --build
+docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml logs experience-worker
+```
+
+Redis 故障时，目录回源 MySQL，新贡献和版本核验暂缓接收，已接受的事件留在 MySQL。排查长期积压时，检查 `experience_outbox` 的 `ready_at`、`attempts` 和 `failed_at`。故障解除后，对要恢复的事件清除 `failed_at`，将 `attempts` 置零、`lease_until` 置空，并把 `ready_at` 设为当前时间。缓存和流都可由 MySQL 恢复。
+
+Redis 集成测试需要上面的 MySQL 测试库及独立 Redis 的 15 号测试库，例如 `WG_TEST_REDIS_URL=redis://127.0.0.1:6379/15`。运行 `npm test -- apps/api/tests/redis-governance.test.ts`。该测试会清空测试用 Redis 库。
+
+### 更新当前线上服务
+
 部署目录是 `/opt/webguide-trials/`。服务容器和 Caddy 在同一个 Docker 网络 `https-gateway_default` 中，Caddy 按域名把 HTTPS 请求转给服务。更新代码后进入服务器的 `deploy/trials/` 目录运行。
 
 ```bash

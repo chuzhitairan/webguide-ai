@@ -47,10 +47,10 @@ function hasToken(authorization: string | undefined, token: string): boolean {
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
   evidence?: ExperienceEvidenceStore, sharedLookups?: SharedLookupStore, governance?: GovernanceService): FastifyInstance {
-  const app = Fastify();
+  const app = Fastify({ trustProxy: governance?.trustProxy ? (_address, hop) => hop === 0 : false });
   app.get('/health', async () => ({ status: 'ok' }));
 
-  registerExperienceRoutes(app, sharedLookups, evidence, governance?.catalog);
+  registerExperienceRoutes(app, sharedLookups, evidence, governance?.catalog, governance?.admitWrite);
   if (governance) registerGovernanceRoutes(app, governance);
 
   app.options(guidePath, (request, reply) => {

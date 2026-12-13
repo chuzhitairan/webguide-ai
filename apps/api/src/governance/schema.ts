@@ -99,4 +99,12 @@ export const governanceSchema = [
     UNIQUE KEY event_identity (kind, subject_id),
     INDEX ready_events (finished_at, failed_at, ready_at, id)
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS experience_outcome_daily (
+    version_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    utc_day INT UNSIGNED NOT NULL,
+    matched BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    mismatch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (version_id, utc_day),
+    FOREIGN KEY (version_id) REFERENCES governed_versions(id)
+  ) ENGINE=InnoDB`,
 ];

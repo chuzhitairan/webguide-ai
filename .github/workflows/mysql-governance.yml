@@ -1,4 +1,4 @@
-name: MySQL governance
+name: Experience governance integration
 
 on:
   pull_request:
@@ -26,6 +26,12 @@ jobs:
         options: >-
           --health-cmd="MYSQL_PWD=local_mysql_test_only mysql -h127.0.0.1 -uwebguide_test webguide_test -sNe 'SELECT 1'"
           --health-interval=5s --health-timeout=3s --health-retries=25
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -37,3 +43,7 @@ jobs:
       - run: npm test -- apps/api/tests/mysql-governance.test.ts
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
+      - run: npm test -- apps/api/tests/redis-governance.test.ts
+        env:
+          WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
+          WG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/15
