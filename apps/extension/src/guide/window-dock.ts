@@ -1,8 +1,10 @@
 import { browser } from 'wxt/browser';
+import type { Browser } from 'wxt/browser';
 import { dockMessage, goalDraftKey } from './control-messages.js';
 import type { DockPageUpdate } from './control-messages.js';
 
-type Dock = { tabId?: number; token: string; popup?: { id?: number }; folded?: boolean };
+type Dock = { tabId?: number; registration: string; documentId?: string; parentDocumentId?: string;
+  popup?: { id?: number }; folded?: boolean };
 type DockEvents = {
   expanded(windowId: number): void;
   closed(windowId: number): Promise<unknown>;
@@ -23,6 +25,7 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     const stored = (await browser.storage.session.get(key))[key] as Dock | undefined;
     // 弹出卡片后，用户可能等一会儿才输入。后台休眠后仍能认回这张卡片。
     if (docks.has(windowId)) return docks.get(windowId) ?? undefined;
+    if (stored) stored.registration ??= crypto.randomUUID();
     docks.set(windowId, stored ?? null);
     return stored;
   }
@@ -32,8 +35,8 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     await browser.storage.session.set({ [dockKey(windowId)]: dock });
   }
 
-  function sendPage(tabId: number, message: DockPageUpdate) {
-    return browser.tabs.sendMessage<DockPageUpdate, boolean>(tabId, message);
+  function sendPage(tabId: number, message: DockPageUpdate, documentId?: string) {
+    return browser.tabs.sendMessage<DockPageUpdate, boolean>(tabId, message, { frameId: 0, documentId });
   }
 
   function hideDockPage(tabId?: number, kind: 'hide' | 'close' = 'hide') {
@@ -57,20 +60,54 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     await closed;
   }
 
-  function dockUrl(windowId: number, dock: Dock) {
-    return `${extensionOrigin}/dock.html?window=${windowId}&token=${dock.token}`;
+  function dockUrl(windowId: number) {
+    return `${extensionOrigin}/dock.html?window=${windowId}`;
+  }
+
+  function matchesDock(windowId: number, dock: Dock, sender: Browser.runtime.MessageSender) {
+    if (dock.folded || sender.id !== browser.runtime.id || sender.url !== dockUrl(windowId)
+      || !sender.documentId || typeof sender.frameId !== 'number') return false;
+    if (dock.popup) return dock.popup.id !== undefined && sender.frameId === 0 && sender.tab?.windowId === dock.popup.id;
+    return sender.frameId > 0 && dock.tabId === sender.tab?.id && sender.tab?.windowId === windowId;
+  }
+
+  async function registerDock(windowId: number, sender: Browser.runtime.MessageSender, registration?: string) {
+    const dock = await getDock(windowId);
+    if (!dock || docks.get(windowId) !== dock || !matchesDock(windowId, dock, sender)
+      || (!dock.popup && registration !== dock.registration)
+      || (dock.documentId && sender.documentId !== dock.documentId)) return false;
+    // URL 只负责找到界面。只有经过扩展内部交接的页面可以登记这个浏览器文档编号。
+    dock.documentId = sender.documentId;
+    await rememberDock(windowId, dock);
+    return docks.get(windowId) === dock && matchesDock(windowId, dock, sender) && dock.documentId === sender.documentId;
+  }
+
+  async function authorizedDock(windowId: number, sender: Browser.runtime.MessageSender) {
+    const dock = await getDock(windowId);
+    if (dock && docks.get(windowId) === dock && matchesDock(windowId, dock, sender) && dock.documentId === sender.documentId) return dock;
   }
 
   async function renderDockPage(windowId: number, dock: Dock) {
     const { tabId, folded } = dock;
     if (tabId === undefined) return;
     const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded;
+    const parent = await browser.webNavigation.getFrame({ tabId, frameId: 0 });
+    if (!isCurrent()) return;
+    const parentDocumentId = parent?.documentId;
+    if (!parentDocumentId) return;
+    if (!dock.popup && dock.parentDocumentId !== parentDocumentId) {
+      // 标签页编号可跨刷新保留，父文档编号则随整页加载变化。
+      dock.parentDocumentId = parentDocumentId;
+      dock.registration = crypto.randomUUID();
+      dock.documentId = undefined;
+      await rememberDock(windowId, dock);
+    }
     const show = () => sendPage(tabId, folded
       ? { type: dockMessage, kind: 'fold', taskPaused: events.taskOnAnotherTab(windowId) }
-      : { type: dockMessage, kind: 'show', url: dockUrl(windowId, dock) });
+      : { type: dockMessage, kind: 'show', url: dockUrl(windowId), registration: dock.registration }, parentDocumentId);
     if (isCurrent() && !await show().catch(() => false)) {
       if (!isCurrent()) return;
-      await browser.scripting.executeScript({ target: { tabId }, files: ['dock-page.js'] });
+      await browser.scripting.executeScript({ target: { tabId, documentIds: [parentDocumentId] }, files: ['dock-page.js'] });
       if (isCurrent()) await show();
     }
   }
@@ -84,6 +121,8 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     if (dock.tabId !== tabId) {
       hideDockPage(dock.tabId);
       dock.tabId = tabId;
+      dock.parentDocumentId = undefined;
+      dock.documentId = undefined;
       await rememberDock(windowId, dock);
     }
     await renderDockPage(windowId, dock);
@@ -109,10 +148,10 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     }
     if (previous) discardDock(previous);
     const popup: NonNullable<Dock['popup']> = {};
-    const dock: Dock = { tabId, token: crypto.randomUUID(), popup };
+    const dock: Dock = { tabId, registration: crypto.randomUUID(), popup };
     await rememberDock(windowId, dock);
     try {
-      const opened = await browser.windows.create({ type: 'popup', url: dockUrl(windowId, dock), width: 372, height: 500 });
+      const opened = await browser.windows.create({ type: 'popup', url: dockUrl(windowId), width: 372, height: 500 });
       popup.id = opened?.id;
       if (docks.get(windowId) === dock) {
         // 即使后台休眠，系统关闭小窗口时也能找到原来的引导窗口。
@@ -134,8 +173,18 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
   async function showDock(windowId: number, tabId: number) {
     const previous = await getDock(windowId);
     if (previous?.tabId === tabId && previous.popup && await restoreDockWindow(windowId, previous)) return;
-    const dock = previous?.tabId === tabId && !previous.popup ? previous : { tabId, token: crypto.randomUUID() };
+    const sameTab = previous?.tabId === tabId && !previous.popup ? previous : undefined;
+    const dock = sameTab ?? { tabId, registration: crypto.randomUUID() };
     if (previous && previous !== dock) discardDock(previous);
+    if (sameTab?.documentId) {
+      const intact = await sendPage(tabId, { type: dockMessage, kind: 'check-card' }, dock.parentDocumentId).catch(() => false);
+      if (docks.get(windowId) !== dock || dock.tabId !== tabId) return;
+      if (!intact) {
+        // 正常收起保留卡片里的输入。文档被换过时由本次用户操作重新登记。
+        dock.registration = crypto.randomUUID();
+        dock.documentId = undefined;
+      }
+    }
     dock.folded = undefined;
     await rememberDock(windowId, dock);
     try {
@@ -173,6 +222,6 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
 
   return {
     current: (windowId: number) => docks.get(windowId) ?? undefined,
-    getDock, closeDock, dockUrl, followDock, showDockWindow, showDock, foldDock, sendPage, windowRemoved,
+    getDock, closeDock, registerDock, authorizedDock, followDock, showDockWindow, showDock, foldDock, sendPage, windowRemoved,
   };
 }

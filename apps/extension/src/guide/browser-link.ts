@@ -67,6 +67,7 @@ function connectPage(port: PagePort,
     recallNavigation: step => send({ kind: 'recall-navigation', step }),
     apply: decision => send({ kind: 'apply', decision }),
     verify: request => send({ kind: 'verify', ...request }),
+    finishDefinition: anchor => send({ kind: 'finish-definition', anchor }),
     trackScroll: id => { void send({ kind: 'track-scroll', id }).catch(() => {}); },
     clear: invalidate => { void send({ kind: 'clear', invalidate }).catch(() => {}); },
   };
@@ -255,12 +256,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       if (change.url || change.status === 'complete') void followRelatedTab(tabId);
       return;
     }
-    if (change.status === 'loading') {
-      // 旧文档先失效。端口断开后，新文档再接管。
-      session.invalidate(false, undefined, 'navigation');
-      if (!connection) queueReconnect();
-    }
-    if ((change.url || change.status === 'complete') && !connection) queueReconnect();
+    if ((change.url || change.status) && !connection) queueReconnect();
   }
 
   function onActivated(info: { tabId: number; windowId: number }) {
@@ -301,7 +297,10 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   }
 
   function onBeforeNavigate(details: { tabId: number; frameId: number }) {
-    if (details.tabId === binding.tabId && details.frameId === 0) navigatingTab = details.tabId;
+    if (details.tabId !== binding.tabId || details.frameId !== 0) return;
+    navigatingTab = details.tabId;
+    // 标签页的 loading 也可能来自 iframe。只有主文档导航需要撤销旧观察。
+    session.invalidate(false, undefined, 'navigation');
   }
 
   function onCommitted(details: Parameters<Parameters<typeof browser.webNavigation.onCommitted.addListener>[0]>[0]) {

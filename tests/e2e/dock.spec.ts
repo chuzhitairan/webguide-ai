@@ -11,6 +11,30 @@ async function dismissFirstUse(card: FrameLocator | Page) {
 
 test.use({ launchInDock: true });
 
+test('浮窗的公开地址不带授权信息，复制该地址的新框架不会启动控制界面', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/dock-document';
+  const page = await panel.context().newPage();
+  await page.context().route(url, route => route.fulfill({ contentType: 'text/html', body: '<main>Workspace</main>' }));
+  await page.goto(url);
+  await page.bringToFront();
+  await activate(page);
+  const card = page.frameLocator('webguide-dock iframe');
+  await dismissFirstUse(card);
+
+  const publicUrl = await page.locator('webguide-dock iframe').getAttribute('src');
+  expect([...new URL(publicUrl!).searchParams.keys()]).toEqual(['window']);
+  await page.evaluate(async address => {
+    const frame = document.createElement('iframe');
+    frame.id = 'extra-test-frame';
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+    frame.src = address;
+    document.body.append(frame);
+    await loaded;
+  }, publicUrl!);
+  await expect(page.frameLocator('#extra-test-frame').locator('#root')).toBeEmpty();
+  await expect(card.getByLabel('我想做什么')).toBeVisible();
+});
+
 test('改模型配置时保留暂停的任务，修正地址和密钥后继续', async ({ extension: { panel, activate } }) => {
   const context = panel.context();
   const url = 'https://workspace.example/notifications';

@@ -35,11 +35,13 @@ async function catalog() {
 }
 
 async function start(panel: Page, activate: (page: Page) => Promise<void>,
-  variant: 'normal' | 'offscreen' | 'changed-link' | 'extra-proof' = 'normal') {
+  variant: 'normal' | 'offscreen' | 'changed-link' | 'extra-proof' | 'arrival' | 'arrival-offscreen' = 'normal') {
   const context = panel.context();
   const changedLink = variant === 'changed-link';
   const extraProof = variant === 'extra-proof';
-  const task = extraProof ? goal + '，并确认这是 Alpha settings。' : goal;
+  const includesArrival = variant === 'arrival' || variant === 'arrival-offscreen';
+  const arrival = '打开 Alpha settings，';
+  const task = includesArrival ? arrival + goal : extraProof ? goal + '，并确认这是 Alpha settings。' : goal;
   for (const endpoint of [sharedLookupUrl, experienceEvidenceUrl]) {
     await context.route(endpoint + '*', async route => {
       const request = route.request();
@@ -57,7 +59,7 @@ async function start(panel: Page, activate: (page: Page) => Promise<void>,
     const href = index === 1 && changedLink ? '/alpha/account' : paths[index + 1];
     const content = index === 0 ? `<ul><li><a href="${href}">${links[0]}</a> · internal project description</li></ul>`
       : index === 1 ? `<a href="${href}">${links[1]}</a>` : '<label><input type="checkbox">Compact view</label>';
-    const spacing = variant === 'offscreen' ? '<div style="height:1500px"></div>' : '';
+    const spacing = variant === 'offscreen' || variant === 'arrival-offscreen' ? '<div style="height:1500px"></div>' : '';
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><main><h1>${title}</h1>${spacing}${content}</main>` });
   });
   let calls = 0;
@@ -70,8 +72,14 @@ async function start(panel: Page, activate: (page: Page) => Promise<void>,
     if (!choice) return { kind: 'blocked', instruction: '没有看到紧凑视图。' };
     const requirements = [{ quote: task, source: 'page', result }];
     const title = input.page.nodes.find(node => node.role === 'heading' && node.label === 'Alpha settings');
+    if (includesArrival) {
+      requirements[0].quote = goal;
+      requirements.unshift({ quote: arrival, source: 'arrival', result: '已打开 Alpha settings' });
+    }
     return choice.checked ? { kind: 'keep', requirements,
-      proofs: [{ index: 0, checks: [{ id: choice.id, field: 'checked', equals: true },
+      proofs: [...(includesArrival && title ? [{ index: 0, checks: [title, choice]
+        .map(node => ({ id: node.id, field: 'label', equals: node.label })) }] : []),
+      { index: includesArrival ? 1 : 0, checks: [{ id: choice.id, field: 'checked', equals: true },
         ...(extraProof && title ? [{ id: title.id, field: 'label', equals: title.label }] : [])] }] }
       : { kind: 'highlight', targetId: choice.id, instruction: '勾选紧凑视图。', requirements };
   }, undefined, true);
@@ -163,5 +171,25 @@ test('开关点击后立刻复位，不能按共享路线宣布完成', async ({
     await expect.poll(calls).toBe(1);
     await expect(panel.getByRole('status')).toHaveText('勾选紧凑视图。');
     await expect.poll(() => trials.experienceOutcomes(host).get(route.id)).toEqual({ matched: 1, mismatch: 2 });
+  } finally { await closeMock(); }
+});
+
+test('带有到达条件的路线可以学习完整终点', async ({ extension: { panel, activate } }) => {
+  const { page, closeMock, calls } = await start(panel, activate, 'arrival');
+  try {
+    for (const index of links.keys()) await followLink(page, index);
+    await finish(page, panel, undefined, `已完成。已打开 Alpha settings，${result}。`);
+    expect(calls()).toBe(4);
+    await expect.poll(async () => (await catalog()).some(entry => entry.completion === 'arrival-and-state')).toBe(true);
+  } finally { await closeMock(); }
+});
+
+test('复用路线时一级标题在屏外，仍从当前文档核对到达和控件状态', async ({ extension: { panel, activate } }) => {
+  const { page, closeMock, calls } = await start(panel, activate, 'arrival-offscreen');
+  try {
+    for (const index of links.keys()) await followLink(page, index, () => expect(calls()).toBe(0));
+    await finish(page, panel, () => expect(calls()).toBe(0), '已完成。「Compact view」已勾选。');
+    expect(calls()).toBe(0);
+    await expect(page.getByRole('heading', { name: 'Alpha settings' })).not.toBeInViewport();
   } finally { await closeMock(); }
 });

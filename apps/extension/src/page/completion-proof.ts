@@ -60,6 +60,12 @@ function provesScopedContent(page: ProofPage, identities: Evidence[], contents: 
   });
 }
 
+// 复用已确认路线时，正文标题可以在屏外，实际状态仍由视口中的同一控件证明。
+export function verifiesArrivalControl(page: ProofPage, heading: Evidence, control: Evidence): boolean {
+  return heading.role === 'heading' && control.viewport && pointRoles.has(control.role)
+    && provesScopedContent(page, [heading], [control], () => true);
+}
+
 function verifyArrival(page: ProofPage, proof: Extract<PageProof, { source: 'arrival' }>, matches: Match[], labels: Evidence[]): boolean {
   if (proof.editor) {
     const editors = matches.flatMap(({ check, evidence }) => check.field === 'editable' && check.equals === true

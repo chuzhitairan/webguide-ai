@@ -10,6 +10,7 @@ export const dockMessage = 'webguide-dock';
 export const dockFallback = 'webguide-dock-fallback';
 export const dockRestore = 'webguide-dock-restore';
 export const dockClose = 'webguide-dock-close';
+export const dockRegister = 'webguide-dock-register';
 export const nativePanelPort = 'webguide-native:';
 export const modelSessionKey = 'webguide-model-session';
 export const modelSettingsKey = 'webguide-model-settings';
@@ -33,10 +34,10 @@ export const initialGuideView: GuideViewState = {
 };
 
 export type DockPageUpdate = { type: typeof dockMessage } & (
-  | { kind: 'show'; url: string }
+  | { kind: 'show'; url: string; registration: string }
   | { kind: 'fold' | 'task-status'; taskPaused: boolean }
   | { kind: 'size'; height: number; grip?: DockGrip }
-  | { kind: 'hide' | 'close' }
+  | { kind: 'hide' | 'close' | 'check-card' }
 );
 
 export type GuideControl =

@@ -18,7 +18,7 @@ import { createSessionRecall } from './session-recall.js';
 import type { GuideDocument } from './navigation-trace.js';
 import type { RecalledArrivalHint } from './arrival-experience.js';
 import { canRetainProof, conflictingPointTargets, pendingPageRequirements, planCompletion, pointScopeIds, remapArrivalConfirmation,
-  resolveSubmittedProof, sameRequirement } from './completion.js';
+  requestedDefinition, resolveSubmittedProof, sameRequirement } from './completion.js';
 import type { ArrivalConfirmation } from './completion.js';
 
 export type GuideStatus = {
@@ -41,6 +41,7 @@ export interface GuidePage {
   recallNavigation?(step: NavigationRecallStep): Promise<NavigationRecall>;
   apply(decision: PageDecision): Promise<boolean>;
   verify(request: PageVerificationRequest): Promise<PageVerification>;
+  finishDefinition?(anchor: string): Promise<string | false>;
   trackScroll(id?: number): void;
   clear(invalidate?: boolean): void;
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
@@ -93,6 +94,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let round = budget.startRound();
   let shown: NonNullable<GuideRequest['previous']> | undefined;
   const directHeadingGoal = isDirectHeadingSizeGoal(goal);
+  const definition = requestedDefinition(goal);
   let recentAction = options.progress?.recentAction;
   let recentClick = options.progress?.recentClick;
   let softPending = false;
@@ -283,6 +285,16 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
       const observations = createRoundEvidence(snapshot.nodes, queries => targetPage.read(queries), signal);
       const { nodes: evidence, reads, addReads, newQueries } = observations;
+      if (definition && !answer && !arrivalConfirmation && targetPage.finishDefinition
+        && (requirements.length === 0 || requirements.length === 1 && requirements[0].source === 'arrival')) {
+        const finished = await targetPage.finishDefinition(definition);
+        if (!current()) return;
+        if (finished) {
+          completed = true;
+          options.report({ kind: 'complete', text: finished });
+          return;
+        }
+      }
       // 只有用户开始或推进引导时才移动视口，后台复查沿用用户当前的位置。
       const canReveal = (proof: PageProof) => reason === 'user' && proof.source === 'point';
       const verifyObservedProof = (proof: PageProof) => targetPage.verify({ proofs: [proof], ...(canReveal(proof) ? { reveal: true } : {}) });

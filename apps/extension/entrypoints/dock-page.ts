@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { dockClose, dockFallback, dockMessage, dockRestore } from '../src/guide/control-messages.js';
+import { dockClose, dockFallback, dockMessage, dockRegister, dockRestore } from '../src/guide/control-messages.js';
 import type { DockGrip, DockPageUpdate } from '../src/guide/control-messages.js';
 import { compactGuideTag, dockGuideTag } from '../src/guide/page-messages.js';
 import { clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from '../src/page/dock-layout.js';
@@ -77,7 +77,9 @@ export default defineUnlistedScript(() => {
   root.append(style, frame, fallback, ball, grip);
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let previousUrl = '';
+  let registration: string | undefined;
   let folded = false;
+  let cardNavigated = false;
   let frameState: 'loading' | 'ready' | 'failed' = 'loading';
   let position = defaultDockPosition;
   let visible: DockSurface | undefined;
@@ -85,6 +87,14 @@ export default defineUnlistedScript(() => {
   let keyboardRestore = false;
   let gripBounds: DockGrip | undefined;
   const motion = createDockMotion();
+  const extensionOrigin = `chrome-extension://${browser.runtime.id}`;
+  frame.addEventListener('load', event => {
+    // 登记凭据只交给 iframe 中的扩展页面，不随 src 属性公开。
+    if (event.isTrusted && registration && frameState === 'loading') {
+      frame.contentWindow?.postMessage({ type: dockRegister, registration }, extensionOrigin);
+    }
+    if (event.isTrusted && frameState === 'ready') cardNavigated = true;
+  });
   const dragActions = {
     anchor: () => position,
     pin(next: DockPosition, save = true) {
@@ -99,7 +109,9 @@ export default defineUnlistedScript(() => {
     ...dragActions,
     open(keyboard) {
       keyboardRestore = keyboard;
-      void browser.runtime.sendMessage({ type: dockRestore }).catch(() => {}).finally(() => { keyboardRestore = false; });
+      void browser.runtime.sendMessage({ type: dockRestore }).then(accepted => {
+        if (!accepted) keyboardRestore = false;
+      }, () => { keyboardRestore = false; });
     },
   });
   const ready = browser.storage.local.get(dockPositionKey).then(values => {
@@ -127,16 +139,18 @@ export default defineUnlistedScript(() => {
     const status = folded ? document.querySelector<HTMLElement>(compactGuideTag) : null;
     const before = visible;
     const loading = !host.hidden && !folded && Boolean(previousUrl) && frameState === 'loading';
+    const waitingOnBall = loading && before?.shape === 'ball';
     const next: DockSurface | undefined = host.hidden ? undefined : status ? { element: status, shape: 'status' }
       : folded ? { element: ball, shape: 'ball' }
-        : !loading ? { element: frameState === 'failed' ? fallback : frame, shape: 'card' } : undefined;
+        : waitingOnBall ? before
+          : !loading ? { element: frameState === 'failed' ? fallback : frame, shape: 'card' } : undefined;
     const changed = before?.element !== next?.element;
     const from = changed && before?.element.getBoundingClientRect();
     const start = from && from.width ? from : lastBounds;
     const focusWasInCard = document.activeElement === frame;
     if (changed) { ballDrag.reset(); cardDrag.reset(); }
     visible = next;
-    host.toggleAttribute('data-folded', Boolean(folded));
+    host.toggleAttribute('data-folded', Boolean(folded || waitingOnBall));
     // iframe 先在不可见状态完成布局，收到内部尺寸后才显示。
     frame.toggleAttribute('data-loading', loading);
     frame.hidden = next?.element !== frame && !loading;
@@ -149,7 +163,10 @@ export default defineUnlistedScript(() => {
       else if (!before && next?.shape === 'card') motion.enter(next.element);
       else motion.clear();
       if (next?.element === ball && focusWasInCard) ball.focus({ preventScroll: true });
-      if (next?.element === frame && keyboardRestore) frame.focus({ preventScroll: true });
+      if (next?.element === frame && keyboardRestore) {
+        keyboardRestore = false;
+        frame.focus({ preventScroll: true });
+      }
     }
     lastBounds = next?.element.getBoundingClientRect();
   }
@@ -162,6 +179,10 @@ export default defineUnlistedScript(() => {
   });
   browser.runtime.onMessage.addListener((message: DockPageUpdate | undefined, sender, respond) => {
     if (sender.id !== browser.runtime.id || message?.type !== dockMessage) return;
+    if (message.kind === 'check-card') {
+      respond(frameState === 'ready' && !cardNavigated);
+      return;
+    }
     void ready.then(() => {
       if (message.kind === 'fold' || message.kind === 'task-status') {
         const paused = message.taskPaused === true;
@@ -177,8 +198,10 @@ export default defineUnlistedScript(() => {
         observeStatus.disconnect();
         // 任务结束、状态球撤走以后，仍然留一个球可以打开结果。
         if (folded) observeStatus.observe(document.documentElement, { childList: true });
-        if (message.kind === 'show' && previousUrl !== message.url) {
+        if (message.kind === 'show' && registration !== message.registration) {
           previousUrl = message.url;
+          registration = message.registration;
+          cardNavigated = false;
           clearTimeout(fallbackTimer);
           frameState = 'loading';
           gripBounds = undefined;
@@ -200,6 +223,7 @@ export default defineUnlistedScript(() => {
         if (message.kind === 'close') {
           clearTimeout(fallbackTimer);
           previousUrl = '';
+          registration = undefined;
           frame.removeAttribute('src');
         }
       }
