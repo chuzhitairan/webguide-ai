@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { chooseGuide, GuideResponseTimeout, RejectedGuideDecision } from '../model-client.js';
-import { createGuideSession, guideRequestLimit } from '../session.js';
+import { createGuideSession } from '../session.js';
+import { guideRequestLimit } from '../model-round.js';
 import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
 import type { Decision, Evidence, GuideRequest, ReadQuery, Requirement } from '@webguide/shared/guide-protocol';
 
@@ -156,7 +157,7 @@ it('最后一次判断开页时丢弃已排队的旧页更新，到达新页后�
   expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。入门手册已打开。' });
 });
 
-it('人工暂停会取消正在等待的判断，继续时保留已用额度', async () => {
+it('人工暂停会取消正在等待的判断，恢复后丢弃迟到的旧答复并保留已用额度', async () => {
   let reply!: (decision: Decision) => void;
   const previous = new Promise<Decision>(resolve => { reply = resolve; });
   const decision: Decision = { kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' };
@@ -165,7 +166,8 @@ it('人工暂停会取消正在等待的判断，继续时保留已用额度', a
   const saveUsed = vi.fn().mockResolvedValue(undefined);
   const apply = vi.fn().mockResolvedValue(true);
   const clear = vi.fn();
-  const session = createGuideSession('找到发布设置', { choose, saveUsed, report() {}, used: 3 });
+  const report = vi.fn();
+  const session = createGuideSession('找到发布设置', { choose, saveUsed, report, used: 3 });
   const first = session.attach({
     async snapshot() { return { site: 'example.test', title: 'Project', nodes: [button], truncated: false }; },
     async read() { return []; }, apply, async verify() { return true; }, trackScroll() {}, clear,
@@ -176,15 +178,16 @@ it('人工暂停会取消正在等待的判断，继续时保留已用额度', a
   expect(signal.reason).toMatchObject({ name: 'AbortError', trigger: 'user-pause' });
   expect(clear).toHaveBeenCalledWith(true);
   await session.refresh('user');
-  reply(decision);
-  await first;
   expect(choose).toHaveBeenCalledTimes(1);
   expect(apply).not.toHaveBeenCalled();
 
   await session.resume();
+  reply({ ...decision, instruction: '过时的指引。' });
+  await first;
   expect(choose).toHaveBeenCalledTimes(2);
   expect(saveUsed.mock.calls).toEqual([[4], [5]]);
-  expect(apply).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ ...decision, reveal: true });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: decision.instruction });
 });
 
 it('继续引导时沿用已经收到的公开来源，不再次联网', async () => {
@@ -752,6 +755,116 @@ it('用户换页后晚返回的指引不会画到旧页面', async () => {
   release({ kind: 'highlight', instruction: '旧页面', targetId: 2 });
   await first;
   expect(applied).toEqual([]);
+});
+
+it('直接接入新文档后，旧文档中复验过的编号不能用来证明新文档', async () => {
+  const goal = '确认网页已发布，且已开启归档。';
+  const requirements: Requirement[] = [
+    { quote: '确认网页已发布，', result: '网页已发布', source: 'page' },
+    { quote: '且已开启归档。', result: '已开启归档', source: 'page' },
+  ];
+  const published: Evidence = { ...heading, label: '发布', role: 'checkbox', checked: true };
+  const archive: Evidence = { ...button, label: '归档', role: 'checkbox', checked: true };
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'highlight', targetId: button.id, instruction: '打开归档设置。', requirements,
+      proofs: [{ index: 0, checks: [{ id: published.id, field: 'checked', equals: true }] }] })
+    .mockResolvedValue({ kind: 'keep',
+      proofs: [{ index: 1, checks: [{ id: archive.id, field: 'checked', equals: true }] }] });
+  const report = vi.fn();
+  const oldPage: GuidePage = {
+    async snapshot() { return { title: '发布', site: 'example.test', nodes: [published, button], truncated: false }; },
+    async read() { return []; },
+    async apply() { return true; },
+    verify: vi.fn().mockResolvedValue(true),
+    trackScroll() {}, clear() {},
+  };
+  const newPage: GuidePage = {
+    ...oldPage,
+    // 独立文档会重新编号。即使碰巧出现同号同名控件，也要从这份文档重新提交证据。
+    snapshot: vi.fn().mockResolvedValue({ title: '归档', site: 'example.test', nodes: [published, archive], truncated: false }),
+    verify: vi.fn().mockResolvedValue(true),
+  };
+  const session = createGuideSession(goal, { choose, report });
+  await session.attach(oldPage, { id: 'publish', tabId: 1, address: 'https://example.test/publish', viaLink: false });
+  expect(oldPage.verify).toHaveBeenCalledTimes(1);
+
+  await session.attach(newPage, { id: 'archive', tabId: 1, address: 'https://example.test/archive', viaLink: false });
+
+  expect(newPage.snapshot).toHaveBeenNthCalledWith(1, true, goal, [], false, undefined);
+  const newRequests = choose.mock.calls.slice(1).map(([input]) => input);
+  expect(newRequests.length).toBeGreaterThan(0);
+  expect(newRequests.every(request => !request.verifiedRequirements?.includes(0))).toBe(true);
+  expect(report.mock.calls.map(([status]) => status.kind)).not.toContain('complete');
+});
+
+it('换页后才返回的完成证据不会结束新页面上的引导', async () => {
+  const goal = '确认发布成功';
+  let verifyOldPage!: (verified: boolean) => void;
+  const oldProof = new Promise<boolean>(resolve => { verifyOldPage = resolve; });
+  const report = vi.fn();
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'keep', requirements: [{ quote: goal, result: '已发布', source: 'page' }],
+      proofs: [{ index: 0, checks: [{ id: heading.id, field: 'label', equals: heading.label }] }] })
+    .mockResolvedValueOnce({ kind: 'message', instruction: '新页面还需核对发布状态。' });
+  const oldPage: GuidePage = {
+    async snapshot() { return { title: '发布', site: 'example.test', nodes: [heading], truncated: false }; },
+    async read() { return []; }, async apply() { return true; },
+    verify: vi.fn().mockReturnValue(oldProof), trackScroll() {}, clear() {},
+  };
+  const session = createGuideSession(goal, { choose, report });
+  const first = session.attach(oldPage);
+  await vi.waitFor(() => expect(oldPage.verify).toHaveBeenCalledTimes(1));
+  session.detach('navigation');
+  await session.attach({ ...oldPage,
+    async snapshot() { return { title: '新页面', site: 'example.test', nodes: [], truncated: false }; },
+  });
+  verifyOldPage(true);
+  await first;
+
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '新页面还需核对发布状态。' });
+  expect(report.mock.calls.map(([status]) => status.kind)).not.toContain('complete');
+});
+
+it('旧页面的重读迟到时，新页面在核对中的证明仍然有效', async () => {
+  const goal = '确认网页已发布，且已开启归档。';
+  const published: Evidence = { ...heading, label: '发布', role: 'checkbox', checked: true };
+  const archived: Evidence = { ...button, role: 'checkbox', label: '归档', checked: true };
+  const requirements: Requirement[] = [
+    { quote: '确认网页已发布，', result: '网页已发布', source: 'page' },
+    { quote: '且已开启归档。', result: '已开启归档', source: 'page' },
+  ];
+  const publishedProof = { index: 0, checks: [{ id: published.id, field: 'checked' as const, equals: true }] };
+  const archivedProof = { index: 1, checks: [{ id: archived.id, field: 'checked' as const, equals: true }] };
+  const oldObservation = { title: '旧页', site: 'example.test', nodes: [button], truncated: false };
+  let finishReread!: (observation: typeof oldObservation) => void;
+  let finishNewJudgment!: (decision: Decision) => void;
+  const reread = new Promise<typeof oldObservation>(resolve => { finishReread = resolve; });
+  const newJudgment = new Promise<Decision>(resolve => { finishNewJudgment = resolve; });
+  const report = vi.fn();
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockResolvedValueOnce({ kind: 'highlight', targetId: button.id, instruction: '打开发布设置。' })
+    .mockResolvedValueOnce({ kind: 'keep', requirements, proofs: [publishedProof] })
+    .mockReturnValueOnce(newJudgment);
+  const oldPage: GuidePage = {
+    snapshot: vi.fn().mockResolvedValueOnce(oldObservation).mockReturnValueOnce(reread),
+    async read() { return []; }, async apply() { return false; }, async verify() { return true; },
+    trackScroll() {}, clear() {},
+  };
+  const session = createGuideSession(goal, { choose, report });
+  const oldRound = session.attach(oldPage);
+  await vi.waitFor(() => expect(oldPage.snapshot).toHaveBeenCalledTimes(2));
+  const newRound = session.attach({ ...oldPage,
+    async snapshot() { return { title: '新页', site: 'example.test', nodes: [published, archived], truncated: false }; },
+  });
+  await vi.waitFor(() => expect(choose.mock.lastCall?.[0].verifiedRequirements).toEqual([0]));
+
+  finishReread(oldObservation);
+  await oldRound;
+  finishNewJudgment({ kind: 'keep', proofs: [archivedProof] });
+  await newRound;
+
+  expect(choose).toHaveBeenCalledTimes(3);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。网页已发布，已开启归档。' });
 });
 
 it('现场拒绝过期指引后重读页面，再判断筛选是否已生效', async () => {

@@ -61,7 +61,7 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 | --- | --- | --- |
 | 1. 开始任务 | [App.tsx](../../apps/extension/src/sidepanel/App.tsx) · [controller.ts](../../apps/extension/src/guide/controller.ts) | 卡片收集目标和模型设置，后台保存这一窗口的引导状态。 |
 | 2. 观察网页 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [snapshot.ts](../../apps/extension/src/page/snapshot.ts) · [page-semantics.ts](../../apps/extension/src/page/page-semantics.ts) | 页面脚本读取控件和所属区域，为本轮可引用的候选分配编号。 |
-| 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-client.ts](../../apps/extension/src/guide/model-client.ts) · [guide-protocol.ts](../../packages/shared/src/guide-protocol.ts) | 会话决定何时请求模型、补看或收尾。协议定义模型和扩展可以互相发送什么。 |
+| 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-round.ts](../../apps/extension/src/guide/model-round.ts) · [round-evidence.ts](../../apps/extension/src/guide/round-evidence.ts) | 会话负责推进和取消。模型回合管额度和纠错，补看记录按当前观察保存控件编号。 |
 | 4. 显示和核对 | [completion.ts](../../apps/extension/src/guide/completion.ts) · [completion-proof.ts](../../apps/extension/src/page/completion-proof.ts) · [renderer.ts](../../apps/extension/src/page/renderer.ts) | 会话检查缺哪些证明，以及是否还要请用户确认。网页复查真实位置、到达或设置状态后再显示结果。 |
 | 5. 保存与复用 | [session-experience.ts](../../apps/extension/src/guide/session-experience.ts) · [experience-routes.ts](../../apps/api/src/experience-routes.ts) · [experience-evidence-store.ts](../../apps/api/src/experience-evidence-store.ts) | 扩展的经验模块读取、贡献条目和提交核验结果。服务器按站点分发目录，对同一轮引导的核验结果去重。 |
 

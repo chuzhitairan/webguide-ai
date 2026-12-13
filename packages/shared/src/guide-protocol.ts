@@ -66,6 +66,7 @@ export interface ReadResult {
 }
 
 export const guideReadLimit = 9;
+export const guideFeedbackLimit = 500;
 
 export function explicitTermsMissingFrom(goal: string, labels: Iterable<string>): string[] {
   // 英文大写标识可以和网页文字直接核对，普通自然语言仍交给模型。
@@ -501,7 +502,7 @@ export function isGuideRequest(value: unknown): value is GuideRequest {
     && (value.previous === undefined || isPrevious(value.previous))
     && (value.recentAction === undefined || isText(value.recentAction, 500, false))
     && (value.recentClick === undefined || isRecentClick(value.recentClick))
-    && (value.feedback === undefined || isText(value.feedback, 500))
+    && (value.feedback === undefined || isText(value.feedback, guideFeedbackLimit))
     && (value.userAnswer === undefined || isText(value.userAnswer, 500))
     && (value.verifiedRequirements === undefined || (Array.isArray(value.verifiedRequirements)
       && value.verifiedRequirements.length <= 5

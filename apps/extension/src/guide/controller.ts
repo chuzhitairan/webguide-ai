@@ -5,7 +5,8 @@ import { goalDraftKey, initialGuideView, modelSessionKey, modelSettingsKey } fro
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
 import { configureSelectedModel, restoreModelSettings } from './model-providers.js';
 import { chooseGuide } from './model-client.js';
-import { createGuideSession, guideRequestLimit } from './session.js';
+import { createGuideSession } from './session.js';
+import { guideRequestLimit } from './model-round.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { loadSessionExperience } from './session-experience.js';
 import type { Interruption } from './diagnostics.js';
