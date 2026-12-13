@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { openGovernanceDatabase } from '../apps/api/dist/governance/database.js';
 import { createGovernedCatalog } from '../apps/api/dist/governance/catalog.js';
 import { createDirectoryCache, withDirectoryCache } from '../apps/api/dist/governance/directory-cache.js';

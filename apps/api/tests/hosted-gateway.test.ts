@@ -232,19 +232,22 @@ describe.skipIf(!mysqlUrl || !redisUrl)('邀请制托管网关', () => {
   it('同一账号的第三路 SSE 被限流，取消前两路后释放并发额度', async () => {
     requests = [];
     failure = 'hold';
+    const attemptMs = config.attemptMs;
+    config.attemptMs = 3_000;
     const ids = [randomUUID(), randomUUID()];
     const active: Response[] = [];
+    let third: Response | undefined;
     try {
       active.push(...await Promise.all(ids.map(id => streamed(id))));
       expect(active.map(response => response.status)).toEqual([200, 200]);
       await vi.waitFor(() => expect(requests).toHaveLength(2));
-      const third = await streamed(randomUUID());
+      third = await streamed(randomUUID());
       expect(third.status).toBe(429);
       expect(requests).toHaveLength(2);
-      await third.body?.cancel();
     } finally {
-      await Promise.all(active.map(response => response.body?.cancel()));
+      await Promise.all([...active.map(response => response.body?.cancel()), third?.body?.cancel()]);
       failure = undefined;
+      config.attemptMs = attemptMs;
     }
     await vi.waitFor(async () => expect(await rows(database, 'SELECT result FROM hosted_requests WHERE id IN (?, ?)', ids))
       .toEqual([{ result: 'cancelled' }, { result: 'cancelled' }]));

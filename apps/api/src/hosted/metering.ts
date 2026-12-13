@@ -42,7 +42,9 @@ export function createHostedMeter(database: Pool, limits: Pick<HostedConfig, 'gl
         const scopes: Scope[] = [['total', limits.globalTokens], ['user:' + attempt.githubId, limits.userTokens],
           ['provider:' + attempt.model.id, attempt.model.dailyTokens]];
         for (const [scope, cap] of scopes) {
-          await transaction.execute('INSERT IGNORE INTO hosted_token_budget (utc_day, scope) VALUES (?, ?)', [utcDay, scope]);
+          // 先拿排他锁，再核算上限。两个调用对已有行同时从共享锁升级会互相等待。
+          await transaction.execute(`INSERT INTO hosted_token_budget (utc_day, scope) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE allocated = hosted_token_budget.allocated`, [utcDay, scope]);
           const [result] = await transaction.execute<ResultSetHeader>(`UPDATE hosted_token_budget SET allocated = allocated + ?
             WHERE utc_day = ? AND scope = ? AND allocated + ? <= ?`, [total(estimate), utcDay, scope, total(estimate), cap]);
           if (!result.affectedRows) throw new HostedBudgetError();
