@@ -56,6 +56,9 @@ export function createRenderer(): Renderer {
           },
         },
       }));
+      // Driver 会临时把目标的滚动父容器改成 overflow:hidden，导致观察器误判控件换了区域。
+      // WebGuide 已单独处理滚动和点击，此处恢复网页原有的滚动方式，再继续核对高亮。
+      element.parentElement?.classList.remove('driver-active-element-parent-no-scroll');
       ownerDocument.dispatchEvent(new Event(guideLayoutChanged));
       focused?.focus({ preventScroll: true });
     },
