@@ -14,6 +14,8 @@
 
 ## 怎么部署
 
+统一启用 Phase 2 与 Phase 3 时，从[线上启用清单](上线验收清单.md)开始，依次核对备份、目录迁移、OAuth、公开演示和同机资源。
+
 ### 验证 MySQL 经验治理
 
 2A 的 MySQL 存储使用额外的 Compose 文件，现有发布版继续由当前配置运行。先在测试环境配置 `WG_GOVERNANCE_DB_PASSWORD` 并运行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d mysql`。MySQL 使用独立的数据卷、网络和容器限额。
