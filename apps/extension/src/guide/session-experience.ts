@@ -10,13 +10,14 @@ import {
 } from './learned-experience.js';
 import { contributeSharedExperience, prepareSharedLookups, sharedExperienceFor } from './shared-lookups.js';
 import type { SessionOptions } from './session.js';
+import type { RecordTrace } from './trace-recorder.js';
 
 type ExperienceOptions = Pick<SessionOptions, 'entranceExperience' | 'headingExperience' | 'interactionExperience'
   | 'arrivalExperience' | 'verifiedArrival' | 'reportExperienceOutcome'>;
 
 // 会话按站点共用一次目录读取。换页后仍按当前站点取经验，网页负责检查这条经验是否适用。
 export async function loadSessionExperience(startingSite: string, goal: string, runId: string,
-  isCurrent: () => boolean): Promise<ExperienceOptions> {
+  isCurrent: () => boolean, trace?: RecordTrace): Promise<ExperienceOptions> {
   const prefetched = prepareSharedLookups(startingSite);
   const catalogs = new Map<string, Promise<SharedExperience[]>>();
   const siteByExperience = new Map<string, string>();
@@ -24,13 +25,15 @@ export async function loadSessionExperience(startingSite: string, goal: string, 
   function sharedCatalog(site: string) {
     let catalog = catalogs.get(site);
     if (!catalog) {
+      const start = performance.now();
       catalog = sharedExperienceFor(site, site === startingSite ? prefetched : undefined).then(entries => {
+        trace?.('cache', 'miss', { durationMs: performance.now() - start, count: entries.length });
         // 引导换站后也可以查目录。核验结果跟随经验原来的站点。
         for (const { id } of entries) siteByExperience.set(id, site);
         return entries;
       }).catch(() => []);
       catalogs.set(site, catalog);
-    }
+    } else trace?.('cache', 'hit');
     return catalog;
   }
 

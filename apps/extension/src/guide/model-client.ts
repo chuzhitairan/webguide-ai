@@ -23,6 +23,7 @@ type GuideRequestOptions = {
   onDiagnostic?: (info: RequestDiagnostic) => void;
   localHints?: readonly ExperienceHint[];
   onHostedProgress?: (stage: HostedProgress) => void;
+  onHostedRequestId?: (id: string) => void;
 };
 
 export class RejectedGuideDecision extends Error {
@@ -54,7 +55,7 @@ function userDestinations(input: GuideRequest): VerifiedDestination[] {
 }
 
 export async function chooseGuide(input: GuideRequest, model: ModelConfig | 'hosted', signal: AbortSignal,
-  { useExperience = false, allowOpenPage = false, webSearch, onDiagnostic, localHints = [], onHostedProgress }: GuideRequestOptions = {}) {
+  { useExperience = false, allowOpenPage = false, webSearch, onDiagnostic, localHints = [], onHostedProgress, onHostedRequestId }: GuideRequestOptions = {}) {
   const started = performance.now();
   let headersMs: number | undefined;
   function report(result: RequestResult, routeChoice?: RequestDiagnostic['routeChoice']) {
@@ -89,7 +90,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig | 'hos
   let webSources: VerifiedDestination[] | undefined;
   try {
     if (model === 'hosted') {
-      value = await chooseHosted(input, requestSignal, { useExperience, allowOpenPage, onProgress: onHostedProgress });
+      value = await chooseHosted(input, requestSignal, { useExperience, allowOpenPage, onProgress: onHostedProgress, onRequestId: onHostedRequestId });
     } else {
       // 页面脚本只提供观察。模型密钥和网络请求都留在扩展后台。
       const decide = createModelGuide(model, async (url, init) => {

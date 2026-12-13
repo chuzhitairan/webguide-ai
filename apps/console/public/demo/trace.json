@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "source": "browser-fixture",
+  "date": "2026-12-14",
+  "mode": "hosted",
+  "spans": [
+    {
+      "stage": "observe",
+      "outcome": "ok",
+      "atMs": 36,
+      "durationMs": 16,
+      "count": 4,
+      "headersMs": null
+    },
+    {
+      "stage": "cache",
+      "outcome": "miss",
+      "atMs": 55,
+      "durationMs": 1,
+      "count": 0,
+      "headersMs": null
+    },
+    {
+      "stage": "cache",
+      "outcome": "hit",
+      "atMs": 56,
+      "durationMs": 0,
+      "count": null,
+      "headersMs": null
+    },
+    {
+      "stage": "cache",
+      "outcome": "hit",
+      "atMs": 56,
+      "durationMs": 0,
+      "count": null,
+      "headersMs": null
+    },
+    {
+      "stage": "cache",
+      "outcome": "hit",
+      "atMs": 56,
+      "durationMs": 0,
+      "count": null,
+      "headersMs": null
+    },
+    {
+      "stage": "experience",
+      "outcome": "miss",
+      "atMs": 52,
+      "durationMs": 5,
+      "count": 0,
+      "headersMs": null
+    },
+    {
+      "stage": "fallback",
+      "outcome": "ok",
+      "atMs": 68,
+      "durationMs": 0,
+      "count": null,
+      "headersMs": null
+    },
+    {
+      "stage": "model",
+      "outcome": "ok",
+      "atMs": 58,
+      "durationMs": 11,
+      "count": null,
+      "headersMs": null
+    },
+    {
+      "stage": "verify",
+      "outcome": "ok",
+      "atMs": 69,
+      "durationMs": 25,
+      "count": 1,
+      "headersMs": null
+    },
+    {
+      "stage": "result",
+      "outcome": "complete",
+      "atMs": 94,
+      "durationMs": 0,
+      "count": null,
+      "headersMs": null
+    }
+  ]
+}

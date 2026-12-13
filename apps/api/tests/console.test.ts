@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { consoleApi, isPublicDirectory } from '@webguide/shared/console';
 import type { ConsoleRole } from '@webguide/shared/console';
 import { hostedAuthPath, hostedGuidePath, hostedOrigin } from '@webguide/shared/hosted';
+import { traceAuthPath, traceBatchPath } from '@webguide/shared/navigation-trace';
+import type { TraceBatch } from '@webguide/shared/navigation-trace';
 import { createApp } from '../src/app.js';
 import { createGovernedCatalog } from '../src/governance/catalog.js';
 import { migrateGovernanceDatabase, openGovernanceDatabase, rows } from '../src/governance/database.js';
@@ -170,5 +172,46 @@ describe.skipIf(!databaseUrl || !redisUrl)('Web 控制台集成', () => {
     await expect(gateway({ ...input, requestId: randomUUID() })).resolves.toMatchObject({ kind: 'blocked' });
     await expect(gateway({ ...input, requestId: randomUUID() })).rejects.toMatchObject({ code: 'upstream' });
     expect(fetchModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('诊断授权单独兑换，迟到批次及重复送达只入库一次，各账号只能看本人的记录', async () => {
+    const user = await login('user');
+    const reviewer = await login('maintainer');
+    github = authorized.user;
+    const ip = '192.0.2.' + ++client;
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const begin = await app.inject({ method: 'POST', url: traceAuthPath + '/begin', payload: { challenge }, remoteAddress: ip });
+    const { loginId, authorizeUrl } = begin.json();
+    const authorize = new URL(authorizeUrl);
+    const opened = await app.inject({ url: authorize.pathname + authorize.search, remoteAddress: ip });
+    const state = new URL(opened.headers.location!).searchParams.get('state');
+    const callback = await app.inject({ url: `${hostedAuthPath}/callback?state=${state}&code=fixture-code`, remoteAddress: ip,
+      headers: { cookie: String(opened.headers['set-cookie']).split(';')[0] } });
+    expect(callback.statusCode, callback.body).toBe(200);
+    const exchange = () => app.inject({ method: 'POST', url: traceAuthPath + '/exchange', payload: { loginId, verifier }, remoteAddress: ip });
+    const issued = await exchange();
+    expect(issued.statusCode, issued.body).toBe(200);
+    expect((await exchange()).statusCode).toBe(410);
+    const authorization = 'Bearer ' + issued.json().accessToken;
+    expect((await app.inject({ url: consoleApi + '/session', headers: { authorization } })).statusCode).toBe(401);
+
+    const requestId = randomUUID();
+    await database.execute(`INSERT INTO hosted_requests (id, github_id, node_count, read_count, redactions, created_at)
+      VALUES (?, ?, 3, 0, 0, ?)`, [requestId, String(authorized.user), Date.now()]);
+    const first = { sequence: 1, stage: 'model', outcome: 'ok', atMs: 0, durationMs: 8, requestId, count: null, headersMs: null } as const;
+    const last = { ...first, sequence: 2, stage: 'result', outcome: 'complete', requestId: null } as const;
+    const batch: TraceBatch = { version: 1, runId: randomUUID(), mode: 'hosted', events: [first, last] };
+    const ingest = (payload: object, headers = { authorization }) => app.inject({ method: 'POST', url: traceBatchPath, headers, payload });
+    expect((await ingest({ ...batch, goal: '不得上传的原文' })).statusCode).toBe(400);
+    expect((await ingest({ ...batch, events: [{ ...first, requestId: randomUUID() }] })).statusCode).toBe(409);
+    expect((await ingest(batch, { authorization: 'Bearer ' + token })).statusCode).toBe(401);
+    expect((await ingest({ ...batch, events: [last] })).statusCode).toBe(204);
+    expect((await ingest(batch)).statusCode).toBe(204);
+    const detail = await app.inject({ url: consoleApi + '/trace', query: { id: batch.runId }, headers: user });
+    expect(detail.json()).toMatchObject({ mode: 'hosted', events: [{ sequence: 1, stage: 'model' }, { sequence: 2, outcome: 'complete' }] });
+    expect(detail.json().events).toHaveLength(2);
+    expect((await app.inject({ url: consoleApi + '/trace', query: { id: batch.runId }, headers: reviewer })).statusCode).toBe(404);
+    expect((await app.inject({ url: consoleApi + '/traces', headers: reviewer })).json()).toEqual([]);
   });
 });

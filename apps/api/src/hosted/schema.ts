@@ -1,10 +1,5 @@
-export const hostedSchema = [
-  `CREATE TABLE IF NOT EXISTS hosted_accounts (
-    github_id BIGINT UNSIGNED PRIMARY KEY,
-    role ENUM('user', 'maintainer', 'admin') NOT NULL DEFAULT 'user',
-    created_at BIGINT UNSIGNED NOT NULL
-  ) ENGINE=InnoDB`,
-  `CREATE TABLE IF NOT EXISTS hosted_signins (
+function extensionSignins(table: 'hosted_signins' | 'trace_signins') {
+  return `CREATE TABLE IF NOT EXISTS ${table} (
     id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     challenge CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     oauth_state CHAR(64) CHARACTER SET ascii COLLATE ascii_bin UNIQUE,
@@ -13,14 +8,29 @@ export const hostedSchema = [
     github_id BIGINT UNSIGNED,
     expires_at BIGINT UNSIGNED NOT NULL,
     INDEX expiring_signins (expires_at)
-  ) ENGINE=InnoDB`,
-  `CREATE TABLE IF NOT EXISTS hosted_sessions (
+  ) ENGINE=InnoDB`;
+}
+
+function extensionSessions(table: 'hosted_sessions' | 'trace_sessions') {
+  return `CREATE TABLE IF NOT EXISTS ${table} (
     id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     github_id BIGINT UNSIGNED NOT NULL,
     expires_at BIGINT UNSIGNED NOT NULL,
     INDEX expiring_sessions (expires_at),
     FOREIGN KEY (github_id) REFERENCES hosted_accounts(github_id)
+  ) ENGINE=InnoDB`;
+}
+
+export const traceIdentitySchema = [extensionSignins('trace_signins'), extensionSessions('trace_sessions')];
+
+export const hostedSchema = [
+  `CREATE TABLE IF NOT EXISTS hosted_accounts (
+    github_id BIGINT UNSIGNED PRIMARY KEY,
+    role ENUM('user', 'maintainer', 'admin') NOT NULL DEFAULT 'user',
+    created_at BIGINT UNSIGNED NOT NULL
   ) ENGINE=InnoDB`,
+  extensionSignins('hosted_signins'),
+  extensionSessions('hosted_sessions'),
   `CREATE TABLE IF NOT EXISTS hosted_requests (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     github_id BIGINT UNSIGNED NOT NULL,

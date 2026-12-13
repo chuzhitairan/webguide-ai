@@ -15,6 +15,7 @@ import type { EntranceRecall, ExperienceRecall, InteractionFinish, InteractionRe
   PageDecision, PageProof, PageVerification, PageVerificationRequest } from './page-messages.js';
 import type { InteractionExperience, NavigationClick, NavigationRecallStep } from './interaction-experience.js';
 import { createSessionRecall } from './session-recall.js';
+import type { RecordTrace } from './trace-recorder.js';
 import type { GuideDocument } from './navigation-trace.js';
 import type { RecalledArrivalHint } from './arrival-experience.js';
 import { canRetainProof, conflictingPointTargets, pendingPageRequirements, planCompletion, pointScopeIds, remapArrivalConfirmation,
@@ -50,6 +51,7 @@ export interface GuidePage {
 export type SharedExperienceOutcome = 'matched' | 'mismatch';
 
 export interface SessionOptions {
+  trace?: RecordTrace;
   choose: ChooseGuide;
   useNativeSearch?: boolean;
   resumed?: boolean;
@@ -182,6 +184,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const arrived = navigationTrace.lastArrival();
     const learnInteraction = canLearn && interactionExperience && requirements.every(item =>
       item.source === 'page' || item.source === 'disclosure' || (arrived && item.source === 'arrival'));
+    const verifyStarted = performance.now();
     const verification = await view.verify({ proofs: [...proofs.values()],
       ...(reveal && plan.entrance ? { reveal: true } : {}),
       ...(plan.kind === 'complete' ? { finish: { text: plan.text,
@@ -190,6 +193,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         ...(learnInteraction ? { learnInteraction: arrived && proofs.size === requirements.length && !arrivalConfirmation ? 'completion' : true } : {}),
       } } : {}),
     });
+    options.trace?.('verify', current() ? verification ? 'ok' : 'rejected' : 'cancelled',
+      { durationMs: performance.now() - verifyStarted, count: proofs.size });
     if (!verification || !current()) return false;
     if (plan.kind === 'complete') {
       completed = true;
@@ -276,19 +281,30 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     if (!shown && !wasWaitingForPage) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
     try {
+      const observeStarted = performance.now();
       const retained = [...new Set([...retainedProofs.values()].flatMap(proof => proof.checks.map(check => check.id)))];
       let snapshot = retained.length || !useBaseline || interactionExperience
         ? await targetPage.snapshot(reason === 'user', goal, retained, useBaseline ? undefined : false,
           interactionExperience && !answer ? true : undefined)
         : await targetPage.snapshot(reason === 'user', goal);
       if (!current()) return;
+      options.trace?.('observe', snapshot.nodes.length ? 'ok' : 'empty',
+        { durationMs: performance.now() - observeStarted, count: snapshot.nodes.length });
       navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
-      const observations = createRoundEvidence(snapshot.nodes, queries => targetPage.read(queries), signal);
+      const observations = createRoundEvidence(snapshot.nodes, async queries => {
+        const startedAt = performance.now();
+        const result = await targetPage.read(queries);
+        options.trace?.('read', result.some(read => read.nodes.length) ? 'ok' : 'empty',
+          { durationMs: performance.now() - startedAt, count: queries.length });
+        return result;
+      }, signal);
       const { nodes: evidence, reads, addReads, newQueries } = observations;
       if (definition && !answer && !arrivalConfirmation && targetPage.finishDefinition
         && (requirements.length === 0 || requirements.length === 1 && requirements[0].source === 'arrival')) {
+        const startedAt = performance.now();
         const finished = await targetPage.finishDefinition(definition);
         if (!current()) return;
+        options.trace?.('verify', finished ? 'ok' : 'rejected', { durationMs: performance.now() - startedAt });
         if (finished) {
           completed = true;
           options.report({ kind: 'complete', text: finished });
@@ -319,10 +335,16 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         halt('paused', '本次引导已用完调用额度。可以继续尝试。');
         return;
       }
+      const recallStarted = performance.now();
       const recall = await experienceRecall.collect({ page: targetPage, observation: snapshot, reason, current,
         usedModel: Boolean(budget.used), hasAnswer: Boolean(answer), hasRequirements: Boolean(requirements.length),
         shown: Boolean(shown), recentClick });
       if (!current() || recall.outcome?.kind === 'cancelled') return;
+      if (options.entranceExperience || options.interactionExperience || options.headingExperience) {
+        const count = recall.reads.length + (recall.hints?.length ?? 0);
+        options.trace?.('experience', recall.outcome?.kind === 'waiting' ? 'wait' : recall.outcome || count ? 'hit' : 'miss',
+          { durationMs: performance.now() - recallStarted, count });
+      }
       if (recall.outcome?.kind === 'highlight') {
         shown = recall.outcome.step;
         options.report({ kind: 'guiding', text: shown.instruction });

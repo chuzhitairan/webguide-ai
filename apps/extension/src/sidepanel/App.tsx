@@ -10,6 +10,7 @@ import { sharingPreferenceKeys, sharingPreference } from '../guide/sharing-prefe
 import { QuickGuide } from './QuickGuide.js';
 import { SharingSettings } from './SharingSettings.js';
 import { HostedLogin } from './HostedLogin.js';
+import { TraceSettings } from './TraceSettings.js';
 
 export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
@@ -386,5 +387,6 @@ export function App({ dock = false }: { dock?: boolean }) {
         : <button className="primary" type="button" onClick={() => { setGoal(''); setEditing(true); setHasSavedKey(Boolean(modelKey)); }}>新任务</button>}
     </div>}
     {sharing !== null && <SharingSettings enabled={sharing} onChange={setSharing} />}
+    {showForm && <TraceSettings />}
   </main>;
 }
