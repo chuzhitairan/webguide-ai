@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { chooseGuide, GuideResponseTimeout } from '../model-client.js';
 import { GuideInterrupted } from '../diagnostics.js';
 import { prepareSearchSources } from '../search-sources.js';
-import type { GuideRequest } from '../../../../api/src/guide-protocol.js';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
 const input: GuideRequest = {
   goal: '找到设置', page: { site: 'example.test', title: '练习页', nodes: [], truncated: false },

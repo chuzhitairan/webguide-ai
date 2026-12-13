@@ -1,4 +1,4 @@
-import type { Evidence } from '../../../api/src/guide-protocol.js';
+import type { Evidence } from '@webguide/shared/guide-protocol';
 import { isVisibleTarget } from './locator.js';
 import type { PanelForControl } from './panel-disclosure.js';
 

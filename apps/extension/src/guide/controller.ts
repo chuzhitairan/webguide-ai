@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import type { ModelConfig } from '../../../api/src/guide.js';
+import type { ModelConfig } from '@webguide/model-client/guide';
 import { bindGuide, readActiveBinding } from './browser-link.js';
 import { goalDraftKey, initialGuideView, modelSessionKey, modelSettingsKey } from './control-messages.js';
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';

@@ -1,5 +1,5 @@
 import { expect, mockModel, test } from './fixtures.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
 test('按列表编号补看，扩展核对并高亮同一条目的链接', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/requests';

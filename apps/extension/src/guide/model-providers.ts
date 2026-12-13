@@ -1,6 +1,6 @@
-import { modelEndpoint, parseModelAddress } from '../../../api/src/model-endpoint.js';
-import { configureModel } from '../../../api/src/model-transport.js';
-import type { ModelConfig } from '../../../api/src/model-transport.js';
+import { modelEndpoint, parseModelAddress } from '@webguide/model-client/model-endpoint';
+import { configureModel } from '@webguide/model-client/model-transport';
+import type { ModelConfig } from '@webguide/model-client/model-transport';
 
 export const modelProviders = {
   deepseek: { label: 'DeepSeek 官方', address: 'https://api.deepseek.com', name: 'deepseek-flash' },

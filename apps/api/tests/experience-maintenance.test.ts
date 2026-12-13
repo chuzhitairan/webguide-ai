@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
-import { arrivalHintPath } from '../src/arrival-hint.js';
+import { arrivalHintPath } from '@webguide/shared/arrival-hint';
 import { createApp } from '../src/app.js';
 import { openExperienceEvidenceStore } from '../src/experience-evidence-store.js';
-import { sharedLookupLifetimeMs, sharedLookupLimit, sharedLookupPath } from '../src/shared-lookup.js';
+import { sharedLookupLifetimeMs, sharedLookupLimit, sharedLookupPath } from '@webguide/shared/shared-lookup';
 import { openSharedLookupStore } from '../src/shared-lookup-store.js';
 
 it('停用的经验从新旧目录移除，重复贡献或过期清理都不会撤销停用', async () => {

@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { isExperienceKey, parseArrivalEvidence, parseArrivalHint } from './arrival-hint.js';
-import type { ArrivalEvidence } from './arrival-hint.js';
+import { isExperienceKey, parseArrivalEvidence, parseArrivalHint } from '@webguide/shared/arrival-hint';
+import type { ArrivalEvidence } from '@webguide/shared/arrival-hint';
 import { ensureExperiencePauseColumn, writeExperienceTransaction } from './experience-database.js';
-import type { ExperienceEvidence } from './experience-evidence.js';
-import { sharedLookupLifetimeMs, sharedLookupLimit } from './shared-lookup.js';
+import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
+import { sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import type { TrialRecord, TrialSnapshot } from './trial-record.js';
 
 type ExperienceOutcome = 'used' | 'matched' | 'mismatch';

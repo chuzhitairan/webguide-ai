@@ -4,6 +4,7 @@
   "include": [
     "vitest.config.ts",
     "apps/api/**/*.ts",
+    "packages/*/tests/**/*.ts",
     "tests/e2e/**/*.ts",
     "playwright.config.ts"
   ]

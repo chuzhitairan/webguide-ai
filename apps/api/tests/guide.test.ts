@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { loadExperienceCatalog } from '../src/experience.js';
-import { createModelGuide } from '../src/guide.js';
+import { createModelGuide } from '@webguide/model-client/guide';
 
 const origin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const token = 'test-client-token-for-guide-api';

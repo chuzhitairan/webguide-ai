@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import { arrivalHintPath, arrivalHintUrl } from '../../apps/api/src/arrival-hint.js';
+import { arrivalHintPath, arrivalHintUrl } from '@webguide/shared/arrival-hint';
 import { createApp } from '../../apps/api/src/app.js';
-import { experienceEvidenceUrl } from '../../apps/api/src/experience-evidence.js';
-import type { ExperienceHint } from '../../apps/api/src/experience-catalog.js';
+import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
+import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import { openExperienceEvidenceStore } from '../../apps/api/src/experience-evidence-store.js';
 import { interactionKeys } from '../../apps/extension/src/guide/interaction-experience.js';
 import { expect, mockModel, test } from './fixtures.js';

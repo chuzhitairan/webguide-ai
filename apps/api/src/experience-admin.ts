@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { isExperienceKey } from './arrival-hint.js';
+import { isExperienceKey } from '@webguide/shared/arrival-hint';
 import { openExperienceEvidenceStore } from './experience-evidence-store.js';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
-import { isExperienceSite, sharedLookupLifetimeMs } from './shared-lookup.js';
-import type { SharedExperience } from './shared-lookup.js';
+import { isExperienceSite, sharedLookupLifetimeMs } from '@webguide/shared/shared-lookup';
+import type { SharedExperience } from '@webguide/shared/shared-lookup';
 import { openSharedLookupStore } from './shared-lookup-store.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 

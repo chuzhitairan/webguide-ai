@@ -1,7 +1,6 @@
 import type { GuideStatus } from './session.js';
 import type { ModelSettings } from './model-providers.js';
 
-export { defaultSettings } from './model-providers.js';
 export type { ModelSettings } from './model-providers.js';
 
 export const controlMessage = 'webguide-control';

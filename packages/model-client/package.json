@@ -1,0 +1,14 @@
+{
+  "name": "@webguide/model-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./guide": "./dist/guide.js",
+    "./model-endpoint": "./dist/model-endpoint.js",
+    "./model-transport": "./dist/model-transport.js"
+  },
+  "dependencies": {
+    "@webguide/shared": "0.0.0"
+  }
+}

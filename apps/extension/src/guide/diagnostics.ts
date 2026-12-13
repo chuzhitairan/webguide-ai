@@ -1,4 +1,5 @@
-import type { DecisionRejection, ModelFailure } from '../../../api/src/guide.js';
+import type { ModelFailure } from '@webguide/model-client/guide';
+import type { DecisionRejection } from '@webguide/shared/decision';
 
 export type Interruption = 'page-action' | 'page-route' | 'navigation' | 'tab-switch' | 'page-hidden' | 'tab-closed'
   | 'connection-lost' | 'target-lost' | 'new-round' | 'user-pause' | 'user-stop' | 'task-replaced' | 'window-closed' | 'task-complete';

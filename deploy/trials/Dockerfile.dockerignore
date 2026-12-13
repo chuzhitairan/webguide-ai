@@ -10,3 +10,15 @@
 !apps/api/src/**
 !apps/extension/
 !apps/extension/package.json
+!packages/
+!packages/shared/
+!packages/shared/package.json
+!packages/shared/tsconfig.json
+!packages/shared/experience-catalog.json
+!packages/shared/src/
+!packages/shared/src/**
+!packages/model-client/
+!packages/model-client/package.json
+!packages/model-client/tsconfig.json
+!packages/model-client/src/
+!packages/model-client/src/**

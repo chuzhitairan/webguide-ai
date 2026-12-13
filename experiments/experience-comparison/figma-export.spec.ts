@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import { readGuideConfig } from '../../apps/api/src/config.js';
 import { experienceForSite, loadExperienceCatalog } from '../../apps/api/src/experience.js';
-import { createModelGuide, ModelRequestError, validateDecision } from '../../apps/api/src/guide.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import { createModelGuide, ModelRequestError } from '@webguide/model-client/guide';
+import { validateDecision } from '@webguide/shared/decision';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import { expect, mockModel, test } from '../../tests/e2e/fixtures.js';
 
 const address = 'https://www.figma.com/design/webguide-pilot/experience-comparison';

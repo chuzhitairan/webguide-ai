@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
 import { createApp } from '../../apps/api/src/app.js';
-import { experienceEvidenceUrl } from '../../apps/api/src/experience-evidence.js';
-import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '../../apps/api/src/shared-lookup.js';
-import type { SharedNavigation } from '../../apps/api/src/shared-lookup.js';
+import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
+import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '@webguide/shared/shared-lookup';
+import type { SharedNavigation } from '@webguide/shared/shared-lookup';
 import { openSharedLookupStore } from '../../apps/api/src/shared-lookup-store.js';
 import { openExperienceEvidenceStore } from '../../apps/api/src/experience-evidence-store.js';
 import { expect, mockModel, test } from './fixtures.js';

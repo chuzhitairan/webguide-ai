@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { browser } from 'wxt/browser';
-import { controlMessage, defaultSettings, goalDraftKey, guideUpdate, initialGuideView, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
+import { controlMessage, goalDraftKey, guideUpdate, initialGuideView, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
-import { modelProviderGroups, modelProviders, modelSearchNote, restoreModelSettings } from '../guide/model-providers.js';
+import { defaultSettings, modelProviderGroups, modelProviders, modelSearchNote, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
 import { sharingPreferenceKeys, sharingPreference } from '../guide/sharing-preferences.js';
 import { QuickGuide } from './QuickGuide.js';

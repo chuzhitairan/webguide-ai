@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures.js';
 import { modelProviders } from '../../apps/extension/src/guide/model-providers.js';
-import { configureModel } from '../../apps/api/src/guide.js';
+import { configureModel } from '@webguide/model-client/guide';
 
 const siteUrl = 'https://workspace.example/model-test';
 const goal = '找到布局设置入口';

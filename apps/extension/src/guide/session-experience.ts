@@ -1,5 +1,5 @@
-import { isSharedInteraction, isSharedNavigation } from '../../../api/src/shared-lookup.js';
-import type { SharedExperience } from '../../../api/src/shared-lookup.js';
+import { isSharedInteraction, isSharedNavigation } from '@webguide/shared/shared-lookup';
+import type { SharedExperience } from '@webguide/shared/shared-lookup';
 import { arrivalEvidence, recallArrivalHint } from './arrival-experience.js';
 import { shareEvidence } from './experience-evidence-client.js';
 import { sharedNavigationHop } from './interaction-experience.js';

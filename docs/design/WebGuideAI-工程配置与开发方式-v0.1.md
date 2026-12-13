@@ -38,7 +38,10 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 软件工程课程设计/
 ├─ apps/
 │  ├─ extension/                 WXT、侧栏、元素检查、页面观察、高亮
-│  └─ api/                       共享协议、模型适配和 Fastify 服务
+│  └─ api/                       Fastify 路由、SQLite 和经验治理命令
+├─ packages/
+│  ├─ shared/                    引导与经验契约、校验器、内置经验目录
+│  └─ model-client/              模型请求、提示词和服务商适配
 ├─ tests/e2e/                    在独立 Chromium 中执行浏览器回归
 ├─ deploy/trials/                组内服务器的容器配置和部署步骤
 ├─ scripts/                      扩展构建产物检查
@@ -48,7 +51,7 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 └─ package.json / package-lock.json / 配置文件
 ```
 
-扩展和服务可分别构建。扩展复用 `apps/api/src/` 中的模型适配和消息格式来直连模型。Fastify 的路由、SQLite 和监听端口在服务端运行。
+扩展和服务都通过包的公开入口使用模型客户端和共享契约。模型客户端依赖共享契约，两个包都无需依赖任一应用。根目录的开发和检查命令会先构建共享包。单独检查包时可运行 `npm run build:packages`。
 
 ### 顺着一次任务读源码
 
@@ -58,7 +61,7 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 | --- | --- | --- |
 | 1. 开始任务 | [App.tsx](../../apps/extension/src/sidepanel/App.tsx) · [controller.ts](../../apps/extension/src/guide/controller.ts) | 卡片收集目标和模型设置，后台保存这一窗口的引导状态。 |
 | 2. 观察网页 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [snapshot.ts](../../apps/extension/src/page/snapshot.ts) · [page-semantics.ts](../../apps/extension/src/page/page-semantics.ts) | 页面脚本读取控件和所属区域，为本轮可引用的候选分配编号。 |
-| 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-client.ts](../../apps/extension/src/guide/model-client.ts) · [guide-protocol.ts](../../apps/api/src/guide-protocol.ts) | 会话决定何时请求模型、补看或收尾。协议定义模型和扩展可以互相发送什么。 |
+| 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-client.ts](../../apps/extension/src/guide/model-client.ts) · [guide-protocol.ts](../../packages/shared/src/guide-protocol.ts) | 会话决定何时请求模型、补看或收尾。协议定义模型和扩展可以互相发送什么。 |
 | 4. 显示和核对 | [completion.ts](../../apps/extension/src/guide/completion.ts) · [completion-proof.ts](../../apps/extension/src/page/completion-proof.ts) · [renderer.ts](../../apps/extension/src/page/renderer.ts) | 会话检查缺哪些证明，以及是否还要请用户确认。网页复查真实位置、到达或设置状态后再显示结果。 |
 | 5. 保存与复用 | [session-experience.ts](../../apps/extension/src/guide/session-experience.ts) · [experience-routes.ts](../../apps/api/src/experience-routes.ts) · [experience-evidence-store.ts](../../apps/api/src/experience-evidence-store.ts) | 扩展的经验模块读取、贡献条目和提交核验结果。服务器按站点分发目录，对同一轮引导的核验结果去重。 |
 
@@ -102,7 +105,7 @@ CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run c
 
 开发版在「模型服务」选择预设后只需填写对应的 API 密钥。新安装默认选 DeepSeek 官方，之前保存的模型设置会沿用。「模型设置」里可以更换模型名称，切到「自定义接口」也可以填写 API 地址。扩展后台用 HTTPS 直连该服务。地址和模型保存在本地，密钥只保留在当前浏览器会话内，切换服务时需要填写新服务的密钥。[安装与使用](../../README.md#安装与使用)
 
-服务的默认地址、模型和推理档位从 [model-providers.ts](../../apps/extension/src/guide/model-providers.ts) 读取。请求层和设置页共用 [model-endpoint.ts](../../apps/api/src/model-endpoint.ts) 里的接口识别规则。密钥被服务拒绝时，可以修改设置后继续原任务。地址或模型名称仍需修正时，任务继续保持暂停。
+服务的默认地址、模型和推理档位从 [model-providers.ts](../../apps/extension/src/guide/model-providers.ts) 读取。请求层和设置页共用 [model-endpoint.ts](../../packages/model-client/src/model-endpoint.ts) 里的接口识别规则。密钥被服务拒绝时，可以修改设置后继续原任务。地址或模型名称仍需修正时，任务继续保持暂停。
 
 2026-11-25 用隔离 Chromium 和真实同济模型验证。测试浏览器预先授予相应模型域名的访问权限，加载生产构建后，从合成练习页的目标出发，直连模型并高亮正确入口。侧栏报告已完成，浏览器仅向同济模型地址发出引导请求。
 

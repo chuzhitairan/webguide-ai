@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import type { SharedInteraction } from '../../../../api/src/shared-lookup.js';
+import type { SharedInteraction } from '@webguide/shared/shared-lookup';
 import { shareEvidence } from '../experience-evidence-client.js';
 import { loadSessionExperience } from '../session-experience.js';
 import { sharedExperienceFor } from '../shared-lookups.js';

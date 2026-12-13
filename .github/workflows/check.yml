@@ -18,6 +18,30 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+  api-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t webguide-api:check -f deploy/trials/Dockerfile .
+      - name: Check the server image and workspace imports
+        run: |
+          docker run --rm -i --network none webguide-api:check node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import { createApp } from './apps/api/dist/app.js';
+          import { loadExperienceCatalog } from './apps/api/dist/experience.js';
+
+          // 用最终镜像内的 Node 解析 workspace 链接，并读取随镜像发布的目录。
+          assert.ok(loadExperienceCatalog().entries.length);
+          const app = createApp();
+          try {
+            const response = await app.inject('/health');
+            assert.equal(response.statusCode, 200);
+            assert.deepEqual(response.json(), { status: 'ok' });
+          } finally {
+            await app.close();
+          }
+          JS
+
   browser:
     runs-on: ubuntu-latest
     container:

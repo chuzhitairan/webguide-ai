@@ -1,4 +1,4 @@
-import type { Evidence } from '../../../api/src/guide-protocol.js';
+import type { Evidence } from '@webguide/shared/guide-protocol';
 
 type TextIdentity = Pick<Evidence, 'role' | 'label'>;
 type Measurement = TextIdentity & { beforeActionPx?: number };

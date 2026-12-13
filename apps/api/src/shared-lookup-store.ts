@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureExperiencePauseColumn, writeExperienceTransaction } from './experience-database.js';
-import { isSharedNavigation, parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from './shared-lookup.js';
-import type { SharedExperienceInput, SharedExperience } from './shared-lookup.js';
+import { isSharedNavigation, parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
+import type { SharedExperienceInput, SharedExperience } from '@webguide/shared/shared-lookup';
 
 type CatalogRow = { id: unknown; payload: unknown; updated_at: unknown; paused_reason?: unknown };
 

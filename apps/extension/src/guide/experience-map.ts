@@ -1,6 +1,6 @@
-import type { ExperienceHint } from '../../../api/src/experience-catalog.js';
-import { isLookupQuery } from '../../../api/src/guide-protocol.js';
-import type { LookupSuggestion } from '../../../api/src/guide-protocol.js';
+import type { ExperienceHint } from '@webguide/shared/experience-catalog';
+import { isLookupQuery } from '@webguide/shared/guide-protocol';
+import type { LookupSuggestion } from '@webguide/shared/guide-protocol';
 import type { InteractionRecord } from './interaction-experience.js';
 
 export type SizeDirection = 'increased' | 'decreased';

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as config from '../src/config.js';
-import * as guide from '../src/guide.js';
-import { isGuideRequest } from '../src/guide-protocol.js';
-import type { GuideRequest } from '../src/guide-protocol.js';
+import { configureModel, createModelGuide } from '@webguide/model-client/guide';
+import { checkDecision, validateDecision } from '@webguide/shared/decision';
+import { isGuideRequest } from '@webguide/shared/guide-protocol';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
 describe('模型服务配置', () => {
   it.each([
@@ -11,7 +12,7 @@ describe('模型服务配置', () => {
     ['https://generativelanguage.googleapis.com/v1/interactions', 'gemini-4-hydrogen'],
     ['https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', 'qwen-plus'],
   ])('保留原生模型的请求端点 %s', (url, model) => {
-    expect(guide.configureModel(url, model, 'test-key').url).toBe(url);
+    expect(configureModel(url, model, 'test-key').url).toBe(url);
   });
 
   it('按既有变量构造固定的 HTTPS 请求端点', () => {
@@ -64,7 +65,7 @@ describe('模型请求', () => {
       ] }] }] }],
   ])('通过 %s 取出服务返回的结构化搜索来源', async (address, model, searchBody, reply) => {
     const onSources = vi.fn();
-    const send = guide.createModelGuide(guide.configureModel(address, model, 'test-only'), async (_url, init) => {
+    const send = createModelGuide(configureModel(address, model, 'test-only'), async (_url, init) => {
       expect(JSON.parse(String(init?.body))).toMatchObject({ model, ...searchBody });
       return Response.json(reply);
     }, onSources);
@@ -91,7 +92,7 @@ describe('模型请求', () => {
       ] }],
     };
     const payloads: { clickLabelMatches?: number[]; reads: unknown[] }[] = [];
-    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+    const decide = createModelGuide({ url: 'https://model.example/v1/chat/completions',
       name: 'practice-model', key: 'test-only-model-key' }, async (_url, init) => {
       const { messages } = JSON.parse(String(init?.body));
       payloads.push(JSON.parse(messages[2].content));
@@ -122,7 +123,7 @@ describe('模型请求', () => {
     expect(isGuideRequest({ ...request, reads: [{ ...read, entrance: { ...read.entrance, scopeId: 99 } }] })).toBe(false);
     expect(isGuideRequest({ ...request, reads: [{ ...read, query: { type: 'search', query: 'Export' } }] })).toBe(false);
 
-    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+    const decide = createModelGuide({ url: 'https://model.example/v1/chat/completions',
       name: 'practice-model', key: 'test-only-model-key' }, async (_url, init) => {
       const { messages } = JSON.parse(String(init?.body));
       expect(JSON.parse(messages[2].content).reads[0]).toMatchObject({
@@ -150,12 +151,12 @@ describe('模型请求', () => {
       }],
     };
     const point = { kind: 'point', targetId: 1, scopeId: 2, requirements: [{ start: null, result: '找到 Export 入口', source: 'point' }] };
-    expect(guide.validateDecision(point, request)).toMatchObject({ kind: 'highlight', targetId: 1, needsNewEvidence: true,
+    expect(validateDecision(point, request)).toMatchObject({ kind: 'highlight', targetId: 1, needsNewEvidence: true,
       instruction: expect.stringContaining(term), proofs: [] });
     const read = request.reads[0];
     const withOption = { ...request, reads: [{ ...read, nodes: [...read.nodes,
       { id: 6, role: 'option', label: term, viewport: true, available: true, region: 2 }] }] };
-    expect(guide.validateDecision(point, withOption)?.proofs?.[0]).toMatchObject({ targetId: 1 });
+    expect(validateDecision(point, withOption)?.proofs?.[0]).toMatchObject({ targetId: 1 });
   });
 
   it('并列提供路线和目标控件编号，只在当前状态任务下接受路线', async () => {
@@ -174,20 +175,20 @@ describe('模型请求', () => {
     expect(isGuideRequest({ ...request, reads: [{ ...read, query: { type: 'inspect', id: 9 } }] })).toBe(false);
     const reply = { kind: 'highlight', targetId: 8, routeId: 1, instruction: '勾选紧凑视图。',
       requirements: [{ start: null, source: 'page', result: '紧凑视图已生效' }] };
-    expect(guide.validateDecision(reply, request)).toMatchObject({ routeId: 1 });
-    expect(guide.validateDecision({ ...reply, routeId: 2 }, request)).not.toHaveProperty('routeId');
-    expect(guide.validateDecision({ ...reply, targetId: 9 }, request)).not.toHaveProperty('routeId');
-    expect(guide.validateDecision({ ...reply, requirements: [{ start: null, source: 'point', result: '找到紧凑视图' }] },
+    expect(validateDecision(reply, request)).toMatchObject({ routeId: 1 });
+    expect(validateDecision({ ...reply, routeId: 2 }, request)).not.toHaveProperty('routeId');
+    expect(validateDecision({ ...reply, targetId: 9 }, request)).not.toHaveProperty('routeId');
+    expect(validateDecision({ ...reply, requirements: [{ start: null, source: 'point', result: '找到紧凑视图' }] },
       request)).not.toHaveProperty('routeId');
-    expect(guide.validateDecision(reply, { ...request, goal: '切到支持 RTL 的紧凑视图' })).not.toHaveProperty('routeId');
+    expect(validateDecision(reply, { ...request, goal: '切到支持 RTL 的紧凑视图' })).not.toHaveProperty('routeId');
     const incomplete = { ...reply, requirements: undefined };
-    expect(guide.checkDecision(incomplete, request)).toEqual({ reason: 'missing-requirements' });
-    const finish = guide.checkDecision(incomplete, { ...request, finishOnly: true });
+    expect(checkDecision(incomplete, request)).toEqual({ reason: 'missing-requirements' });
+    const finish = checkDecision(incomplete, { ...request, finishOnly: true });
     expect(finish).toMatchObject({ kind: 'highlight', targetId: 8 });
     expect(finish).not.toHaveProperty('routeId');
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
       Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
-    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+    const decide = createModelGuide({ url: 'https://model.example/v1/chat/completions',
       name: 'practice-model', key: 'test-only-model-key' }, fetch);
     await decide(request, new AbortController().signal);
     const { messages } = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
@@ -207,7 +208,7 @@ describe('模型请求', () => {
       { id: 2, role: 'link', label: '松林步道', available: true, viewport: false, region: 1 },
       { id: 3, role: 'link', label: '松林步道', available: true, viewport: false, region: 1 },
     ];
-    expect(guide.validateDecision({ kind: 'point', targetId: 1, requirements: [{ start: null, result: goal, source: 'point' }] }, {
+    expect(validateDecision({ kind: 'point', targetId: 1, requirements: [{ start: null, result: goal, source: 'point' }] }, {
       goal, page: { site: 'example.test', title: '推荐词条', nodes: [], truncated: true },
       reads: [{ query: { type: 'search', query: '松林步道' }, nodes: found, status: 'ok', truncated: false }],
       finishOnly: false, requirements: [],
@@ -226,11 +227,11 @@ describe('模型请求', () => {
       ] },
     };
     const requirements = [{ start: null, result: goal, source: 'point' }];
-    const point = guide.validateDecision({ kind: 'point', targetId: 8, requirements }, request);
+    const point = validateDecision({ kind: 'point', targetId: 8, requirements }, request);
     if (pointOnly) expect(point?.proofs?.[0]?.targetId).toBe(8);
     else {
       expect(point).toBeUndefined();
-      const step = guide.validateDecision({ kind: 'highlight', targetId: 8, instruction: '点击编辑入口。', requirements }, request);
+      const step = validateDecision({ kind: 'highlight', targetId: 8, instruction: '点击编辑入口。', requirements }, request);
       expect(step?.requirements?.[0]).toMatchObject({ source: 'arrival', quote: goal });
     }
   });
@@ -250,7 +251,7 @@ describe('模型请求', () => {
       WG_CLIENT_TOKEN: 'test-client-token-for-guide-api',
       WG_MODEL_REASONING_EFFORT: reasoningEffort,
     })!;
-    const decide = guide.createModelGuide(local.model, async (url, init) => {
+    const decide = createModelGuide(local.model, async (url, init) => {
       expect(url).toBe('https://model.example/v1/chat/completions');
       expect(init?.signal).toBe(controller.signal);
       expect(init?.method).toBe('POST');

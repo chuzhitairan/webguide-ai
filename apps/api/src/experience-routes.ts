@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { arrivalHintPath, isExperienceKey } from './arrival-hint.js';
-import { experienceEvidencePath, parseExperienceEvidence } from './experience-evidence.js';
+import { arrivalHintPath, isExperienceKey } from '@webguide/shared/arrival-hint';
+import { experienceEvidencePath, parseExperienceEvidence } from '@webguide/shared/experience-evidence';
 import {
   isExperienceSite, isLegacyPythonLookup, isSharedInteraction, isSharedNavigation, legacySharedLookupSite, parseSharedExperience, sharedInteractionCapability, sharedLookupLegacyVersion,
   sharedLookupPath, sharedLookupVersion,
-} from './shared-lookup.js';
+} from '@webguide/shared/shared-lookup';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';

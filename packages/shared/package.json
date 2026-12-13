@@ -1,0 +1,15 @@
+{
+  "name": "@webguide/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./arrival-hint": "./dist/arrival-hint.js",
+    "./decision": "./dist/decision.js",
+    "./experience-catalog": "./dist/experience-catalog.js",
+    "./experience-catalog.json": "./experience-catalog.json",
+    "./experience-evidence": "./dist/experience-evidence.js",
+    "./guide-protocol": "./dist/guide-protocol.js",
+    "./shared-lookup": "./dist/shared-lookup.js"
+  }
+}

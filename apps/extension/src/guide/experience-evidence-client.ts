@@ -1,6 +1,6 @@
-import { experienceEvidenceUrl } from '../../../api/src/experience-evidence.js';
-import type { ExperienceEvidence } from '../../../api/src/experience-evidence.js';
-import { isExperienceSite } from '../../../api/src/shared-lookup.js';
+import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
+import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
+import { isExperienceSite } from '@webguide/shared/shared-lookup';
 import { sharedExperienceEnabled } from './sharing-preferences.js';
 
 // 共享经验的核验结果可独立提交。网络失败时继续引导。

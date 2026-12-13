@@ -1,5 +1,6 @@
-import { configureModel } from './guide.js';
-import type { GuideService, ModelConfig } from './guide.js';
+import { configureModel } from '@webguide/model-client/guide';
+import type { ModelConfig } from '@webguide/model-client/guide';
+import type { GuideService } from './app.js';
 
 const extensionOrigin = /^chrome-extension:\/\/[a-p]{32}$/;
 

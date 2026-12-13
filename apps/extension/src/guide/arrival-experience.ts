@@ -1,6 +1,6 @@
-import { arrivalHintUrl, parseArrivalHint } from '../../../api/src/arrival-hint.js';
-import type { ArrivalEvidence } from '../../../api/src/arrival-hint.js';
-import type { ExperienceHint } from '../../../api/src/experience-catalog.js';
+import { arrivalHintUrl, parseArrivalHint } from '@webguide/shared/arrival-hint';
+import type { ArrivalEvidence } from '@webguide/shared/arrival-hint';
+import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import { mentionsSubject } from './experience-map.js';
 import { interactionKeys, interactionPageKey } from './interaction-experience.js';
 import type { NavigationClick } from './interaction-experience.js';
