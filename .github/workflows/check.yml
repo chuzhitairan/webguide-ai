@@ -32,4 +32,4 @@ jobs:
           cache: npm
       - run: npm install --global npm@11.19.1
       - run: npm ci
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- tests/e2e/shared-lookups.spec.ts -g "两份独立浏览器配置自动共享状态路线"

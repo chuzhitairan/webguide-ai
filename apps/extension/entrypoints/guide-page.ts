@@ -727,6 +727,7 @@ function connect(port: Port): () => void {
       if (!command.entries) {
         const steps = interactions.remaining();
         let { route, outcome } = nextInteraction(steps, false);
+        console.log('[wg-linux]', location.pathname, 'replay', steps.map(step => step.control.label), route?.target.evidence.label, outcome);
         if (outcome === 'missing') {
           // 已核对的上一步可能刚打开异步渲染的区域。短等一次，再判断是否失配。
           const source = observation;
@@ -748,6 +749,7 @@ function connect(port: Port): () => void {
           // 这一步的身份和状态已唯一匹配。先滚到它的位置，再核对整条剩余路线。
           const revealed = await revealTarget(route.target);
           const live = revealed && nextInteraction(steps).route;
+          console.log('[wg-linux]', location.pathname, 'reveal', route.target.evidence.label, !!revealed, !!live, route.target.element.getBoundingClientRect().toJSON());
           if (!live || live.target.control !== route.target.control || !sameRoute(live.remaining, route.remaining)) {
             interactions.stopReplay();
             return {};
