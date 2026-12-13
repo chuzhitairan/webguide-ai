@@ -254,6 +254,7 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
     const choice = page.getByRole('checkbox', { name: option, exact: true });
     for (const target of [toggle, choice, toggle]) {
       await expect(target).toHaveClass(/driver-active-element/);
+      if (path === '/scroll' && target === toggle) await expect(toggle.locator('..')).toHaveCSS('overflow-y', 'auto');
       await target.click();
     }
     const viewName = option === focusOption ? focusOption : option === 'Dense view' ? '密集视图' : '紧凑视图';
