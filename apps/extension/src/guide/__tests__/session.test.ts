@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { chooseGuide, GuideResponseTimeout, RejectedGuideDecision } from '../model-client.js';
 import { createGuideSession } from '../session.js';
 import { guideRequestLimit } from '../model-round.js';
+import type { SharedInteraction } from '@webguide/shared/shared-lookup';
 import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
 import type { Decision, Evidence, GuideRequest, ReadQuery, Requirement } from '@webguide/shared/guide-protocol';
 
@@ -9,6 +10,36 @@ const button: Evidence = { id: 2, label: 'Publish settings', role: 'button', vie
 const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', viewport: true, available: true };
 const search: ReadQuery = { type: 'search', query: 'Publish' };
 const inspect: ReadQuery = { type: 'inspect', id: 1 };
+
+it('换页时迟到的共享路线不再请求旧页面复验', async () => {
+  const route: SharedInteraction = { kind: 'interaction', id: 'a'.repeat(64), site: 'example.test', expiresAt: Date.now() + 1000,
+    steps: [{ control: { label: 'Compact view', role: 'checkbox' }, field: 'checked', before: false, after: true }] };
+  let release!: (entries: SharedInteraction[]) => void;
+  const pending = new Promise<SharedInteraction[]>(resolve => { release = resolve; });
+  const recallShared = vi.fn().mockReturnValueOnce(pending).mockResolvedValue([]);
+  const original: GuidePage = {
+    async snapshot() { return { title: '旧页', site: route.site, nodes: [], truncated: false }; },
+    async read() { return []; }, recallInteraction: vi.fn().mockResolvedValue({}),
+    async apply() { return true; }, async verify() { return true; }, trackScroll() {}, clear() {},
+  };
+  const report = vi.fn();
+  const session = createGuideSession('开启紧凑视图', {
+    report,
+    choose: vi.fn().mockResolvedValue({ kind: 'message', instruction: '继续核对新页面。' }),
+    interactionExperience: { recall: vi.fn().mockResolvedValue([]), recallShared, save: vi.fn() },
+  });
+  const oldRound = session.attach(original);
+  await vi.waitFor(() => expect(recallShared).toHaveBeenCalledTimes(1));
+  await session.attach({ ...original,
+    async snapshot() { return { title: '新页', site: route.site, nodes: [], truncated: false }; },
+    recallInteraction: vi.fn().mockResolvedValue({}),
+  });
+  release([route]);
+  await oldRound;
+
+  expect(original.recallInteraction).not.toHaveBeenCalled();
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '继续核对新页面。' });
+});
 
 it('协议字段不符时只纠正具体字段，并沿用本轮一次重试', async () => {
   const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()

@@ -1,21 +1,20 @@
 import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';
-import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
-import type { NavigationCompletion, SharedInteraction, SharedNavigation } from '@webguide/shared/shared-lookup';
+import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
+import type { SharedInteraction, SharedNavigation } from '@webguide/shared/shared-lookup';
 import { GuideModelAccessError, GuideResponseTimeout, GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import { createModelBudget } from './model-round.js';
 import type { ChooseGuide } from './model-round.js';
 import { createRoundEvidence, queryKey } from './round-evidence.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { Interruption } from './diagnostics.js';
-import { headingSizeHints, inferLookupTerm, isDirectHeadingSizeGoal, mentionsSubject } from './experience-map.js';
+import { inferLookupTerm, isDirectHeadingSizeGoal, mentionsSubject } from './experience-map.js';
 import type { ScopedEntrance, ScopedLookup } from './experience-map.js';
 import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';
 import type { EntranceRecall, ExperienceRecall, InteractionFinish, InteractionRecall, NavigationRecall,
   PageDecision, PageProof, PageVerification, PageVerificationRequest } from './page-messages.js';
-import { interactionKeys, matchesNavigation, verifiedNavigation } from './interaction-experience.js';
 import type { InteractionExperience, NavigationClick, NavigationRecallStep } from './interaction-experience.js';
-import { createNavigationTrace } from './navigation-trace.js';
+import { createSessionRecall } from './session-recall.js';
 import type { GuideDocument } from './navigation-trace.js';
 import type { RecalledArrivalHint } from './arrival-experience.js';
 import { canRetainProof, conflictingPointTargets, pendingPageRequirements, planCompletion, pointScopeIds, remapArrivalConfirmation,
@@ -85,7 +84,6 @@ export interface SessionOptions {
   };
 }
 
-const navigationWaitMs = 4_000;
 const noEvidence = '本轮已结束。当前页面还没有足够的线索确定下一步。可以补充想找的具体入口，或切到相关页面后再试。';
 
 export function createGuideSession(goal: string, options: SessionOptions) {
@@ -94,7 +92,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   const budget = createModelBudget(options);
   let round = budget.startRound();
   let shown: NonNullable<GuideRequest['previous']> | undefined;
-  let usedFastHighlight = false;
   const directHeadingGoal = isDirectHeadingSizeGoal(goal);
   let recentAction = options.progress?.recentAction;
   let recentClick = options.progress?.recentClick;
@@ -113,15 +110,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   // 只保留同一文档中的到达和状态证明。操作后按原节点复验，证据变化就撤销。
   const retainedProofs = new Map<number, PageProof>();
   const interactionExperience = options.interactionExperience;
-  let tryingInteraction = Boolean(interactionExperience && !options.resumed && !options.progress && !options.useNativeSearch);
-  let recalledInteraction = false;
-  let sharedInteraction: { id: string; completed: boolean; finish?: InteractionFinish } | undefined;
-  const navigationTrace = createNavigationTrace(Boolean(interactionExperience && !options.resumed && !options.progress), options.verifiedArrival);
+  const experienceRecall = createSessionRecall(goal, options, () => { void refresh('soft'); });
+  const navigationTrace = experienceRecall.navigation;
   let hintAddress: string | undefined;
   let arrivalHint: Promise<RecalledArrivalHint | undefined> | undefined;
-  let navigationReplay: { from: string; hops: NavigationRecallStep[]; steps: InteractionExperience['steps'];
-    sharedId?: string; completion?: NavigationCompletion; deadline?: number } | undefined;
-  let navigationRetry: ReturnType<typeof setTimeout> | undefined;
   let attached = false;
   let useBaseline = !options.resumed;
   let arrivalConfirmation = options.progress?.arrivalConfirmation;
@@ -161,12 +153,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     pending = undefined;
     confirming = false;
     proofs.clear();
-  }
-
-  function clearNavigationReplay() {
-    clearTimeout(navigationRetry);
-    navigationRetry = undefined;
-    navigationReplay = undefined;
   }
 
   function halt(kind: 'asking' | 'paused', text: string, problem?: 'access' | 'timeout') {
@@ -219,9 +205,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
       }
       if (sharedMatch) options.reportExperienceOutcome?.(sharedMatch, 'matched');
-      if (sharedInteraction && (sharedInteraction.completed || typeof verification === 'object' && verification.replayCompleted)) {
-        options.reportExperienceOutcome?.(sharedInteraction.id, 'matched');
-      }
+      experienceRecall.reportCompletion(typeof verification === 'object' && verification.replayCompleted === true);
       options.report({ kind: 'complete', text: plan.text });
       return true;
     }
@@ -249,7 +233,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   async function refresh(reason: 'user' | 'soft' | 'lost') {
     if (!page || completed || pausedByUser || halted || ((pending || confirming) && reason === 'soft')) return;
     // 当前路线有可用高亮时，网页会单独通知控件失效。背景变化无需再问模型，也不覆盖点击前的证据。
-    if (reason === 'soft' && tryingInteraction && shown?.target) return;
+    if (reason === 'soft' && experienceRecall.active && shown?.target) return;
     if (reason === 'soft' && inFlight) {
       softPending = true;
       return;
@@ -282,12 +266,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const current = () => page === targetPage && inFlight === controller && !signal.aborted;
     let finishWithKnownEvidence = false;
     let reviewingPoint = false;
-    let localHints: ExperienceHint[] | undefined;
     let unverifiedTarget: string | undefined;
     const pauseMessage = () => unverifiedTarget
       ? `找到了候选入口「${unverifiedTarget}」，但未能核对它的位置。可以调整页面后继续。`
       : noEvidence;
-    const wasWaitingForPage = navigationRetry !== undefined;
+    const wasWaitingForPage = experienceRecall.waiting;
     if (!shown && !wasWaitingForPage) options.report({ kind: 'reading', text: '正在查看当前页面…' });
 
     try {
@@ -324,148 +307,34 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         halt('paused', '本次引导已用完调用额度。可以继续尝试。');
         return;
       }
-      let recalledCount = 0;
-      const offeredSharedRoutes = new Map<number, string>();
-      function showRecalledInteraction(step: NonNullable<InteractionRecall['shown']>) {
-        shown = step;
-        options.report({ kind: 'guiding', text: step.instruction });
+      const recall = await experienceRecall.collect({ page: targetPage, observation: snapshot, reason, current,
+        usedModel: Boolean(budget.used), hasAnswer: Boolean(answer), hasRequirements: Boolean(requirements.length),
+        shown: Boolean(shown), recentClick });
+      if (!current() || recall.outcome?.kind === 'cancelled') return;
+      if (recall.outcome?.kind === 'highlight') {
+        shown = recall.outcome.step;
+        options.report({ kind: 'guiding', text: shown.instruction });
+        return;
       }
-      const documentAtRead = navigationTrace.document();
-      async function startNavigation(hops: NavigationRecallStep[], steps: InteractionExperience['steps'], shared?: SharedNavigation) {
-        if (!documentAtRead || !targetPage.recallNavigation || !current()) return false;
-        const link = await targetPage.recallNavigation(hops[0]).catch(() => false as const);
-        if (!link || typeof link !== 'object' || !current()) return false;
-        navigationReplay = { from: documentAtRead.id, hops, steps, sharedId: shared?.id, completion: shared?.completion };
-        tryingInteraction = false;
-        showRecalledInteraction(link);
-        return true;
+      if (recall.outcome?.kind === 'complete') {
+        completed = true;
+        options.report({ kind: 'complete', text: recall.outcome.text });
+        return;
       }
-      const linkArrival = navigationTrace.lastArrival();
-      if (linkArrival && navigationReplay && linkArrival.source.id === navigationReplay.from
-        && documentAtRead && documentAtRead.id !== navigationReplay.from) {
-        const route = navigationReplay;
-        const deadline = route.deadline ??= Date.now() + navigationWaitMs;
-        const [expected, ...remaining] = route.hops;
-        const arrivedBy = await verifiedNavigation(linkArrival.click, snapshot.title, linkArrival.address);
-        const arrivedCorrectly = await matchesNavigation(expected, arrivedBy);
-        if (!current()) return;
-        // 正文标题还没出现时，标签页标题可能带站名。此时保留候选，等本页继续更新。
-        const headingConfirmed = snapshot.nodes.some(node => node.role === 'heading' && node.label === snapshot.title);
-        let awaiting = !headingConfirmed;
-        let mismatch = Boolean(arrivedBy && headingConfirmed && !arrivedCorrectly);
-        if (arrivedCorrectly) {
-          awaiting = false;
-          if (remaining.length) {
-            const link = await targetPage.recallNavigation?.(remaining[0]).catch(() => false as const);
-            if (!current()) return;
-            if (link && typeof link === 'object') {
-              clearNavigationReplay();
-              navigationReplay = { ...route, from: documentAtRead.id, hops: remaining, deadline: undefined };
-              showRecalledInteraction(link);
-              return;
-            }
-            awaiting = link === 'missing';
-            mismatch = awaiting || link === 'mismatch';
-          } else if (targetPage.recallInteraction) {
-            const keys = await interactionKeys(documentAtRead.address, goal);
-            if (!current()) return;
-            if (keys) {
-              const recalled = await targetPage.recallInteraction([{ ...keys, site: snapshot.site, steps: route.steps }])
-                .catch(() => ({} as InteractionRecall));
-              if (!current()) return;
-              if (recalled.shown) {
-                clearNavigationReplay();
-                tryingInteraction = true;
-                recalledInteraction = true;
-                if (route.sharedId) sharedInteraction = { id: route.sharedId, completed: false,
-                  ...(route.completion ? { finish: { address: documentAtRead.address, titleKey: expected.titleKey,
-                    step: route.steps[0], completion: route.completion } } : {}) };
-                showRecalledInteraction(recalled.shown);
-                return;
-              }
-              awaiting = recalled.awaitingControl === true;
-              mismatch = awaiting || recalled.replayMismatch === true;
-            }
-          }
-        }
-        if (awaiting && Date.now() < deadline) {
-          // 有页面变化就立刻再读。截止时间只负责让没有变化的页面也能回到普通引导。
-          if (navigationRetry === undefined) {
-            options.report({ kind: 'reading', text: '正在等待页面显示下一步…' });
-            navigationRetry = setTimeout(() => {
-              navigationRetry = undefined;
-              void refresh('soft');
-            }, Math.max(0, deadline - Date.now()));
-          }
-          return;
-        }
-        if (route.sharedId && mismatch) options.reportExperienceOutcome?.(route.sharedId, 'mismatch');
-        clearNavigationReplay();
-        if (wasWaitingForPage && !shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
+      if (recall.outcome?.kind === 'waiting') {
+        if (recall.outcome.started) options.report({ kind: 'reading', text: '正在等待页面显示下一步…' });
+        return;
       }
-      if (reason === 'user' && tryingInteraction && targetPage.recallInteraction && interactionExperience) {
-        const entries = recalledInteraction ? undefined : await interactionExperience.recall(snapshot.site).catch(() => []);
-        if (!current()) return;
-        let hasLocalNavigation = false;
-        if (entries?.some(entry => entry.navigation?.length) && documentAtRead && targetPage.recallNavigation) {
-          const keys = await interactionKeys(documentAtRead.address, goal);
-          if (!current()) return;
-          const matching = entries.filter(entry => keys && (entry.key === keys.key || entry.aliases?.includes(keys.key)));
-          hasLocalNavigation = matching.some(entry => entry.navigation?.length);
-          const [route] = matching;
-          if (matching.length === 1 && route?.navigation?.length && await startNavigation(route.navigation, route.steps)) return;
-          if (!current()) return;
-        }
-        let recalled: InteractionRecall = entries?.length === 0 ? {} : await (sharedInteraction?.finish && entries === undefined && !budget.used
-          ? targetPage.recallInteraction(undefined, undefined, sharedInteraction.finish) : targetPage.recallInteraction(entries)).catch(() => ({}));
-        if (!current()) return;
-        if (recalled.finished && sharedInteraction) {
-          completed = true;
-          options.reportExperienceOutcome?.(sharedInteraction.id, 'matched');
-          options.report({ kind: 'complete', text: recalled.finished });
-          return;
-        }
-        recalledInteraction = true;
-        if (entries && !recalled.shown && !hasLocalNavigation && documentAtRead && targetPage.recallNavigation
-          && interactionExperience.recallSharedNavigation) {
-          const shared = await interactionExperience.recallSharedNavigation(snapshot.site).catch(() => []);
-          if (!current()) return;
-          const keys = shared.length ? await interactionKeys(documentAtRead.address, goal) : undefined;
-          const matching = shared.filter(route => route.key === keys?.key);
-          if (!current()) return;
-          if (matching.length === 1) {
-            const [route] = matching;
-            if (await startNavigation(route.navigation, route.steps, route)) return;
-            if (!current()) return;
-          }
-        }
-        if (entries && !recalled.shown && interactionExperience.recallShared) {
-          // 本机候选可能只与目标共用第一步。让模型同时看到现场可用的共享分支。
-          const shared = await interactionExperience.recallShared(snapshot.site).catch(() => []);
-          if (!current()) return;
-          if (shared.length) recalled = await targetPage.recallInteraction(entries, shared).catch(() => recalled);
-          if (!current()) return;
-        }
-        if (recalled.shown) {
-          showRecalledInteraction(recalled.shown);
-          return;
-        }
-        for (const { routeId, sharedId } of recalled.sharedRoutes ?? []) {
-          offeredSharedRoutes.set(routeId, sharedId);
-        }
-        if (sharedInteraction) {
-          if (recalled.replayCompleted) sharedInteraction.completed = true;
-          else {
-            if (recalled.replayMismatch) options.reportExperienceOutcome?.(sharedInteraction.id, 'mismatch');
-            sharedInteraction = undefined;
-          }
-        }
-        if (recalled.reads?.length) {
-          addReads(recalled.reads);
-          recalledCount = recalled.reads.length;
-        }
-        tryingInteraction = false;
-      }
+      if (wasWaitingForPage && !shown) options.report({ kind: 'reading', text: '正在查看当前页面…' });
+      snapshot = recall.snapshot;
+      if (recall.refreshed) observations.replaceNodes(snapshot.nodes);
+      addReads(recall.reads);
+      let recalledCount = recall.reads.length;
+      let sharedLookup = recall.sharedLookup;
+      const recalledLookups = recall.lookups;
+      const offeredSharedRoutes = recall.routes;
+      let localHints = recall.hints;
+
       let feedback: string | undefined;
       let reviewRequirements = false;
       let followedUpOnProofs = false;
@@ -484,77 +353,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           return `标题 ${title.id}、正文 ${paragraphs.map(node => node.id).join('、')}`;
         });
         return pairs.length ? ` 扩展已补看${pairs.join('；')}。正文确实描述目标时，请用同一条 arrival 证明引用标题和一段正文的 label。` : '';
-      }
-
-      let sharedLookup: EntranceRecall['sharedLookup'];
-      let recalledLookups: ScopedLookup[] = [];
-
-      const experience = options.headingExperience;
-      if (reason === 'user' && experience && !answer) {
-        const entries = await experience.recall(snapshot.site, experience.direction).catch(() => []);
-        if (!current()) return;
-        if (experience.mode === 'text') localHints = headingSizeHints(entries);
-        else if (entries.length && targetPage.recall) {
-          // 用户打开菜单后也可以命中。已经画过一次快指引，或者刚观察到实际字号变化时，交回常规核对。
-          const adaptive = experience.mode === 'adaptive';
-          const changedSize = snapshot.nodes.some(({ fontSize }) => fontSize?.beforeActionPx !== undefined
-            && fontSize.beforeActionPx !== fontSize.currentPx);
-          const show = (adaptive || (experience.mode === 'fast' && !budget.used && !recentClick))
-            && directHeadingGoal && !usedFastHighlight && !shown && !changedSize && !options.useNativeSearch;
-          const recalled = await targetPage.recall(entries, show || undefined);
-          if (!current()) return;
-          if (recalled.shown) {
-            usedFastHighlight = true;
-            shown = recalled.shown;
-            options.report({ kind: 'guiding', text: shown.instruction });
-            return;
-          }
-          addReads(recalled.reads);
-          recalledCount += recalled.reads.length;
-          // 现场不足以绑定控件时，保留还可能适用的提示。被现场证伪的经验已由页面脚本剔除。
-          if (adaptive && !recalled.reads.length && !changedSize) localHints = headingSizeHints(recalled.possible);
-        }
-      }
-      if (reason !== 'soft' && !experience && !answer && options.entranceExperience && targetPage.recallEntrances) {
-        async function finishOrRefreshRecall(recalled: EntranceRecall) {
-          if (!current()) return true;
-          if (recalled.completed) {
-            completed = true;
-            options.report({ kind: 'complete', text: recalled.completed });
-            return true;
-          }
-          if (!recalled.refresh) return false;
-          // 快速定位可能已经滚动页面。回退时用新视口和编号请求模型。
-          snapshot = await targetPage.snapshot(true, goal);
-          if (!current()) return true;
-          observations.replaceNodes(snapshot.nodes);
-          return false;
-        }
-
-        const allowRepeat = !budget.used && !options.progress && !requirements.length && !options.useNativeSearch;
-        if (allowRepeat && options.entranceExperience.recallLocal) {
-          const local = await options.entranceExperience.recallLocal(snapshot.site).catch(() => []);
-          if (!current()) return;
-          const repeatedEntries = local.filter(entry => entry.repeats?.length);
-          if (repeatedEntries.length) {
-            const recalled = await targetPage.recallEntrances(repeatedEntries, [], true);
-            if (await finishOrRefreshRecall(recalled)) return;
-          }
-        }
-        const [entries, lookups] = await Promise.all([
-          options.entranceExperience.recall(snapshot.site).catch(() => []),
-          options.entranceExperience.recallLookups?.(snapshot.site, goal).catch(() => []) ?? [],
-        ]);
-        if (!current()) return;
-        recalledLookups = lookups;
-        if (entries.length || lookups.length) {
-          const recalled =
-            await targetPage.recallEntrances(entries, lookups, allowRepeat && !options.entranceExperience.recallLocal || undefined);
-          if (await finishOrRefreshRecall(recalled)) return;
-          addReads(recalled.reads);
-          recalledCount += recalled.reads.length;
-          sharedLookup = recalled.sharedLookup;
-        }
       }
 
       async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。',
@@ -802,9 +600,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
             await reread('高亮目标或所属区域未通过核对。若有同名控件，使用最新的候选和 scopeId 核对目标所属区域。目标已经可见时继续核对当前入口。', true, target?.id);
             continue;
           }
-          if (routeId !== undefined) tryingInteraction = true;
-          const sharedId = routeId === undefined ? undefined : offeredSharedRoutes.get(routeId);
-          if (sharedId) sharedInteraction = { id: sharedId, completed: false };
+          if (routeId !== undefined) experienceRecall.choose(routeId, offeredSharedRoutes);
           if ([...proofs.values()].some(proof => proof.source === 'point' && proof.targetId === result.targetId)) {
             markPointed(result.targetId);
           }
@@ -891,9 +687,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   return {
     pause() {
       pausedByUser = true;
-      sharedInteraction = undefined;
-      navigationTrace.clearPending();
-      clearNavigationReplay();
+      experienceRecall.pause();
       cancel('user-pause');
       page?.clear(true);
       shown = undefined;
@@ -911,7 +705,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       }
       page?.clear();
       if (attached) useBaseline = false;
-      if (!navigationTrace.attach(document)) clearNavigationReplay();
+      experienceRecall.attach(document);
       // 先取线索再读页面，只在首条请求前使用。地图经验可以先完成本地定位。
       if (!budget.used && hintAddress !== document?.address) {
         hintAddress = document?.address;
@@ -928,19 +722,15 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       if (pausedByUser) return;
       if (halted?.status.kind === 'asking') return;
       if (trigger === 'page-action') {
-        navigationTrace.acted(navigation, followedGuide);
-        // 等待期间用户自行操作后，按新的现场指引。来源页点击经验里的链接仍可接续。
-        if (navigationReplay?.deadline !== undefined) clearNavigationReplay();
+        experienceRecall.acted(navigation, followedGuide);
       }
       if (trigger === 'page-route') {
         arrivalHint = undefined;
-        navigationTrace.clearPending();
-        clearNavigationReplay();
+        experienceRecall.changedRoute();
         for (const [index, proof] of retainedProofs) {
           if (proof.source === 'arrival') retainedProofs.delete(index);
         }
       }
-      if (trigger === 'page-action' && sharedInteraction?.completed) sharedInteraction = undefined;
       // 新点击可以推进用户自己的路线。只有同一次点击确实命中高亮，才一起保留那条指引。
       const instruction = followedGuide && shown?.target ? shown.instruction : undefined;
       if (click) {
@@ -956,14 +746,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       acceptNavigation(trigger);
       cancel(trigger);
       retainedProofs.clear();
-      tryingInteraction = false;
-      sharedInteraction = undefined;
-      clearTimeout(navigationRetry);
-      navigationRetry = undefined;
-      if (trigger !== 'navigation' && trigger !== 'connection-lost') {
-        navigationTrace.discard();
-        clearNavigationReplay();
-      }
+      experienceRecall.detach(trigger);
       page?.clear();
       page = undefined;
       shown = undefined;
