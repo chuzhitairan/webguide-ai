@@ -1,29 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { browser } from 'wxt/browser';
-import { controlMessage, defaultSettings, goalDraftKey, guideUpdate, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
+import { controlMessage, defaultSettings, goalDraftKey, guideUpdate, initialGuideView, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
-import { modelProviderGroups, modelProviders, restoreModelSettings } from '../guide/model-providers.js';
+import { modelProviderGroups, modelProviders, modelSearchNote, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
-import { trialConsentKey } from '../guide/trial-client.js';
-import { sharedLookupEnabledKey } from '../guide/shared-lookups.js';
+import { sharingPreferenceKeys, sharingPreference } from '../guide/sharing-preferences.js';
 import { QuickGuide } from './QuickGuide.js';
-import { TrialFeedback } from './TrialFeedback.js';
-import { TrialSettings } from './TrialSettings.js';
-
-const emptyView: GuideViewState = { goal: '', status: initialStatus, active: false, compact: false, trialNotice: '' };
+import { SharingSettings } from './SharingSettings.js';
 
 export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
   const [settings, setSettings] = useState(defaultSettings);
-  const [useSharedLookups, setUseSharedLookups] = useState(true);
-  const [allowOpenPage, setAllowOpenPage] = useState(true);
+  const [newTaskAllowOpenPage, setNewTaskAllowOpenPage] = useState(initialGuideView.allowOpenPage);
   const [modelKey, setModelKey] = useState('');
   const [answer, setAnswer] = useState('');
-  const [view, setView] = useState(emptyView);
-  const [reportTrial, setReportTrial] = useState<GuideViewState['trial']>();
-  const [trialConsent, setTrialConsent] = useState<boolean>();
-  const [askTrialConsent, setAskTrialConsent] = useState(false);
+  const [view, setView] = useState(initialGuideView);
+  const [sharing, setSharing] = useState<boolean | undefined | null>(null);
   const [ready, setReady] = useState(!dock);
   const [editing, setEditing] = useState(false);
   const [showWindowActions, setShowWindowActions] = useState(false);
@@ -32,13 +25,24 @@ export function App({ dock = false }: { dock?: boolean }) {
   const panel = useRef<HTMLElement>(null);
   const windowActions = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const modelDetails = useRef<HTMLDetailsElement>(null);
   const condense = useRef<'waiting' | 'running' | null>(null);
-  const sharedSettingWrite = useRef(Promise.resolve());
   const { status, active } = view;
   const embeddedDock = dock && window.parent !== window;
   const taskOnAnotherTab = view.returnTabId !== undefined;
-  const showForm = editing || (!taskOnAnotherTab && (!dock || (!active && !view.trial)));
+  const allowOpenPage = taskOnAnotherTab ? newTaskAllowOpenPage : view.allowOpenPage;
+  const showForm = editing || (!taskOnAnotherTab && (!dock || (!active && !view.goal)));
   const searchProblem = status.kind === 'paused' && status.searchProblem;
+  const modelAccessProblem = !taskOnAnotherTab && status.kind === 'paused' && status.modelAccessProblem;
+  const fixingModel = modelAccessProblem && editing;
+  const resumeAfterModelChange = fixingModel && goal.trim() === view.goal;
+  const searchNote = settings.useWebSearch ? modelSearchNote(settings.address) : undefined;
+
+  useEffect(() => {
+    if (!fixingModel) return;
+    if (modelDetails.current) modelDetails.current.open = true;
+    panel.current?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
+  }, [fixingModel]);
 
   function control(command: GuideControl): Promise<GuideViewState | undefined> {
     if (windowId.current === undefined) return Promise.resolve(undefined);
@@ -48,6 +52,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   useEffect(() => {
     let mounted = true;
     let receivedUpdate = false;
+    let sharingUpdated = false;
     let port: ReturnType<typeof browser.runtime.connect> | undefined;
     function onUpdate(message: { type?: string; windowId?: number; state?: GuideViewState }) {
       if (message.type === guideUpdate && message.windowId === windowId.current && message.state) {
@@ -55,7 +60,15 @@ export function App({ dock = false }: { dock?: boolean }) {
         setView(message.state);
       }
     }
+    function onSharingChanged(changes: Record<string, unknown>, area: string) {
+      if (area !== 'local' || !sharingPreferenceKeys.some(key => key in changes)) return;
+      sharingUpdated = true;
+      void browser.storage.local.get(sharingPreferenceKeys).then(values => {
+        if (mounted) setSharing(sharingPreference(values));
+      }).catch(() => {});
+    }
     browser.runtime.onMessage.addListener(onUpdate);
+    browser.storage.onChanged.addListener(onSharingChanged);
     void (async () => {
       const id = dock ? Number(new URLSearchParams(location.search).get('window')) : (await browser.windows.getCurrent()).id;
       if (!mounted || id === undefined || !Number.isSafeInteger(id)) return;
@@ -65,7 +78,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       if (!mounted || !accepted) return;
       const [model, preferences] = await Promise.all([
         browser.storage.session.get([modelSessionKey, goalDraftKey(id)]),
-        browser.storage.local.get([modelSettingsKey, trialConsentKey, sharedLookupEnabledKey]),
+        browser.storage.local.get([modelSettingsKey, ...sharingPreferenceKeys]),
       ]);
       if (!mounted) return;
       if (!receivedUpdate) setView(accepted);
@@ -75,14 +88,16 @@ export function App({ dock = false }: { dock?: boolean }) {
       // 当前浏览器会话保存密钥和运行配置。重开浏览器时从本地恢复模型选项。
       const savedSettings = session?.settings ?? preferences[modelSettingsKey] as ModelSettings | undefined;
       if (savedSettings) setSettings(restoreModelSettings(savedSettings));
-      setUseSharedLookups(preferences[sharedLookupEnabledKey] !== false);
       if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
-      const consent = preferences[trialConsentKey];
-      if (typeof consent === 'boolean') setTrialConsent(consent);
-      else setAskTrialConsent(true);
+      if (!sharingUpdated) setSharing(sharingPreference(preferences));
       setReady(true);
     })().catch(() => {});
-    return () => { mounted = false; port?.disconnect(); browser.runtime.onMessage.removeListener(onUpdate); };
+    return () => {
+      mounted = false;
+      port?.disconnect();
+      browser.runtime.onMessage.removeListener(onUpdate);
+      browser.storage.onChanged.removeListener(onSharingChanged);
+    };
   }, [dock]);
 
   useEffect(() => {
@@ -109,7 +124,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     window.addEventListener('scroll', resize);
     resize();
     return () => { observer.disconnect(); dialogs.disconnect(); window.removeEventListener('scroll', resize); };
-  }, [dock, ready, askTrialConsent, trialConsent]);
+  }, [dock, ready]);
 
   function foldCard() {
     condense.current = null;
@@ -158,19 +173,28 @@ export function App({ dock = false }: { dock?: boolean }) {
   function start(resume: boolean, options = settings) {
     setAnswer('');
     if (dock) condense.current = 'waiting';
-    // 用户可以在打开共享后立刻开始。先让后台读到刚保存的选择。
-    // 用户刚切换共享开关时，等设置写入后再让后台决定这次是否取共享经验。
-    void sharedSettingWrite.current.then(() => control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume }));
+    void control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume });
   }
 
-  const pauseOrContinue = active && !taskOnAnotherTab && (status.kind === 'paused'
-    ? searchProblem ? <button type="button" onClick={() => {
-      const options = { ...settings, useWebSearch: false };
-      setSettings(options);
-      start(true, options);
-    }}>关闭联网并继续</button>
-      : <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>
-    : <button className="quiet" type="button" onClick={() => void control({ kind: 'pause' })}>暂停</button>);
+  let pauseOrContinue: ReactNode;
+  if (active && !taskOnAnotherTab) {
+    if (status.kind !== 'paused') {
+      pauseOrContinue = <button className="quiet" type="button" onClick={() => void control({ kind: 'pause' })}>暂停</button>;
+    } else if (modelAccessProblem) {
+      pauseOrContinue = !fixingModel && <button type="button" onClick={() => {
+        setGoal(view.goal);
+        setEditing(true);
+      }}>检查模型设置</button>;
+    } else if (searchProblem) {
+      pauseOrContinue = <button type="button" onClick={() => {
+        const options = { ...settings, useWebSearch: false };
+        setSettings(options);
+        start(true, options);
+      }}>关闭联网并继续</button>;
+    } else {
+      pauseOrContinue = <button type="button" onClick={() => view.pausedByUser ? void control({ kind: 'resume' }) : start(true)}>继续引导</button>;
+    }
+  }
 
   function changeProvider(provider: ProviderId) {
     if (provider === settings.provider) return;
@@ -184,6 +208,16 @@ export function App({ dock = false }: { dock?: boolean }) {
     // 切换服务时重新填写对应的密钥，避免把上一个服务的密钥带过去。
     if (URL.parse(address)?.origin !== URL.parse(settings.address)?.origin) { setModelKey(''); setHasSavedKey(false); }
     setSettings({ ...settings, address });
+  }
+
+  function changeAllowOpenPage(allowed: boolean) {
+    if (taskOnAnotherTab) {
+      setNewTaskAllowOpenPage(allowed);
+      return;
+    }
+    // 立即显示本次点击，后台随后把同一设置同步给窗口里的其他界面。
+    setView(current => ({ ...current, allowOpenPage: allowed }));
+    void control({ kind: 'allow-open', allowed });
   }
 
   function reply(event: FormEvent<HTMLFormElement>) {
@@ -236,7 +270,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     {heading}
     {showForm && <>
     {!dock && <p className="intro">说出你想在当前网页完成的事。扩展会把目标和必要的页面线索发给你配置的模型。</p>}
-    <form className="task-form" onSubmit={event => { event.preventDefault(); start(false); }}>
+    <form className="task-form" onSubmit={event => { event.preventDefault(); start(Boolean(resumeAfterModelChange)); }}>
       {taskOnAnotherTab && <p className="intro">开始新任务会结束「{view.goal}」。</p>}
       <label>我想做什么
         <textarea value={goal} onChange={event => setGoal(event.target.value)} rows={dock ? 2 : 3} maxLength={500}
@@ -253,7 +287,7 @@ export function App({ dock = false }: { dock?: boolean }) {
       {(!dock || !hasSavedKey) && <label>模型 API 密钥
         <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
       </label>}
-      <details className="settings">
+      <details className="settings" ref={modelDetails}>
         <summary>模型设置</summary>
         {dock && hasSavedKey && <label>模型 API 密钥
           <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
@@ -266,37 +300,23 @@ export function App({ dock = false }: { dock?: boolean }) {
         </label>
         <label className="checkbox">
           <input type="checkbox" checked={settings.useWebSearch}
+            aria-describedby={searchNote ? 'model-search-note' : undefined}
             onChange={event => setSettings({ ...settings, useWebSearch: event.target.checked })} />
           联网搜索
         </label>
+        {searchNote && <p id="model-search-note" className="search-note">{searchNote}</p>}
         <label className="checkbox">
           <input type="checkbox" checked={settings.useExperience}
             onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
-          启用导航经验（试验）
+          <span>使用导航经验<small className="setting-note">引导时在本机学习和复用经验。开启经验共享后，也会查询共享经验库。</small></span>
         </label>
-        {settings.useExperience && <label className="checkbox">
-          <input type="checkbox" checked={useSharedLookups} onChange={event => {
-            const enabled = event.target.checked;
-            setUseSharedLookups(enabled);
-            sharedSettingWrite.current = sharedSettingWrite.current.then(() =>
-              browser.storage.local.set({ [sharedLookupEnabledKey]: enabled })).catch(() => {
-              setUseSharedLookups(current => current === enabled ? !enabled : current);
-            });
-          }} />
-          <span>共享导航经验（试验）
-            <small className="setting-note">通过组内服务器收发核对过的入口、查找词和标题字号设置。</small>
-          </span>
-        </label>}
         <label className="checkbox">
-          <input type="checkbox" checked={allowOpenPage} onChange={event => {
-            setAllowOpenPage(event.target.checked);
-            if (!taskOnAnotherTab) void control({ kind: 'allow-open', allowed: event.target.checked });
-          }} />
+          <input type="checkbox" checked={allowOpenPage} onChange={event => changeAllowOpenPage(event.target.checked)} />
           允许引导直接打开网页
         </label>
       </details>
       <div className="actions">
-        <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>开始引导</button>
+        <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>{resumeAfterModelChange ? '保存并继续' : '开始引导'}</button>
         {pauseOrContinue}
         {active && !taskOnAnotherTab && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
       </div>
@@ -308,7 +328,11 @@ export function App({ dock = false }: { dock?: boolean }) {
       {editing && status.kind === 'waiting' && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
       <div className="actions task-actions">
         <button type="button" onClick={() => { setEditing(false); setGoal(view.goal); void control({ kind: 'return-to-task' }); }}>回到原页继续</button>
-        {!editing && <button className="quiet" type="button" onClick={() => { setGoal(''); setEditing(true); }}>在此页开始新任务</button>}
+        {!editing && <button className="quiet" type="button" onClick={() => {
+          setGoal('');
+          setNewTaskAllowOpenPage(view.allowOpenPage);
+          setEditing(true);
+        }}>在此页开始新任务</button>}
       </div>
     </> : (!dock || status.text !== initialStatus.text && (active || !editing)) && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
     {!taskOnAnotherTab && status.kind === 'asking' && <form onSubmit={reply}>
@@ -323,17 +347,11 @@ export function App({ dock = false }: { dock?: boolean }) {
     </div>}
     {dock && !showForm && !taskOnAnotherTab && <div className="actions task-actions">
       {pauseOrContinue}
-      {active && status.kind === 'paused' && !view.pausedByUser && <button className="quiet" type="button"
+      {active && status.kind === 'paused' && !view.pausedByUser && !modelAccessProblem && <button className="quiet" type="button"
         onClick={() => { setGoal(view.goal); setEditing(true); }}>修改目标</button>}
       {active ? <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止引导</button>
         : <button className="primary" type="button" onClick={() => { setGoal(''); setEditing(true); setHasSavedKey(Boolean(modelKey)); }}>新任务</button>}
     </div>}
-    <TrialSettings enabled={trialConsent === true} firstUse={askTrialConsent} notice={view.trialNotice} onChange={enabled => {
-      setTrialConsent(enabled);
-      setAskTrialConsent(false);
-      void control({ kind: 'consent', enabled });
-    }} />
-    {reportTrial ? <TrialFeedback id={reportTrial.id} summary={reportTrial} close={() => setReportTrial(undefined)} />
-      : view.trial && (!dock || !showForm) && <button className="quiet trial-feedback" type="button" onClick={() => setReportTrial(view.trial)}>{trialConsent ? '补充结果或卡点' : '记录本次试用'}</button>}
+    {sharing !== null && <SharingSettings enabled={sharing} onChange={setSharing} />}
   </main>;
 }

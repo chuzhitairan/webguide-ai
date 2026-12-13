@@ -4,16 +4,24 @@ import type { DecisionRejection, ModelConfig } from '../../../api/src/guide.js';
 import { destinationsForSite, experienceForSite } from '../../../api/src/experience-catalog.js';
 import type { ExperienceCatalog, ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
 import { isGuideRequest } from '../../../api/src/guide-protocol.js';
-import type { GuideRequest } from '../../../api/src/guide-protocol.js';
+import type { Decision, GuideRequest } from '../../../api/src/guide-protocol.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { RequestDiagnostic, RequestResult } from './diagnostics.js';
+import { prepareSearchSources } from './search-sources.js';
 
 const requestTimeoutMs = 15_000;
 
 export type WebSearchContext = { available: boolean; results: readonly VerifiedDestination[] };
+type GuideRequestOptions = {
+  useExperience?: boolean;
+  allowOpenPage?: boolean;
+  webSearch?: WebSearchContext;
+  onDiagnostic?: (info: RequestDiagnostic) => void;
+  localHints?: readonly ExperienceHint[];
+};
 
 export class RejectedGuideDecision extends Error {
-  constructor(readonly rejection: DecisionRejection) {
+  constructor(readonly rejection: DecisionRejection, readonly fallback?: Extract<Decision, { kind: 'highlight' }>) {
     super(rejection.reason === 'unknown-reference' || rejection.reason === 'point-target-unverified'
       ? '这次指引的位置未能核对。可以调整页面后继续引导。'
       : '模型返回了无法识别的指引，可以重试。');
@@ -21,6 +29,8 @@ export class RejectedGuideDecision extends Error {
 }
 
 export class GuideSearchError extends Error {}
+export class GuideModelAccessError extends Error {}
+export class GuideResponseTimeout extends Error {}
 
 function userDestinations(input: GuideRequest): VerifiedDestination[] {
   const destinations = new Map<string, string>();
@@ -39,13 +49,12 @@ function userDestinations(input: GuideRequest): VerifiedDestination[] {
 }
 
 export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal,
-  useExperience = false, allowOpenPage = false, webSearch?: WebSearchContext, onDiagnostic?: (info: RequestDiagnostic) => void,
-  localHints: readonly ExperienceHint[] = []) {
+  { useExperience = false, allowOpenPage = false, webSearch, onDiagnostic, localHints = [] }: GuideRequestOptions = {}) {
   const started = performance.now();
   let headersMs: number | undefined;
-  function report(result: RequestResult) {
+  function report(result: RequestResult, routeChoice?: RequestDiagnostic['routeChoice']) {
     const diagnostic = { ...result, elapsedMs: Math.round(performance.now() - started),
-      ...(headersMs === undefined ? {} : { headersMs }) };
+      ...(headersMs === undefined ? {} : { headersMs }), ...(routeChoice ? { routeChoice } : {}) };
     if (result.outcome !== 'ok' && result.outcome !== 'web-sources') console.debug('[guide]', diagnostic);
     onDiagnostic?.(diagnostic);
   }
@@ -91,7 +100,11 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       else if (reason instanceof DOMException && reason.name === 'TimeoutError') report({ outcome: 'round-deadline' });
       else report(reason instanceof GuideInterrupted ? { outcome: 'guide-interrupted', trigger: reason.trigger }
         : { outcome: 'guide-interrupted' });
-      if (requestExpired) throw new Error('等待模型响应超时，可以重试。');
+      if (requestExpired) {
+        const message = '等待模型响应超时，可以重试。';
+        // 已收到响应头时，这次连接已经建立。由用户决定何时再等一轮。
+        throw headersMs === undefined ? new Error(message) : new GuideResponseTimeout(message);
+      }
       requestSignal.throwIfAborted();
     }
     if (!(error instanceof ModelRequestError)) { report({ outcome: 'unexpected-error' }); throw error; }
@@ -102,7 +115,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     if (failure.outcome === 'model-connection') throw new Error('无法连接模型服务。请检查网络和模型 API 地址。');
     if (failure.outcome === 'model-http') {
       if (failure.upstreamStatus === 401 || failure.upstreamStatus === 403) {
-        throw new Error('模型服务拒绝访问。请检查 API 密钥和网络权限。');
+        throw new GuideModelAccessError('模型服务拒绝访问。请检查 API 密钥和接口权限。');
       }
       if (failure.upstreamStatus === 429) throw new Error('模型服务请求过多或额度不足，可以稍后重试。');
       if (failure.upstreamStatus === 504) throw new Error('等待模型响应超时，可以重试。');
@@ -121,13 +134,22 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
   }
   if (webSources) {
     report({ outcome: 'web-sources' });
-    return { kind: 'webSources', results: webSources } as const;
+    return { kind: 'webSources', results: await prepareSearchSources(webSources, input.goal, signal) } as const;
   }
   const decision = checkDecision(value, input, allowOpenPage ? destinations : [], allowOpenPage);
+  const offered = input.reads.flatMap(read => read.interaction ? [read.interaction.id] : []);
+  const suggested = value && typeof value === 'object' && 'routeId' in value ? value.routeId : undefined;
+  const routeChoice = offered.length ? { offered,
+    ...(typeof suggested === 'number' && Number.isSafeInteger(suggested) ? { proposed: suggested } : {}),
+    ...(!('reason' in decision) && decision.kind === 'highlight' && decision.routeId !== undefined ? { accepted: decision.routeId } : {}),
+  } : undefined;
   if ('reason' in decision) {
-    report({ outcome: 'decision-rejected', rejection: decision });
-    throw new RejectedGuideDecision(decision);
+    report({ outcome: 'decision-rejected', rejection: decision }, routeChoice);
+    // 路线缺终点时仍可保留经校验的单步。只有纠正失败才会用到它。
+    const fallback = decision.reason === 'missing-requirements' && suggested !== undefined
+      ? checkDecision(value, { ...input, finishOnly: true }, allowOpenPage ? destinations : [], allowOpenPage) : undefined;
+    throw new RejectedGuideDecision(decision, fallback && 'kind' in fallback && fallback.kind === 'highlight' ? fallback : undefined);
   }
-  report({ outcome: 'ok' });
+  report({ outcome: 'ok' }, routeChoice);
   return decision;
 }

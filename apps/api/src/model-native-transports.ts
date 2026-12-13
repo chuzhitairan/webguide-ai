@@ -1,3 +1,4 @@
+import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 
 type Part = { type?: string; text?: string; thought?: boolean; citations?: Source[]; annotations?: Source[] };
@@ -23,7 +24,7 @@ export const anthropicTransport: ModelTransport = {
     return {
       headers: { 'x-api-key': config.key, 'anthropic-version': '2026-10-21',
         ...(new URL(config.url).origin === 'https://api.anthropic.com' ? { 'anthropic-dangerous-direct-browser-access': 'true' } : {}) },
-      body: { model: config.name, system: system.content, messages: user, max_tokens: 4_096,
+      body: { model: config.name, system: system.content, messages: user, max_tokens: modelOutputTokens,
         ...(search ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 1 }] } : {}) },
     };
   },
@@ -50,7 +51,7 @@ export const geminiTransport: ModelTransport = {
       headers,
       body: { model: config.name, system_instruction: system.content, store: false,
         input: user.map(message => ({ type: 'text', text: message.content })),
-        generation_config: { max_output_tokens: 4_096 },
+        generation_config: { max_output_tokens: modelOutputTokens },
         ...(search ? { tools: [{ type: 'google_search' }] } : { response_format: { type: 'text', mime_type: 'application/json' } }) },
     };
   },
@@ -80,7 +81,7 @@ export const geminiGenerateTransport: ModelTransport = {
       headers: { 'x-goog-api-key': config.key },
       body: { systemInstruction: { parts: [{ text: system.content }] },
         contents: [{ role: 'user', parts: user.map(message => ({ text: message.content })) }],
-        generationConfig: { maxOutputTokens: 4_096, ...(search ? {} : { responseMimeType: 'application/json' }) },
+        generationConfig: { maxOutputTokens: modelOutputTokens, ...(search ? {} : { responseMimeType: 'application/json' }) },
         ...(search ? { tools: [{ googleSearch: {} }] } : {}) },
     };
   },

@@ -1,6 +1,8 @@
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';
 import type { ExperienceMap, HeadingSizeExperience, ScopedEntrance, ScopedLookup, SizeDirection } from './experience-map.js';
+import { collectInteractions, recordInteraction } from './interaction-experience.js';
+import type { InteractionExperience } from './interaction-experience.js';
 
 export type { HeadingSizeExperience, RecalledHeadingSize, SizeDirection } from './experience-map.js';
 
@@ -66,6 +68,16 @@ export function recallScopedLookups(site: string, goal: string) {
 
 export function saveScopedLookup(entry: ScopedLookup) {
   return withMap((map, now) => browser.storage.local.set({ [experienceMapKey]: recordScopedLookup(map, entry, now) }));
+}
+
+export function recallInteractions(site: string) {
+  return withMap((map, now) => collectInteractions(map.interactions ?? [], site, now));
+}
+
+export function saveInteraction(entry: InteractionExperience) {
+  return withMap((map, now) => browser.storage.local.set({ [experienceMapKey]: {
+    ...map, interactions: recordInteraction(map.interactions ?? [], entry, now),
+  } }));
 }
 
 export function saveHeadingSize(entry: HeadingSizeExperience, source?: HeadingSizeSample) {

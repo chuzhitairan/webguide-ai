@@ -1,3 +1,4 @@
+import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 
 type Sources = { type?: string; url?: unknown; title?: unknown; content?: unknown; url_citation?: SearchSource & { content?: unknown } };
@@ -10,7 +11,7 @@ export const openAIResponsesTransport: ModelTransport = {
     const effort = config.reasoningEffort ?? (grok && config.name === 'grok-4.7' ? 'low' : undefined);
     return {
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.key },
-      body: { model: config.name, input: messages, store: false, stream: false, max_output_tokens: 4_096,
+      body: { model: config.name, input: messages, store: false, stream: false, max_output_tokens: modelOutputTokens,
         ...(effort ? { reasoning: { effort } } : {}),
         ...(search ? { tools: [{ type: 'web_search' }], tool_choice: 'auto',
           ...(grok ? {} : { include: ['web_search_call.action.sources'] }) }
@@ -40,7 +41,7 @@ export const openAIResponsesTransport: ModelTransport = {
 
 // OpenAI 的 Chat Completions 用专用模型搜索。普通导航继续使用用户选择的模型。
 export function openAIChatSearchBody(): Record<string, unknown> {
-  return { model: 'gpt-5-search-api', web_search_options: {}, max_completion_tokens: 4_096, store: false };
+  return { model: 'gpt-5-search-api', web_search_options: {}, max_completion_tokens: modelOutputTokens, store: false };
 }
 
 export function readOpenAIChatSources(choice: unknown): SearchSource[] | undefined {

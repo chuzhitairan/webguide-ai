@@ -19,7 +19,7 @@ export function QuickGuide() {
           <p>按提示点击或输入。收起后点悬浮球可暂停、继续或看详情。切到别的标签页时，可点「回到原页继续」。</p>
         </li>
       </ol>
-      <p>导航经验默认开启。扩展会记住已经核对的入口、查找词和标题字号设置，并通过团队服务器和组员共享。你可以在模型设置里分别关闭本机经验和共享。</p>
+      <p>扩展默认在本机记住已核对的入口、查找词和操作步骤。打开「经验共享」后，也可以使用其他用户贡献的经验。</p>
       <div className="actions">
         <button className="primary" type="button" onClick={() => dialog.current?.close()}>返回引导</button>
       </div>

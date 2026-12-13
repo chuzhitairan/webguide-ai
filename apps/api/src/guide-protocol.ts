@@ -10,8 +10,11 @@ export interface Evidence {
   region?: number;
   object?: number;
   expanded?: boolean;
+  // 实际展开状态来自这个具名面板。控件可以位于面板旁边。
+  panel?: string;
   selected?: boolean;
   checked?: boolean;
+  unchanged?: boolean;
   // 同一文档中，刚操作过的控件已被收起。只能用实时属性核对状态。
   stateOnly?: true;
   editable?: boolean;
@@ -34,7 +37,20 @@ export interface Observation {
 export type ReadQuery =
   | { type: 'region'; id: number; includeOffscreen?: boolean }
   | { type: 'search'; query: string; region?: number }
-  | { type: 'inspect'; id: number; property?: 'fontSize' | 'scope' };
+  | { type: 'inspect'; id: number; property?: 'fontSize' | 'scope' | 'content' };
+
+type ControlName = Pick<Evidence, 'role' | 'label'>;
+export const interactionFields = ['expanded', 'checked', 'selected'] as const;
+export const interactionStepLimit = 6;
+export type InteractionStep = {
+  control: ControlName;
+  region?: ControlName;
+  object?: ControlName;
+  panel?: string;
+  field: typeof interactionFields[number];
+  before: boolean;
+  after: boolean;
+};
 
 export interface ReadResult {
   query: ReadQuery;
@@ -45,6 +61,8 @@ export interface ReadResult {
   expandFirst?: number[];
   // 扩展已在当前页面核对 query.id 的对象归属。每个编号都来自这条补看。
   entrance?: { scopeId: number; subjectId: number; witnessId: number };
+  // 步骤来自历史操作，只有 query.id 引用当前页面刚核对过的下一步。
+  interaction?: { id: number; next: number; steps: InteractionStep[] };
 }
 
 export const guideReadLimit = 9;
@@ -60,7 +78,7 @@ export function explicitTermsMissingFrom(goal: string, labels: Iterable<string>)
 
 export interface EvidenceCheck {
   id: number;
-  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport' | 'fontSize' | 'editable';
+  field: 'label' | 'selected' | 'checked' | 'expanded' | 'available' | 'viewport' | 'fontSize' | 'editable' | 'unchanged';
   equals: string | boolean;
 }
 
@@ -111,11 +129,12 @@ export interface GuideRequest {
   // 空数组请模型提炼终点；已有条件沿用，也可校正指路与实际到达的区别。
   requirements?: Requirement[];
   reviewRequirements?: true;
+  verifiedRequirements?: number[];
 }
 
 type NavigationDecision =
   | { kind: 'observe'; queries: ReadQuery[] }
-  | { kind: 'highlight'; targetId: number; instruction: string; scopeId?: number }
+  | { kind: 'highlight'; targetId: number; instruction: string; scopeId?: number; routeId?: number }
   | { kind: 'message'; instruction: string; scrollRegion?: number }
   | { kind: 'wait' | 'ask' | 'blocked'; instruction: string }
   | { kind: 'keep' }
@@ -135,7 +154,7 @@ export type Decision = (NavigationDecision | { kind: 'openPage'; destination: Pa
 type ModelDecision = (NavigationDecision | ({ kind: 'point'; index?: number } & Target)
   | ({ kind: 'openPage'; index?: number } & ({ destinationId: string } | { targetId: number }))) & CompletionFields;
 
-// 失败诊断只使用固定字段名，不把模型返回的任意文字写进试用记录。
+// 失败诊断使用固定字段名，方便定位协议错误，也避免把模型的任意文本带进诊断输出。
 export type InvalidDecisionShape = { reason: 'invalid-shape'; field: 'object' | 'kind' | 'instruction' | 'queries'
   | 'targetId' | 'scopeId' | 'scrollRegion' | 'checks' | 'index' | 'destination' | 'openPageFields' };
 
@@ -174,7 +193,7 @@ function isReadQuery(value: unknown): value is ReadQuery {
         && (value.region === undefined || isId(value.region));
     case 'inspect':
       return hasOnlyKeys(value, ['type', 'id', 'property']) && isId(value.id)
-        && (value.property === undefined || value.property === 'fontSize' || value.property === 'scope');
+        && (value.property === undefined || value.property === 'fontSize' || value.property === 'scope' || value.property === 'content');
     default:
       return false;
   }
@@ -191,6 +210,7 @@ function parseCheck(value: unknown): EvidenceCheck | undefined {
     case 'selected':
     case 'checked':
     case 'expanded':
+    case 'unchanged':
     case 'available':
     case 'editable':
     case 'viewport':
@@ -219,7 +239,7 @@ function isRequirementList(value: unknown): value is Requirement[] {
   return Array.isArray(value) && value.length <= 5 && value.every(isRequirement);
 }
 
-function goalContent(text: string): string {
+export function goalContent(text: string): string {
   return text.replace(/[\p{White_Space}\p{Punctuation}]/gu, '');
 }
 
@@ -254,16 +274,19 @@ export function canReviewRequirements(requirements: Requirement[]): boolean {
   return requirements.length > 1 && requirements.every(item => item.source === 'page');
 }
 
-export function acceptsRequirements(goal: string, proposed: Requirement[], current: Requirement[], review = false): boolean {
+export function acceptsRequirements(goal: string, proposed: Requirement[], current: Requirement[], review = false,
+  verified: readonly number[] = []): boolean {
   if (!proposed.length || !coversGoal(goal, proposed)) return false;
   if (!current.length) return true;
-  // 同一段原话可从「找到入口」改为具体的到达要求，其余条件原样保留。
+  // 只改证据来源。已核对其他条件后，可以请用户确认网页无法核对的剩余结果。
   if (proposed.length === current.length && proposed.some((item, index) => item.source !== current[index].source)
     && proposed.every((item, index) => {
       const before = current[index];
       return goalContent(item.quote) === goalContent(before.quote)
         && (item.source === before.source && item.result === before.result
-          || before.source === 'point' && item.source === 'arrival');
+          || before.source === 'point' && item.source === 'arrival'
+          || verified.length > 0 && !verified.includes(index) && before.source === 'page'
+            && item.source === 'user' && item.result === before.result);
     })) return true;
   if (!review || !canReviewRequirements(current) || proposed.length >= current.length
     || !proposed.every(item => item.source === 'page')) return false;
@@ -318,7 +341,7 @@ function parseNavigation(value: Record<string, unknown>): NavigationDecision | I
   switch (kind) {
     case 'highlight': {
       const target = parseTarget(value);
-      return 'reason' in target ? target : { kind, instruction, ...target };
+      return 'reason' in target ? target : { kind, instruction, ...target, ...(isId(value.routeId) ? { routeId: value.routeId } : {}) };
     }
     case 'message': {
       const { scrollRegion } = value;
@@ -383,7 +406,7 @@ export function parseModelDecision(value: unknown, goal: string): ModelDecision 
   return 'reason' in decision ? decision : { ...decision, ...parseCompletionFields(value, goal) };
 }
 
-const optionalStates = ['expanded', 'selected', 'checked', 'editable', 'canScrollUp', 'canScrollDown'] as const;
+const optionalStates = ['expanded', 'selected', 'checked', 'editable', 'canScrollUp', 'canScrollDown', 'unchanged'] as const;
 
 function isFontSize(value: unknown): boolean {
   const isPixels = (size: unknown) => typeof size === 'number' && Number.isFinite(size) && size >= 0;
@@ -393,14 +416,17 @@ function isFontSize(value: unknown): boolean {
 
 function isEvidence(value: unknown): value is Evidence {
   return isRecord(value)
-    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', 'fontSize', 'stateOnly', ...optionalStates])
+    && hasOnlyKeys(value, ['id', 'role', 'label', 'viewport', 'available', 'region', 'object', 'fontSize', 'stateOnly', 'panel', ...optionalStates])
     && isId(value.id) && isText(value.role, 64, false) && isText(value.label, 240)
     && typeof value.viewport === 'boolean' && typeof value.available === 'boolean'
     && (value.region === undefined || isId(value.region))
     && (value.object === undefined || isId(value.object))
     && (value.fontSize === undefined || isFontSize(value.fontSize))
+    && (value.panel === undefined || isText(value.panel, 120, false) && typeof value.expanded === 'boolean')
     && (value.stateOnly === undefined || (value.stateOnly === true && !value.viewport && !value.available
-      && typeof value.checked === 'boolean' && (value.role === 'radio' || value.role === 'checkbox')))
+      && (typeof value.checked === 'boolean' && (value.role === 'radio' || value.role === 'checkbox')
+        || (value.role === 'region' || value.panel !== undefined && ['button', 'link'].includes(value.role)) && typeof value.expanded === 'boolean'
+        || value.role === 'status' && typeof value.unchanged === 'boolean')))
     && optionalStates.every(key => value[key] === undefined || typeof value[key] === 'boolean');
 }
 
@@ -412,8 +438,18 @@ function isObservation(value: unknown): value is Observation {
     && Array.isArray(value.nodes) && value.nodes.length <= 200 && value.nodes.every(isEvidence);
 }
 
+function isInteractionStep(value: unknown): value is InteractionStep {
+  const named = (item: unknown) => isRecord(item) && hasOnlyKeys(item, ['role', 'label'])
+    && isText(item.role, 64, false) && isText(item.label, 80, false);
+  return isRecord(value) && hasOnlyKeys(value, ['control', 'region', 'object', 'field', 'before', 'after', 'panel'])
+    && named(value.control) && (value.region === undefined || named(value.region))
+    && (value.object === undefined || named(value.object)) && interactionFields.some(field => field === value.field)
+    && (value.panel === undefined || value.field === 'expanded' && isText(value.panel, 80, false))
+    && typeof value.before === 'boolean' && typeof value.after === 'boolean' && value.before !== value.after;
+}
+
 function isReadResult(value: unknown): value is ReadResult {
-  if (!(isRecord(value) && hasOnlyKeys(value, ['query', 'nodes', 'truncated', 'status', 'entrance', 'expandFirst'])
+  if (!(isRecord(value) && hasOnlyKeys(value, ['query', 'nodes', 'truncated', 'status', 'entrance', 'expandFirst', 'interaction'])
     && isReadQuery(value.query) && typeof value.truncated === 'boolean'
     && (value.status === 'ok' || value.status === 'empty' || value.status === 'unavailable')
     && Array.isArray(value.nodes) && value.nodes.length <= 100 && value.nodes.every(isEvidence))) return false;
@@ -423,6 +459,17 @@ function isReadResult(value: unknown): value is ReadResult {
     && Array.isArray(expandFirst) && expandFirst.length > 0 && expandFirst.length <= 3
     && expandFirst.every(id => isId(id) && nodes.some(node => node.id === id && node.available
       && node.expanded === false && pointRoles.has(node.role))))) return false;
+  const { interaction } = value;
+  if (interaction !== undefined) {
+    if (!(status === 'ok' && query.type === 'inspect' && isRecord(interaction)
+      && hasOnlyKeys(interaction, ['id', 'next', 'steps']) && isId(interaction.id)
+      && typeof interaction.next === 'number' && Number.isInteger(interaction.next) && interaction.next >= 0
+      && Array.isArray(interaction.steps) && interaction.steps.length <= interactionStepLimit
+      && interaction.next < interaction.steps.length && interaction.steps.every(isInteractionStep))) return false;
+    const step = interaction.steps[interaction.next] as InteractionStep;
+    if (!nodes.some(node => node.id === query.id && node.available && node.viewport && node.role === step.control.role
+      && node.label === step.control.label && node[step.field] === step.before)) return false;
+  }
   if (entrance === undefined) return true;
   return status === 'ok' && query.type === 'inspect' && query.property === 'scope'
     && nodes.some(node => node.id === query.id && node.available && pointRoles.has(node.role))
@@ -448,7 +495,7 @@ export function isGuideRequest(value: unknown): value is GuideRequest {
   if (requirements !== undefined && (!isRequirementList(requirements)
     || (requirements.length && !coversGoal(value.goal, requirements)))) return false;
   return hasOnlyKeys(value, ['goal', 'page', 'reads', 'finishOnly', 'previous', 'recentAction', 'recentClick',
-    'feedback', 'userAnswer', 'requirements', 'reviewRequirements'])
+    'feedback', 'userAnswer', 'requirements', 'reviewRequirements', 'verifiedRequirements'])
     && isObservation(value.page) && typeof value.finishOnly === 'boolean'
     && Array.isArray(value.reads) && value.reads.length <= guideReadLimit && value.reads.every(isReadResult)
     && (value.previous === undefined || isPrevious(value.previous))
@@ -456,6 +503,9 @@ export function isGuideRequest(value: unknown): value is GuideRequest {
     && (value.recentClick === undefined || isRecentClick(value.recentClick))
     && (value.feedback === undefined || isText(value.feedback, 500))
     && (value.userAnswer === undefined || isText(value.userAnswer, 500))
+    && (value.verifiedRequirements === undefined || (Array.isArray(value.verifiedRequirements)
+      && value.verifiedRequirements.length <= 5
+      && value.verifiedRequirements.every(index => isRequirementIndex(index) && requirements?.[index] !== undefined)))
     && (value.reviewRequirements === undefined
       || (value.reviewRequirements === true && requirements !== undefined && canReviewRequirements(requirements)));
 }

@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { chooseGuide, RejectedGuideDecision } from '../model-client.js';
+import { chooseGuide, GuideResponseTimeout, RejectedGuideDecision } from '../model-client.js';
 import { createGuideSession, guideRequestLimit } from '../session.js';
 import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
-import type { Decision, Evidence, GuideRequest, ReadQuery } from '../../../../api/src/guide-protocol.js';
+import type { Decision, Evidence, GuideRequest, ReadQuery, Requirement } from '../../../../api/src/guide-protocol.js';
 
 const button: Evidence = { id: 2, label: 'Publish settings', role: 'button', viewport: true, available: true };
 const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', viewport: true, available: true };
@@ -24,6 +24,26 @@ it('协议字段不符时只纠正具体字段，并沿用本轮一次重试', a
   expect(choose).toHaveBeenCalledTimes(2);
   expect(choose.mock.lastCall?.[0]).toMatchObject({ feedback: expect.stringContaining('queries 要包含 1 到 3 条补看。') });
   expect(report).toHaveBeenLastCalledWith({ kind: 'paused', text: '当前页面没有发布入口。' });
+});
+
+it('路线遗漏终点时纠正一次，仍失败就用原来核对过的普通高亮', async () => {
+  const fallback = { kind: 'highlight', instruction: '打开发布设置。', targetId: button.id } as const;
+  const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
+    .mockRejectedValueOnce(new RejectedGuideDecision({ reason: 'missing-requirements' }, fallback))
+    .mockRejectedValueOnce(new RejectedGuideDecision({ reason: 'missing-requirements' }, fallback));
+  const apply = vi.fn<GuidePage['apply']>().mockResolvedValue(true);
+  const report = vi.fn();
+  const read = vi.fn<GuidePage['read']>();
+  const session = createGuideSession('打开发布设置并更改显示方式', { choose, report });
+  await session.attach({
+    async snapshot() { return { site: 'example.test', title: '项目', nodes: [button], truncated: true }; },
+    read, apply, async verify() { return true; }, trackScroll() {}, clear() {},
+  });
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.lastCall?.[0].feedback).toContain('requirements');
+  expect(read).not.toHaveBeenCalled();
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ ...fallback, reveal: true });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: fallback.instruction });
 });
 
 it('本地补看和重试都没有定位到目标时暂停，不应用无效指引', async () => {
@@ -191,6 +211,55 @@ it('继续引导时沿用已经收到的公开来源，不再次联网', async (
   });
 });
 
+it('搜索候选打不开时，下一次判断只收到其余候选', async () => {
+  const sources = [
+    { id: 'web-search-1', url: 'https://docs.example.test/help#intro', title: 'Help' },
+    { id: 'web-search-2', url: 'https://docs.example.test/guide', title: 'Guide' },
+  ];
+  const open = vi.fn<NonNullable<GuidePage['open']>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const choose = vi.fn().mockResolvedValueOnce({ kind: 'webSources', results: sources })
+    .mockResolvedValueOnce({ kind: 'openPage', destination: sources[0], index: 0 })
+    .mockResolvedValueOnce({ kind: 'openPage', destination: sources[1], index: 0 });
+  const saveProgress = vi.fn<(progress: GuideProgress) => void>();
+  const session = createGuideSession('打开帮助文档', { choose, useNativeSearch: true, saveProgress, report() {} });
+  await session.attach({
+    async snapshot() { return { site: 'example.test', title: 'Project', nodes: [], truncated: false }; },
+    async read() { return []; }, async apply() { return true; }, async verify() { return true; },
+    trackScroll() {}, clear() {}, open,
+  });
+
+  expect(choose.mock.calls.map(([, , context]) => context)).toEqual([
+    { available: true, results: [] }, { available: false, results: sources }, { available: false, results: [sources[1]] },
+  ]);
+  expect(open.mock.calls.map(([source]) => source)).toEqual(sources);
+  expect(saveProgress.mock.lastCall?.[0].webSources).toBeUndefined();
+});
+
+it('本机重复任务复验通过后，不等待共享目录或模型', async () => {
+  const entry = { site: 'example.test', subjectRole: 'heading',
+    panel: { role: 'region', label: 'Downloads' }, control: { role: 'link', label: 'Installer' }, repeats: ['stored-digest'] };
+  const recall = vi.fn().mockResolvedValue([]);
+  const recallLookups = vi.fn().mockResolvedValue([]);
+  const choose = vi.fn();
+  const report = vi.fn();
+  const session = createGuideSession('指出 Installer 下载链接', { choose, report, entranceExperience: {
+    recallLocal: async () => [entry], recall, recallLookups, async save() {},
+  } });
+  const recallEntrances = vi.fn<NonNullable<GuidePage['recallEntrances']>>().mockResolvedValue({
+    reads: [], completed: '已标出下载链接。',
+  });
+  await session.attach({
+    async snapshot() { return { site: 'example.test', title: 'Downloads', nodes: [], truncated: false }; },
+    async read() { return []; }, async apply() { return true; }, async verify() { return true; },
+    trackScroll() {}, clear() {}, recallEntrances,
+  });
+  expect(recallEntrances).toHaveBeenCalledExactlyOnceWith([entry], [], true);
+  expect(recall).not.toHaveBeenCalled();
+  expect(recallLookups).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已标出下载链接。' });
+});
+
 it('在同一轮用两个各需 12 秒的请求完成补看和高亮', async () => {
   vi.useFakeTimers();
   // 把原生超时信号接到测试时钟，无需实际等待模型。
@@ -237,6 +306,25 @@ it('在同一轮用两个各需 12 秒的请求完成补看和高亮', async () 
     fetch.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it('已收到响应头的超时等待用户重试，页面继续变化也不会重发', async () => {
+  const choose = vi.fn().mockRejectedValue(new GuideResponseTimeout('等待模型响应超时，可以重试。'));
+  const report = vi.fn();
+  const view: GuidePage = {
+    async snapshot() { return { site: 'example.test', title: '练习页', nodes: [], truncated: false }; },
+    async read() { return []; }, async apply() { return true; }, async verify() { return true; },
+    trackScroll() {}, clear() {},
+  };
+  const session = createGuideSession('找到通知设置', { choose, report });
+  await session.attach(view);
+  await session.refresh('soft');
+  await session.refresh('user');
+  session.detach('navigation');
+  await session.attach(view);
+
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenLastCalledWith({ kind: 'paused', text: '等待模型响应超时，可以重试。' });
 });
 
 it('自动重试用到最后一次额度时，只要求模型利用已有证据', async () => {
@@ -299,9 +387,9 @@ it('找到正确入口时，一次回复同时给出条件和证据并结束', a
     async read() { return []; }, async apply() { return true; }, verify, trackScroll() {}, clear() {},
   });
   expect(choose).toHaveBeenCalledOnce();
-  expect(verify).toHaveBeenCalledExactlyOnceWith([
+  expect(verify).toHaveBeenCalledExactlyOnceWith({ proofs: [
     { source: 'point', targetId: 2, checks: [{ id: 2, field: 'label', equals: button.label }] },
-  ], '已完成。找到发布设置。', true);
+  ], finish: { text: '已完成。找到发布设置。' }, reveal: true });
   expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布设置。' });
 });
 
@@ -381,9 +469,9 @@ it.each([true, false])('同一入口的两个目标先复查（能消除冲突�
   });
   expect(choose.mock.calls[1]?.[0].feedback).toContain('多个控件');
   if (canResolve) {
-    expect(verify).toHaveBeenCalledExactlyOnceWith([
+    expect(verify).toHaveBeenCalledExactlyOnceWith({ proofs: [
       { source: 'point', targetId: button.id, checks: entryProof.checks },
-    ], '已完成。找到发布入口。', true);
+    ], finish: { text: '已完成。找到发布入口。' }, reveal: true });
     expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。找到发布入口。' });
   } else {
     expect(verify).not.toHaveBeenCalled();
@@ -392,21 +480,22 @@ it.each([true, false])('同一入口的两个目标先复查（能消除冲突�
   }
 });
 
-it('筛选已生效却卡在到达页面的条件时，可重新归并同一个网页结果', async () => {
+it.each([false, true])('同一筛选结果可归并条件，并保留目的页的确认要求（%s）', async needsConfirmation => {
   const goal = '打开活动记录，将筛选切成只看归档，筛选生效就行。';
   const title: Evidence = { ...heading, label: '活动记录', role: 'heading' };
   const selected: Evidence = { ...button, label: '范围：仅归档', expanded: false };
   const checks = [{ id: selected.id, field: 'label', equals: selected.label }] as const;
-  const verify = vi.fn<GuidePage['verify']>().mockImplementation(async proofs =>
+  const verify = vi.fn<GuidePage['verify']>().mockImplementation(async ({ proofs }) =>
     proofs.every(proof => proof.checks.some(check => check.id === selected.id)));
   const report = vi.fn();
+  const requirements: Requirement[] = [
+    { quote: '打开活动记录', result: '已打开活动记录', source: 'page' },
+    { quote: '将筛选切成只看归档', result: '选中仅归档', source: 'page' },
+    { quote: '筛选生效就行', result: '筛选已生效', source: 'page' },
+  ];
+  const confirmation = '确认活动记录属于要查看的账号。';
   const choose = vi.fn<(input: GuideRequest) => Promise<Decision>>()
-    .mockResolvedValueOnce({ kind: 'keep',
-      requirements: [
-        { quote: '打开活动记录', result: '已打开活动记录', source: 'page' },
-        { quote: '将筛选切成只看归档', result: '选中仅归档', source: 'page' },
-        { quote: '筛选生效就行', result: '筛选已生效', source: 'page' },
-      ],
+    .mockResolvedValueOnce({ kind: 'keep', requirements,
       proofs: [
         { index: 0, checks: [{ id: title.id, field: 'label', equals: title.label }] },
         { index: 1, checks: [...checks] },
@@ -416,16 +505,22 @@ it('筛选已生效却卡在到达页面的条件时，可重新归并同一个�
       requirements: [{ quote: goal, result: '活动记录已筛为仅归档', source: 'page' }],
       proofs: [{ index: 0, checks: [...checks] }],
     });
-  const session = createGuideSession(goal, { choose, report });
+  const progress = needsConfirmation ? { requirements, confirmed: [], arrivalConfirmation: { index: 1, text: confirmation } } : undefined;
+  const session = createGuideSession(goal, { choose, report, progress });
   await session.attach({
     async snapshot() { return { title: title.label, site: 'example.test', nodes: [title, selected], truncated: false }; },
     async read() { return []; }, async apply() { return true; }, verify, trackScroll() {}, clear() {},
   });
   expect(choose.mock.calls[1]?.[0]).toMatchObject({ goal, reviewRequirements: true,
-    feedback: '当前已通过下标 1、2，待核对下标 0。无需归并时，优先处理待核对项。' });
+    feedback: expect.stringContaining('当前已通过下标 1、2，待核对下标 0。无需归并时，优先处理待核对项。') });
   expect(choose.mock.calls[1]?.[0].requirements).toHaveLength(3);
-  expect(verify).toHaveBeenLastCalledWith([{ source: 'page', checks }], '已完成。活动记录已筛为仅归档。');
-  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。活动记录已筛为仅归档。' });
+  if (needsConfirmation) {
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'confirm', index: 0, result: confirmation }));
+    await session.confirm(0);
+  }
+  const text = needsConfirmation ? '已完成。活动记录已筛为仅归档（由你确认）。' : '已完成。活动记录已筛为仅归档。';
+  expect(verify).toHaveBeenLastCalledWith({ proofs: [{ source: 'page', checks }], finish: { text } });
+  expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text });
 });
 
 it.each([true, false])('复核未归并的条件时，只保留当前仍可验证的证明 (%s)', async stillPublished => {
@@ -447,7 +542,7 @@ it.each([true, false])('复核未归并的条件时，只保留当前仍可验�
     .mockResolvedValueOnce({ kind: 'keep', proofs: [{ index: 1, checks: [archiveCheck] }] });
   const report = vi.fn();
   let snapshotCount = 0;
-  const verify = vi.fn<GuidePage['verify']>().mockImplementation(async proofs => proofs.every(proof =>
+  const verify = vi.fn<GuidePage['verify']>().mockImplementation(async ({ proofs }) => proofs.every(proof =>
     proof.checks.every(check => check.id === archive.id || (check.id === published.id && (snapshotCount === 1 || stillPublished)))));
   const session = createGuideSession(goal, { choose, report });
   await session.attach({
@@ -460,12 +555,12 @@ it.each([true, false])('复核未归并的条件时，只保留当前仍可验�
   });
 
   expect(choose).toHaveBeenCalledTimes(2);
-  expect(verify).toHaveBeenNthCalledWith(3, [{ source: 'page', checks: [publishedCheck] }]);
+  expect(verify).toHaveBeenNthCalledWith(3, { proofs: [{ source: 'page', checks: [publishedCheck] }] });
   expect(choose.mock.calls[1]?.[0].feedback).toContain(`当前已通过下标 ${stillPublished ? '0' : '无'}`);
   expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ kind: stillPublished ? 'complete' : 'paused' }));
-  if (stillPublished) expect(verify).toHaveBeenLastCalledWith([
+  if (stillPublished) expect(verify).toHaveBeenLastCalledWith({ proofs: [
     { source: 'page', checks: [publishedCheck] }, { source: 'page', checks: [archiveCheck] },
-  ], '已完成。网页已发布，已开启归档。');
+  ], finish: { text: '已完成。网页已发布，已开启归档。' } });
 });
 
 it('页面证据只能完成网页部分，用户确认后仍须复查现场', async () => {
@@ -494,7 +589,7 @@ it('页面证据只能完成网页部分，用户确认后仍须复查现场', a
   expect(report.mock.calls.some(([status]) => status.kind === 'complete')).toBe(false);
 });
 
-it('先展示一个入口，侧栏继续后再高亮下一处并完成', async () => {
+it('即使模型反序提交证明，也先展示原目标里的第一个入口', async () => {
   const share = { ...button, id: 3, label: 'Share' };
   const apply = vi.fn().mockResolvedValue(true);
   const verify = vi.fn().mockResolvedValue(true);
@@ -504,7 +599,7 @@ it('先展示一个入口，侧栏继续后再高亮下一处并完成', async (
     { quote: '和分享入口', result: '分享入口', source: 'point' },
   ], proofs: [button, share].map((item, index) => ({ index, targetId: item.id,
     checks: [{ id: item.id, field: 'label', equals: item.label }],
-  })) });
+  })).reverse() });
   const session = createGuideSession('找到发布设置和分享入口', { choose, report });
   await session.attach({
     async snapshot() { return { title: 'Project', site: 'example.test', nodes: [button, share], truncated: false }; },
@@ -514,7 +609,7 @@ it('先展示一个入口，侧栏继续后再高亮下一处并完成', async (
   expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'confirm', source: 'point', index: 0 }));
   await session.confirm(0);
   expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。发布设置，分享入口。' });
-  expect(verify.mock.lastCall?.[0].at(-1).targetId).toBe(share.id);
+  expect(verify.mock.lastCall?.[0].proofs.at(-1).targetId).toBe(share.id);
   expect(choose).toHaveBeenCalledOnce();
 });
 
@@ -568,7 +663,7 @@ it('组合目标可沿同一观察累积证据，仍在结束前复查两项', a
   });
   expect(report).toHaveBeenLastCalledWith({ kind: 'guiding', text: '查看归档状态。' });
   await session.refresh('soft');
-  expect(verify.mock.lastCall?.[0]).toHaveLength(2);
+  expect(verify.mock.lastCall?.[0].proofs).toHaveLength(2);
   expect(report).toHaveBeenLastCalledWith({ kind: 'complete', text: '已完成。已发布，已归档。' });
 });
 
@@ -593,7 +688,7 @@ it('需要网页外确认时，仍先让用户看见已找到的入口', async (
   evidence = [];
   await session.refresh('user');
   await session.confirm(1);
-  expect(verify).toHaveBeenLastCalledWith([], '已完成。发布设置入口，收件人已收到通知（由你确认）。');
+  expect(verify).toHaveBeenLastCalledWith({ proofs: [], finish: { text: '已完成。发布设置入口，收件人已收到通知（由你确认）。' } });
 });
 
 it('合并局部补看，等用户操作后再完成自然语言目标', async () => {

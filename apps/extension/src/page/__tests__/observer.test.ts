@@ -20,7 +20,7 @@ it('观察开放 Shadow DOM 内的内容变化', async () => {
   }
 });
 
-it('报告页面变更和导航，停止后取消所有订阅', async () => {
+it('区分同文档地址变化和离开文档，停止后取消订阅', async () => {
   const checkTarget = vi.fn();
   const notify = vi.fn();
   const button = document.createElement('button');
@@ -32,14 +32,16 @@ it('报告页面变更和导航，停止后取消所有订阅', async () => {
     expect(checkTarget).toHaveBeenCalledOnce();
 
     window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(notify).toHaveBeenCalledExactlyOnceWith('page-left');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(notify.mock.calls).toEqual([['page-route'], ['page-route'], ['page-left']]);
 
     stop();
     button.remove();
     window.dispatchEvent(new PopStateEvent('popstate'));
     await Promise.resolve();
     expect(checkTarget).toHaveBeenCalledOnce();
-    expect(notify).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledTimes(3);
   } finally {
     stop();
     button.remove();

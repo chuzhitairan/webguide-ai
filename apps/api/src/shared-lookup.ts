@@ -1,4 +1,6 @@
-import { isLookupQuery } from './guide-protocol.js';
+import { isExperienceKey } from './arrival-hint.js';
+import { interactionFields, interactionStepLimit, isLookupQuery, pointRoles } from './guide-protocol.js';
+import type { InteractionStep } from './guide-protocol.js';
 
 export const sharedLookupPath = '/api/v1/experience/lookups';
 export const sharedLookupUrl = 'https://webguide.chuzhitairan.com' + sharedLookupPath;
@@ -7,6 +9,8 @@ export const sharedLookupLegacyVersion = 1;
 export const sharedLookupVersion = 2;
 export const sharedLookupLimit = 30;
 export const sharedLookupLifetimeMs = 30 * 86_400_000;
+export const sharedInteractionCapability = 'state-routes';
+export const navigationStepLimit = 3;
 
 type LabelledRole = { role: string; label: string };
 export type SharedLookupInput = { site: string; term: string; query: string; panel: LabelledRole };
@@ -16,8 +20,15 @@ export type SharedEntranceInput = {
 export type SharedHeadingInput = {
   kind: 'heading'; site: string; caption: string; option: string; direction: 'increased' | 'decreased'; beforePx: number;
 };
-export type SharedExperienceInput = SharedLookupInput | SharedEntranceInput | SharedHeadingInput;
+export type SharedInteractionInput = { kind: 'interaction'; site: string; steps: Omit<InteractionStep, 'object' | 'panel'>[] };
+export type SharedNavigationHop = { control: LabelledRole; scopeKey: string; destinationKey: string; titleKey: string; linkKey?: string };
+export type NavigationCompletion = 'state' | 'arrival-and-state';
+export type SharedNavigationInput = { kind: 'navigation'; site: string; key: string; navigation: SharedNavigationHop[];
+  steps: SharedInteractionInput['steps']; completion?: NavigationCompletion };
+export type SharedExperienceInput = SharedLookupInput | SharedEntranceInput | SharedHeadingInput | SharedInteractionInput | SharedNavigationInput;
 export type SharedExperience = SharedExperienceInput & { id: string; expiresAt: number };
+export type SharedInteraction = SharedInteractionInput & { id: string; expiresAt: number };
+export type SharedNavigation = SharedNavigationInput & { id: string; expiresAt: number };
 
 // 接口只按浏览器看到的主机名整理经验，不请求这些网站。
 export function isExperienceSite(value: unknown): value is string {
@@ -47,6 +58,48 @@ function isEntranceIntents(value: unknown): value is string[][] {
     && words.every(word => typeof word === 'string' && /^(?=.*\p{L})[\p{L}\p{N}]{2,24}$/u.test(word)));
 }
 
+export function isSharedInteraction(entry: SharedExperienceInput): entry is SharedInteractionInput {
+  return 'kind' in entry && entry.kind === 'interaction';
+}
+
+export function isSharedNavigation(entry: SharedExperienceInput): entry is SharedNavigationInput {
+  return 'kind' in entry && entry.kind === 'navigation';
+}
+
+export function isNavigationCompletionStep(step: InteractionStep) {
+  return (step.field === 'checked' || step.field === 'selected') && !step.object && !step.panel;
+}
+
+function isShortLabel(item: LabelledRole) {
+  return item.label.length <= 80 && !/:\/\/|[\p{N}]{5}/u.test(item.label);
+}
+
+function parseSharedStep(value: unknown): SharedInteractionInput['steps'][number] | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const step = value as Record<string, unknown>;
+  if (Object.keys(step).some(key => !['control', 'region', 'field', 'before', 'after'].includes(key))) return;
+  const control = parseLabelledRole(step.control);
+  const region = parseLabelledRole(step.region);
+  const field = interactionFields.find(name => name === step.field);
+  const { before, after } = step;
+  // 只收现有的状态字段和短界面标签。对象身份、页面地址、输入内容和任务原文不属于共享条目。
+  if (!control || !pointRoles.has(control.role) || 'region' in step && !region || !field
+    || typeof before !== 'boolean' || typeof after !== 'boolean' || before === after) return;
+  if (!isShortLabel(control) || region && !isShortLabel(region)) return;
+  return { control, ...(region ? { region } : {}), field, before, after };
+}
+
+function parseSharedNavigationHop(value: unknown): SharedNavigationHop | undefined {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== ('linkKey' in value ? 5 : 4)) return;
+  const { control: named, scopeKey, destinationKey, titleKey, linkKey } = value as Partial<SharedNavigationHop>;
+  const control = parseLabelledRole(named);
+  if (control?.role === 'link' && isShortLabel(control) && isExperienceKey(scopeKey)
+    && isExperienceKey(destinationKey) && isExperienceKey(titleKey)
+    && (!('linkKey' in value) || isExperienceKey(linkKey) && linkKey !== destinationKey)) {
+    return { control, scopeKey, destinationKey, titleKey, ...(linkKey ? { linkKey } : {}) };
+  }
+}
+
 export function parseSharedExperience(value: unknown): SharedExperienceInput | undefined {
   if (!value || typeof value !== 'object') return;
   const entry = value as Record<string, unknown>;
@@ -72,6 +125,20 @@ export function parseSharedExperience(value: unknown): SharedExperienceInput | u
     && (entry.direction === 'increased' || entry.direction === 'decreased') && typeof entry.beforePx === 'number'
     && Number.isFinite(entry.beforePx) && entry.beforePx > 0 && entry.beforePx <= 512) {
     return { kind: 'heading', site, caption: entry.caption, option: entry.option, direction: entry.direction, beforePx: entry.beforePx };
+  }
+  if ((entry.kind !== 'interaction' && entry.kind !== 'navigation') || !Array.isArray(entry.steps)
+    || !entry.steps.length || entry.steps.length > interactionStepLimit) return;
+  const steps = entry.steps.map(parseSharedStep);
+  if (!steps.every(step => step !== undefined)) return;
+  if (entry.kind === 'interaction' && size === 3) return { kind: 'interaction', site, steps };
+  if (entry.kind === 'navigation' && size === ('completion' in entry ? 6 : 5) && isExperienceKey(entry.key)
+    && Array.isArray(entry.navigation) && entry.navigation.length >= 1 && entry.navigation.length <= navigationStepLimit) {
+    const { completion } = entry;
+    if ('completion' in entry && ((completion !== 'state' && completion !== 'arrival-and-state')
+      || steps.length !== 1 || !isNavigationCompletionStep(steps[0]))) return;
+    const navigation = entry.navigation.map(parseSharedNavigationHop);
+    if (navigation.every(hop => hop !== undefined)) return { kind: 'navigation', site, key: entry.key, navigation, steps,
+      ...(completion === 'state' || completion === 'arrival-and-state' ? { completion } : {}) };
   }
 }
 

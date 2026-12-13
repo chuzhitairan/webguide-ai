@@ -1,12 +1,15 @@
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium, test as base } from '@playwright/test';
+import { chromium, expect, test as base } from '@playwright/test';
 import type { FrameLocator, Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '../../apps/api/src/guide.js';
 import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
 import type { ExperienceHint, VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
 import { sharedLookupUrl } from '../../apps/api/src/shared-lookup.js';
+import { arrivalHintUrl } from '../../apps/api/src/arrival-hint.js';
+import { experienceEvidenceUrl } from '../../apps/api/src/experience-evidence.js';
+import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
@@ -51,11 +54,17 @@ export async function mockModel(panel: Page, key: string,
   context.on('requestfailed', disconnected);
   await context.route(endpoint, reply);
   await controls.getByLabel('模型服务').selectOption('custom');
-  await controls.getByText('模型设置', { exact: true }).click();
+  // 配置模拟接口时直接展开设置，卡片调整高度时也能准备好用例。
+  const details = controls.locator('details.settings');
+  await details.evaluate((element: HTMLDetailsElement) => { element.open = true; });
   await controls.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
   await controls.getByLabel('模型名称').fill('test-model');
-  await controls.getByLabel('启用导航经验（试验）').setChecked(useExperience);
-  await controls.getByText('模型设置', { exact: true }).click();
+  const experience = controls.getByRole('checkbox', { name: '使用导航经验' });
+  await experience.evaluate((checkbox: HTMLInputElement, checked) => {
+    if (checkbox.checked !== checked) checkbox.click();
+  }, useExperience);
+  await expect(experience).toBeChecked({ checked: useExperience });
+  await details.evaluate((element: HTMLDetailsElement) => { element.open = false; });
   return async () => {
     for (const controller of pending.values()) controller.abort();
     context.off('requestfailed', disconnected);
@@ -63,16 +72,29 @@ export async function mockModel(panel: Page, key: string,
   };
 }
 
-export const test = base.extend<{ showTrialConsent: boolean; launchInDock: boolean; extension: { panel: Page; activate(site: Page): Promise<void> } }>({
-  showTrialConsent: [false, { option: true }],
+// 只让测试副本的嵌入卡片跳过启动。独立小窗口仍加载同一份生产入口。
+async function skipEmbeddedDockStartup(testExtension: string) {
+  const file = resolve(testExtension, 'dock.html');
+  const html = await readFile(file, 'utf8');
+  const script = html.match(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"[^>]*><\/script>/);
+  if (!script) throw new Error('Could not find the built dock entry in dock.html');
+  await writeFile(file, html.replace(script[0], '<script type="module" src="/test-dock-entry.js"></script>'));
+  await writeFile(resolve(testExtension, 'test-dock-entry.js'), `if (window.top === window) void import(${JSON.stringify(script[1])});\n`);
+}
+
+export const test = base.extend<{ showSharingPrompt: boolean; launchInDock: boolean; embeddedDockUnavailable: boolean;
+  extension: { panel: Page; activate(site: Page): Promise<void> } }>({
+  showSharingPrompt: [false, { option: true }],
   launchInDock: [false, { option: true }],
-  extension: async ({ showTrialConsent, launchInDock }, use, testInfo) => {
+  embeddedDockUnavailable: [false, { option: true }],
+  extension: async ({ showSharingPrompt, launchInDock, embeddedDockUnavailable }, use, testInfo) => {
     const root = resolve(testInfo.outputDir);
     await mkdir(root, { recursive: true });
     const profile = await mkdtemp(resolve(root, 'chromium-'));
     try {
       const testExtension = resolve(profile, 'extension');
       await cp(extension, testExtension, { recursive: true });
+      if (embeddedDockUnavailable) await skipEmbeddedDockStartup(testExtension);
       const context = await chromium.launchPersistentContext(profile, {
         channel: 'chromium',
         args: ['--disable-extensions-except=' + testExtension, '--load-extension=' + testExtension,
@@ -80,14 +102,19 @@ export const test = base.extend<{ showTrialConsent: boolean; launchInDock: boole
         headless: true,
       });
       try {
-        // 共享经验默认开启。只有专项场景替换这条拦截并连接独立的测试库。
+        // 只有专项场景替换这些拦截并连接独立测试库，浏览器不接触线上的经验服务。
         await context.route(sharedLookupUrl + '*', route => route.fulfill({ status: 503 }));
+        await context.route(arrivalHintUrl + '*', route => route.fulfill({ status: 503 }));
+        await context.route(experienceEvidenceUrl, route => route.fulfill({ status: 503 }));
+        await context.route(trialRecordUrl, route => route.abort());
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
         const extensionId = new URL(worker.url()).hostname;
+        // Chromium can expose a newly started worker before it registers the toolbar listener.
+        await expect.poll(() => worker.evaluate(() => Reflect.get(globalThis, 'chrome').action.onClicked.hasListeners())).toBe(true);
         const panel = context.pages()[0] ?? await context.newPage();
         if (!launchInDock) {
           await panel.goto('chrome-extension://' + extensionId + '/sidepanel.html');
-          if (!showTrialConsent) await panel.getByRole('button', { name: '暂不开启' }).click();
+          if (!showSharingPrompt) await panel.getByRole('button', { name: '暂不开启' }).click();
         }
         let debuggingBrowser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
         try {
@@ -122,4 +149,4 @@ export const test = base.extend<{ showTrialConsent: boolean; launchInDock: boole
     }
   },
 });
-export { expect } from '@playwright/test';
+export { expect };

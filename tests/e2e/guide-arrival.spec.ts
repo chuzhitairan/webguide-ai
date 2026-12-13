@@ -89,6 +89,69 @@ test('列表条目标题和列表工具不能证明已经打开详情', async ({
   }
 });
 
+for (const hasArticle of [true, false]) {
+  test(`到达证明缺正文时补看标题所属内容区（${hasArticle ? '含正文' : '只有旁栏'}）`, async ({ extension: { panel, activate } }) => {
+    const url = 'https://workspace.example/handbook';
+    const title = '部署手册';
+    const goal = '打开部署手册，切换到精简模式。';
+    const description = '本手册说明如何准备项目环境和发布应用。';
+    const token = 'webguide-test-token-000000';
+    let sawContent = false;
+    const closeMock = await mockModel(panel, token, async input => {
+      const compact = input.page.nodes.find(node => node.label === '精简模式')!;
+      const header = input.page.nodes.find(node => node.role === 'banner' && node.label === title)!;
+      const main = input.page.nodes.find(node => node.role === 'main')!;
+      const requirements = [
+        { start: null, result: '已打开部署手册', source: 'arrival' },
+        { start: '切换到精简模式', result: '已切换到精简模式', source: 'page' },
+      ];
+      if (!compact.checked) return { kind: 'highlight', targetId: compact.id, requirements, instruction: '选择精简模式。' };
+
+      const checkLabel = (node: typeof header) => ({ id: node.id, field: 'label', equals: node.label });
+      const reading = input.reads?.find(read => read.query.type === 'inspect' && read.query.property === 'content');
+      if (reading) {
+        sawContent = true;
+        if (!hasArticle) {
+          expect(reading.nodes).toEqual([]);
+          return { kind: 'blocked', instruction: '当前页面未显示手册正文。' };
+        }
+        expect(input.feedback).toContain('扩展已补看标题');
+        expect(input.verifiedRequirements).toEqual([1]);
+        expect(reading.nodes.map(node => node.label)).toEqual([title, description]);
+        return { kind: 'keep', proofs: [{ index: 0, checks: reading.nodes.map(checkLabel) }] };
+      }
+      return { kind: 'keep', proofs: [
+        { index: 0, checks: [checkLabel(header), checkLabel(main)] },
+        { index: 1, checks: [{ id: compact.id, field: 'checked', equals: true }] },
+      ] };
+    });
+    try {
+      const context = panel.context();
+      await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+        <main><header aria-labelledby="title"><h1 id="title">${title}</h1></header>
+        <aside><p>站点帮助和目录。</p></aside>
+        <label><input type="checkbox">精简模式</label>
+        ${hasArticle ? `<p>${description}</p>` : `<nav><p>${description}</p></nav>`}</main>` }));
+      const site = await context.newPage();
+      await site.goto(url);
+      await site.bringToFront();
+      await activate(site);
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(token);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+
+      const choice = site.getByRole('checkbox', { name: '精简模式' });
+      await expect(choice).toHaveClass(/driver-active-element/);
+      await choice.click();
+      await expect(panel.getByRole('status')).toHaveText(hasArticle
+        ? '已完成。已打开部署手册，已切换到精简模式。' : '当前页面未显示手册正文。');
+      expect(sawContent).toBe(true);
+    } finally {
+      await closeMock();
+    }
+  });
+}
+
 for (const outcome of ['到达新页面', '跳转取消后恢复原页面'] as const) {
   test(`浏览器等待导航响应时先暂停观察，${outcome}`, async ({ extension: { panel } }) => {
     const origin = 'https://workspace.example';

@@ -39,6 +39,34 @@ it('观察控件的名称和可用状态，省略隐藏节点、表单内容和�
   expect(observation.resolve(navigation!.id)?.element).toBe(document.querySelector('button'));
 });
 
+it('同名面板的关联换到别的节点时撤销旧控件编号', () => {
+  document.body.innerHTML = '<main><button aria-controls="first">Settings</button>'
+    + '<section id="first" aria-label="Appearance" hidden></section>'
+    + '<section id="second" aria-label="Appearance"></section></main>';
+  const observation = createObservation(document);
+  const opener = observation.page().nodes.find(node => node.label === 'Settings')!;
+  expect(opener).toMatchObject({ panel: 'Appearance', expanded: false });
+  document.querySelector('button')!.setAttribute('aria-controls', 'second');
+  expect(observation.resolve(opener.id)).toBeUndefined();
+  const rebound = observation.page().nodes.find(node => node.label === 'Settings')!;
+  expect(rebound).toMatchObject({ panel: 'Appearance', expanded: true });
+  expect(rebound.id).not.toBe(opener.id);
+});
+
+it('优先观察刚打开的面板，并按控件的实际关联补看', () => {
+  document.body.innerHTML = '<main><button aria-controls="filters">Filters</button>'
+    + '<button>Unrelated</button>'.repeat(50)
+    + '<section id="filters" aria-label="Filters"></section></main>';
+  const opener = document.querySelector('button')!;
+  const observation = createObservation(document, opener);
+  const id = observation.page().nodes.find(node => node.label === 'Filters' && node.role === 'button')!.id;
+  document.querySelector('#filters')!.innerHTML = '<label><input type="checkbox">Archived</label>';
+  expect(observation.page().nodes).toContainEqual(expect.objectContaining({ label: 'Archived', role: 'checkbox' }));
+  expect(observation.read({ type: 'search', query: 'Archived', region: id })).toMatchObject({
+    status: 'ok', nodes: expect.arrayContaining([expect.objectContaining({ label: 'Archived', role: 'checkbox' })]),
+  });
+});
+
 it('在指定区域找到首读未返回的控件，保留查询和原有编号', () => {
   document.body.innerHTML = '<main><button>Export</button><aside aria-label="Properties">'
     + '<button>Layout</button>' + '<button>Formatting</button>'.repeat(150)
@@ -159,6 +187,21 @@ it('检查同一编号时读取复选框当前状态，并保留选中行与页�
   expect(observation.read(query)).toEqual({
     query, nodes: [{ ...checkbox, checked: true }], truncated: false, status: 'ok',
   });
+});
+
+it('用原生复选框实现开关时，始终读取当前选中状态', () => {
+  document.body.innerHTML = '<label>Reduced motion <input type="checkbox" role="switch"></label>'
+    + '<button role="switch" aria-checked="true">Show captions</button>';
+  const observation = createObservation(document);
+  const nodes = observation.page().nodes;
+  const reduced = nodes.find(node => node.label === 'Reduced motion')!;
+  expect(reduced).toMatchObject({ role: 'switch', checked: false });
+  expect(nodes).toContainEqual(expect.objectContaining({ label: 'Show captions', role: 'switch', checked: true }));
+
+  const input = document.querySelector('input')!;
+  input.checked = true;
+  input.setAttribute('aria-checked', 'false');
+  expect(observation.resolve(reduced.id)?.evidence.checked).toBe(true);
 });
 
 it('通过可见标签定位透明的输入控件，并从输入控件复查选中状态', () => {

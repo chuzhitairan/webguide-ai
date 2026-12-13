@@ -4,7 +4,7 @@
 
 ## 1. 采用方式及理由
 
-项目使用 **npm workspaces**，扩展和服务端共用根目录的依赖锁文件。扩展直接调用用户配置的模型。组内服务器负责共享导航经验和保存试用记录，本机 Fastify 服务也可用于测试模型接口。
+项目使用 **npm workspaces**，扩展和服务端共用根目录的依赖锁文件。扩展直接调用用户配置的模型。经验服务负责保存和分发共享经验、汇总核验结果。本机 Fastify 服务也可用于测试模型接口。
 
 | 选择 | 本项目取舍 |
 | --- | --- |
@@ -59,8 +59,10 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 | 1. 开始任务 | [App.tsx](../../apps/extension/src/sidepanel/App.tsx) · [controller.ts](../../apps/extension/src/guide/controller.ts) | 卡片收集目标和模型设置，后台保存这一窗口的引导状态。 |
 | 2. 观察网页 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [snapshot.ts](../../apps/extension/src/page/snapshot.ts) · [page-semantics.ts](../../apps/extension/src/page/page-semantics.ts) | 页面脚本读取控件和所属区域，为本轮可引用的候选分配编号。 |
 | 3. 决定下一步 | [session.ts](../../apps/extension/src/guide/session.ts) · [model-client.ts](../../apps/extension/src/guide/model-client.ts) · [guide-protocol.ts](../../apps/api/src/guide-protocol.ts) | 会话决定何时请求模型、补看或收尾。协议定义模型和扩展可以互相发送什么。 |
-| 4. 显示和核对 | [guide-page.ts](../../apps/extension/entrypoints/guide-page.ts) · [renderer.ts](../../apps/extension/src/page/renderer.ts) | 页面按当前编号重新检查位置，再画蓝框。用户点击或换页后回到观察。 |
-| 5. 保存与复用 | [session-experience.ts](../../apps/extension/src/guide/session-experience.ts) · [trial-routes.ts](../../apps/api/src/trial-routes.ts) | 扩展读取和贡献核对过的经验。服务端分别保存共享经验与试用记录。 |
+| 4. 显示和核对 | [completion.ts](../../apps/extension/src/guide/completion.ts) · [completion-proof.ts](../../apps/extension/src/page/completion-proof.ts) · [renderer.ts](../../apps/extension/src/page/renderer.ts) | 会话检查缺哪些证明，以及是否还要请用户确认。网页复查真实位置、到达或设置状态后再显示结果。 |
+| 5. 保存与复用 | [session-experience.ts](../../apps/extension/src/guide/session-experience.ts) · [experience-routes.ts](../../apps/api/src/experience-routes.ts) · [experience-evidence-store.ts](../../apps/api/src/experience-evidence-store.ts) | 扩展的经验模块读取、贡献条目和提交核验结果。服务器按站点分发目录，对同一轮引导的核验结果去重。 |
+
+要改卡片和小窗口在哪里显示，从 [window-dock.ts](../../apps/extension/src/guide/window-dock.ts) 开始。要改暂停、恢复或当前任务的开页设置，从 [controller.ts](../../apps/extension/src/guide/controller.ts) 开始。浏览器发出的点击、标签切换和窗口关闭事件从 [background.ts](../../apps/extension/entrypoints/background.ts) 接入。
 
 2026-11-18 更新：课程 Git 仓库已经建立，文档基线通过组长直接验收的 PR #3 交付；工程实施沿用现有仓库，从合入 main 的基线创建独立 codex/ 分支，不重复初始化。可提交范围为 apps、packages、scripts、tests、docs、必要根配置与研究摘要。research/repos、课程原件、tmp、浏览器配置、构建输出、依赖、日志与 .env 排除；已有课程文件保持原位。提交前核对实际暂存清单，不运行无差别 git add .。
 
@@ -75,6 +77,7 @@ Node 24 是仍受支持、较成熟的 LTS 选择，并非当日最新主版本�
 | npm run dev:extension | WXT 开发模式，默认不自动打开浏览器 |
 | npm run dev:api | 仅监听 127.0.0.1:43130；端口占用明确报错 |
 | npm run check | 依次运行类型检查、静态检查、单元测试、生产构建和产物核对 |
+| npm run package:extension | 构建扩展、生成 Chrome 和 Edge 共用的 ZIP 并检查产物 |
 | npm run test:e2e | 构建并加载扩展，在独立 Chromium 中回归页面观察、指路、完成、经验和恢复 |
 
 WXT 设置关闭自动启动浏览器，避免进入个人 Edge 配置；需要调试时显式选择独立配置。正式 Edge 加载仍是发布前的兼容检查，不把它分解成连续要求用户操作的小实验。[WXT 浏览器启动配置](https://wxt.dev/guide/essentials/config/browser-startup)提供关闭自动启动的入口；[Playwright 扩展文档](https://playwright.dev/docs/chrome-extensions)说明使用其配套 Chromium 与持久化上下文，不能依赖个人 Edge 的命令行加载。
@@ -82,6 +85,12 @@ WXT 设置关闭自动启动浏览器，避免进入个人 Edge 配置；需要�
 CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run check`。浏览器作业使用锁定版本的 Playwright 容器，执行 `npm run test:e2e`。Windows 含中文与空格的路径由本机检查覆盖。
 
 构建输出为 `apps/extension/.output/chrome-mv3`。浏览器测试通过普通扩展标签页打开同一个侧栏页面。
+
+### 生成预览安装包
+
+在仓库根目录运行 `npm run package:extension`。命令用 WXT 生成 `apps/extension/.output/webguide-ai-v<版本>-chrome-edge.zip`，版本来自扩展的 `package.json`，写入 `manifest.json` 和压缩包文件名。[WXT 打包说明](https://wxt.dev/guide/essentials/publishing.html)
+
+准备新预览版时，用对应版本的代码运行 `npm run check` 和相关浏览器回归。解压生成的 ZIP，选中直接包含 `manifest.json` 的文件夹加载，也可运行 `node scripts/check-build.mjs "解压目录"` 检查扩展入口、脚本和样式。验证后，把 ZIP 附到同版本的 GitHub Preview Release，再更新根 README 和产品主页的下载链接。课程文档的 Release 另有版本号，扩展链接指向带 ZIP 的具体版本。
 
 ## 5. 页面工具与扩展权限
 
@@ -91,7 +100,9 @@ CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run c
 
 ## 6. 扩展直连与模型配置
 
-开发版在「模型服务」选择预设后只需填写对应的 API 密钥。新安装默认选 DeepSeek 官方，之前保存的模型设置会沿用。「模型设置」里可以更换模型名称，切到「自定义接口」也可以填写 API 地址。扩展后台用 HTTPS 直连该服务。地址和模型保存在本地，密钥只保留在当前浏览器会话内，切换服务时需要填写新服务的密钥。[试用步骤](../../README.md#试用新引导)
+开发版在「模型服务」选择预设后只需填写对应的 API 密钥。新安装默认选 DeepSeek 官方，之前保存的模型设置会沿用。「模型设置」里可以更换模型名称，切到「自定义接口」也可以填写 API 地址。扩展后台用 HTTPS 直连该服务。地址和模型保存在本地，密钥只保留在当前浏览器会话内，切换服务时需要填写新服务的密钥。[安装与使用](../../README.md#安装与使用)
+
+服务的默认地址、模型和推理档位从 [model-providers.ts](../../apps/extension/src/guide/model-providers.ts) 读取。请求层和设置页共用 [model-endpoint.ts](../../apps/api/src/model-endpoint.ts) 里的接口识别规则。密钥被服务拒绝时，可以修改设置后继续原任务。地址或模型名称仍需修正时，任务继续保持暂停。
 
 2026-11-25 用隔离 Chromium 和真实同济模型验证。测试浏览器预先授予相应模型域名的访问权限，加载生产构建后，从合成练习页的目标出发，直连模型并高亮正确入口。侧栏报告已完成，浏览器仅向同济模型地址发出引导请求。
 
@@ -129,7 +140,7 @@ CI 使用 `.node-version` 指定的 Node 版本，执行 `npm ci` 和 `npm run c
 
 兼容网关的普通调用和搜索能力分别验证。新增接入用模拟响应覆盖请求格式、鉴权和来源提取。同济与 DeepSeek 官方另有真实接口记录。[接口实测](导航Harness-真实站点验证-2026-11-23.md#改用模型服务提供的搜索)
 
-「联网搜索」默认关闭。开启后，扩展在新任务的首条模型请求中带上所选服务的搜索参数。等待回复时沿用普通引导提示，收到来源后才显示「正在核对搜索结果…」。服务拒绝、搜索报错、接口尚未接入，或用户明确要求联网但服务未返回可用来源时，卡片会显示原因和「关闭联网并继续」。原目标保留。
+「联网搜索」默认关闭。开启后，设置页会按当前 API 地址说明扩展是否已接入该接口的搜索格式。接入的接口会在新任务的首条模型请求中带上搜索参数，能否联网还取决于服务和账号权限。等待回复时沿用普通引导提示，收到来源后才显示「正在核对搜索结果…」。服务拒绝、搜索报错、接口尚未接入，或用户明确要求联网但服务未返回可用来源时，卡片会显示原因和「关闭联网并继续」。原目标保留。
 
 ### 原型模型接入记录
 

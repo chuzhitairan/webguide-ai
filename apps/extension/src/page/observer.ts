@@ -1,6 +1,6 @@
 import { isGuideUi } from '../guide/page-messages.js';
 
-type PageEvent = 'page-left' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';
+type PageEvent = 'page-left' | 'page-route' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';
 
 const actionable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"],'
   + ' [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"],'
@@ -17,14 +17,13 @@ function isTextEntry(element: Element) {
 export function watchPage(
   document: Document,
   checkTarget: () => void,
-  notify: (event: PageEvent, path?: EventTarget[]) => void,
+  notify: (event: PageEvent, path?: EventTarget[], plainClick?: boolean) => void,
   followsHighlight: (path: EventTarget[]) => boolean,
 ): () => void {
   const view = document.defaultView;
   if (!view) return () => {};
   const controller = new view.AbortController();
   const options = { signal: controller.signal, capture: true };
-  const leavePage = () => notify('page-left');
   const userAction = (event: Event) => {
     if (!event.isTrusted) return;
     const path = event.composedPath();
@@ -40,9 +39,14 @@ export function watchPage(
       }
       return;
     }
+    // CSS 可能隐藏实际的单选框和复选框，用户点击的是与它关联的原生标签。
+    const choiceLabel = event.type === 'click' && path.some(node => node instanceof view.HTMLLabelElement
+      && node.control?.matches('input[type="checkbox"], input[type="radio"]'));
     // 有些网站把点击交给父节点处理，没有给控件加角色。只对当前高亮接受这种点击。
-    if (control ? isTextEntry(control) : event.type !== 'click' || !followsHighlight(path)) return;
-    notify(event.type === 'click' ? 'user-click' : 'user-action', path);
+    if (control ? isTextEntry(control) : !choiceLabel && (event.type !== 'click' || !followsHighlight(path))) return;
+    const plainClick = event instanceof view.MouseEvent && event.button === 0
+      && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    notify(event.type === 'click' ? 'user-click' : 'user-action', path, plainClick);
   };
   const registered = new WeakSet<Document | ShadowRoot>();
   const watchOptions = { subtree: true, childList: true, attributes: true, characterData: true };
@@ -82,12 +86,14 @@ export function watchPage(
   document.addEventListener('keydown', userAction, options);
   document.addEventListener('toggle', checkTarget, options);
   view.addEventListener('resize', checkTarget, options);
-  view.addEventListener('pagehide', leavePage, options);
-  view.addEventListener('popstate', leavePage, options);
-  view.addEventListener('hashchange', leavePage, options);
-  if ('navigation' in view) {
-    // Chromium 的 Navigation API 同时覆盖站内 pushState 与 replaceState。
-    (view.navigation as EventTarget).addEventListener('currententrychange', leavePage, options);
+  view.addEventListener('pagehide', () => notify('page-left'), options);
+  const changeRoute = () => notify('page-route');
+  if ('navigation' in view && view.navigation instanceof view.EventTarget) {
+    // 同一个文档内，锚点、前进后退和 History API 共用这一个通知。
+    view.navigation.addEventListener('currententrychange', changeRoute, options);
+  } else {
+    view.addEventListener('popstate', changeRoute, options);
+    view.addEventListener('hashchange', changeRoute, options);
   }
   return () => {
     observer.disconnect();

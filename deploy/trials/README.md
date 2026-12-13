@@ -1,24 +1,16 @@
-# 组内试用记录
+# 共享导航经验服务
 
-组内服务器负责两件事。试用记录帮助小组复盘模型请求、网页高亮和操作卡点。共享经验帮助另一位组员在相似页面找到入口。组员可以在扩展里分别设置这两项。导航用的模型由扩展直接调用。
+扩展直接调用用户选择的模型。共享经验由 WebGuide 的服务保存、去重和分发。
 
-## 组员怎么开启
+## 怎么用共享经验
 
-1. 按[组内试用说明](../../README.md#试用新引导)安装扩展。首次打开 WebGuide 卡片会弹出记录说明。勾选「我同意自动分享上述试用记录」并点击「同意并开启」。浏览器会记住选择。也可以选「暂不开启」，以后在「组内试用」重新选择。
-2. 照常用自己的模型 API 密钥开始引导。扩展会自动记录进度，包括暂停、完成和手动停止。
-3. 有具体反馈时，点「补充结果或卡点」，核对能分享的任务描述，选择实际结果，再提交。要停止自动收集，点「关闭自动记录」。
+[安装扩展](../../README.md#安装与使用)后，开发版首次打开会询问是否开启「共享导航经验」。以后可在「经验共享」中修改，旧版的共享选择会沿用。
 
-自动记录包含任务原文、起始域名、模型看到的页面标题和部分控件名称、模型判断、实际引导提示、用户点击的控件及相对用时。每条试次最多保留最近 48 个事件。同一个编号只保留最新进度。试用记录不包含模型 API 密钥、网站 Cookie、表单输入值或网页截图。补充表单可记录实际结果，使用同一个记录编号。
+扩展可以收发页面入口、查找词和经过核验的操作路线。按站点从目录取出候选后，扩展在当前网页重新核对。共享内容包括站点、控件短名称、查找词、状态和匹配页面用的摘要。[共享状态路线](../../docs/design/WebGuideAI-经验模块设计.md#107-自动共享同页操作路线) · [共享跨页路线](../../docs/design/WebGuideAI-经验模块设计.md#109-自动共享跨页路线)
 
-排查时，用同一试次里的 `call` 把模型请求和高亮结果对上。模型事件里的 `request` 记录耗时，以及成功、超时、格式不符或取消等结果。取消时还能看出是点击、换页、切换标签页还是停止引导。`highlight` 事件记录高亮是否画出，以及控件找不到、不可用、被遮挡、所属区域未核实或页面已变化等原因。之前的记录仍可读取，新字段从新版扩展产生的记录开始出现。
+扩展会直接提交经验核验结果。已采用的路线核对成功或明确失配时，提交站点、路线编号和结果。同一轮引导对同一路线只计一次。服务器参考最近 30 天的命中和失配排序。暂停或停止没有结果时不会提交。[实际采用结果](../../docs/design/WebGuideAI-经验模块设计.md#108-用实际采用结果给共享路线排序)
 
-从 v0.0.10 起，`decision-rejected` 会带上 `rejection.reason`。例如 `invalid-shape` 指向需要修正的协议字段，`unknown-reference` 记录当前观察里找不到的编号。重试前，扩展可能先做一次本地补看。下一次请求的 `reads` 可以核对实际查了什么。
-
-## 怎么用共享搜索经验
-
-v0.0.9 默认开启本机和共享经验。普通网站可以自动积累和共享入口、查找词和标题字号设置。共享条目包括主机名和重新定位所需的短标签、短词或字号，不包含网页完整地址、同页定位摘要或试用日志。扩展按当前主机名拉取目录，再用页面证据核对。可在「模型设置」关闭「共享导航经验（试验）」。开启试用记录分享时，查找词的 `experience` 事件仍记录 `received`、`used`、`matched`。[服务器经验存储设计](../../docs/design/WebGuideAI-经验模块设计.md#10-组内共享的服务器存储)
-
-v0.0.8 仍可用原来的开关共享 Python 官网发布页的查找词。第 55 至 66 号试用 Issue 使用各自正文指定的版本。
+已核验的同站跳转也可独立贡献查找线索。扩展提交起点与目标的联合摘要、目的页摘要和区域类别。下次在相同起点做同类任务，扩展可在默认区域优先查找。开发版不再自动上传完整任务经过，也不需要手工填写试用记录。
 
 ## 怎么部署
 
@@ -29,13 +21,17 @@ docker compose up -d --build --wait
 docker compose ps
 ```
 
-更新时保留 `webguide-trials_records` 数据卷。它相当于容器重新创建时继续挂载的硬盘目录。试用记录在 `trials.sqlite`，共享经验在 `experience.sqlite`。`.env.example` 里的 `WG_TRIAL_NODE_IMAGE` 用于选择构建镜像。
+更新时保留 `webguide-trials_records` 数据卷。共享目录在 `experience.sqlite`。文字线索、使用结果和旧版试用记录沿用 `trials.sqlite`。`.env.example` 里的 `WG_TRIAL_NODE_IMAGE` 用于选择构建镜像。
+
+发布开发版前，先上线服务并同步 [Caddy 站点配置](webguide.caddy)。网关需将 `GET /api/v1/experience/arrival-hint` 和 `POST /api/v1/experience/evidence` 都转到经验服务。旧版通过 `/api/v1/trial-records` 继续兼容，历史数据沿用原表。
+
+2026-12-11 更新前的 SQLite 快照和服务源码保存在服务器的 `/opt/webguide-trials/.rollouts/state-routes-20261211/backup/`，旧镜像标记为 `webguide-trials:before-state-routes-20261211`。这次数据库变更新增了结果表和索引。需要回退应用时恢复旧镜像和源码，继续挂载现有数据卷，保留更新后的记录。
 
 ### 发布产品主页
 
 主页源码在[网站目录](../../website/)，包含 HTML、CSS 和两个 JavaScript 模块。先确认页面写的版本和 GitHub Release 的 ZIP 一致，再把这四个文件放入服务器的 `/opt/https-gateway/caddy/public/webguide/`。浏览器可以通过 [WebGuide AI 主页](https://webguide.chuzhitairan.com/)访问。
 
-把[站点配置](webguide.caddy)放到 `/opt/https-gateway/caddy/sites/webguide.caddy`。共用的 Caddy 会把主页和静态文件直接交给浏览器，把试用记录和共享经验请求转到试用服务。原来的 `/healthz` 继续用于健康检查。
+把[站点配置](webguide.caddy)放到 `/opt/https-gateway/caddy/sites/webguide.caddy`。Caddy 直接提供主页和静态文件，将经验接口和旧版兼容接口转给后端。`/healthz` 用于健康检查。
 
 在 `/opt/https-gateway/` 执行验证和热加载。
 
@@ -48,7 +44,30 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 
 ## 怎么查数据
 
-在服务器的 `deploy/trials/` 目录执行以下命令，查看最近的 20 条记录。`progress` 是自动更新的进度，`feedback` 是组员主动填写的实际结果。
+### 查看和调整共享经验
+
+在经验服务的 `deploy/trials/` 目录运行。列表会同时显示目录经验和文字线索，并把近期失配较多的条目放在前面。
+
+```bash
+docker compose exec -T webguide-trials node apps/api/dist/experience-admin.js list www.openstreetmap.org
+```
+
+替换上面这条命令中 `experience-admin.js` 后面的部分即可执行其他操作。
+
+| 子命令 | 用途 |
+| --- | --- |
+| `list <站点>` | 查看该站点条目、当前状态和最近 30 天的命中与失配。不同目的页共用同一查找摘要时，相关的可用线索显示为「冲突」。 |
+| `show <编号>` | 按完整编号查看控件标签、操作步骤或查找线索。 |
+| `pause <编号> "控件已改版，待复验"` | 停止分发该条目，保留内容、编号和原因。重复贡献不会解除停用。 |
+| `resume <编号>` | 复验后解除停用，并重新计算有效期。恢复的文字线索仍须通过同组线索的冲突检查。 |
+
+服务端立即更新分发结果。扩展在下一次成功同步时更新目录缓存，离线时已有缓存最多使用 24 小时。停用条目保留供维护者复验，不占每站 30 条可分发经验的名额。服务器收到新的核验结果时，按天清理超过 30 天的使用统计。此清理只涉及 `trial_experience_outcomes`。
+
+命令通过容器内的 `WG_EXPERIENCE_DATABASE` 和 `WG_TRIAL_DATABASE` 读取现有数据库。用本地开发环境测试时，先构建服务，再用同一命令打开本地测试库。
+
+### 查阅早期试用记录
+
+排查旧版时，可在服务器的 `deploy/trials/` 目录执行以下命令，查看最近的 20 条旧记录。`progress` 是自动更新的进度，`feedback` 是用户主动填写的实际结果。
 
 ```bash
 docker compose exec -T webguide-trials node --input-type=module - <<'JS'

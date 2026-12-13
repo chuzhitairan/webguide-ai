@@ -49,6 +49,11 @@ for (const id of Object.keys(modelProviders) as PresetName[]) {
     await expect(panel.getByLabel('模型名称')).toHaveValue(preset.name);
     await expect(panel.getByLabel('模型 API 地址')).toHaveCount(0);
     await expect(panel.getByLabel('联网搜索')).not.toBeChecked();
+    if (id === 'mistral') {
+      await panel.getByLabel('联网搜索').check();
+      await expect(panel.getByText('扩展尚未接入此接口的联网搜索。')).toBeVisible();
+      await panel.getByLabel('联网搜索').uncheck();
+    }
     await panel.getByLabel('我想做什么').fill(goal);
     await panel.getByLabel('模型 API 密钥').fill(key);
     await panel.getByRole('button', { name: '开始引导' }).click();
@@ -80,6 +85,7 @@ test('同济接口拒绝联网后显示原因，关闭联网保留目标并继�
   await panel.getByLabel('模型 API 密钥').fill(key);
   await panel.getByText('模型设置', { exact: true }).click();
   await panel.getByLabel('联网搜索').check();
+  await expect(panel.getByText('同济接口曾拒绝联网参数，遇到拒绝时可以关闭联网继续。')).toBeVisible();
   await panel.getByLabel('我想做什么').fill(goal);
   await panel.getByRole('button', { name: '开始引导' }).click();
   await expect(panel.getByRole('status')).toHaveText('模型服务拒绝了这次联网请求（HTTP 400）。');

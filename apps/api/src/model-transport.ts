@@ -1,6 +1,8 @@
 import { anthropicTransport, geminiGenerateTransport, geminiTransport } from './model-native-transports.js';
 import { openAIChatSearchBody, openAIResponsesTransport, readOpenAIChatSources } from './model-openai-transport.js';
 import { qwenTransport } from './model-qwen-transport.js';
+import { modelEndpoint, modelOutputTokens, parseModelAddress } from './model-endpoint.js';
+import type { ChatSearchProtocol, NativeModelProtocol } from './model-endpoint.js';
 
 export interface ModelConfig {
   url: string;
@@ -17,28 +19,26 @@ export type ModelTransport = {
   read(result: unknown, search: boolean): ModelReply;
 };
 
-const nativePaths = [
-  ['/responses', openAIResponsesTransport],
-  ['/messages', anthropicTransport],
-  ['/interactions', geminiTransport],
-  [':generateContent', geminiGenerateTransport],
-  ['/text-generation/generation', qwenTransport],
-] as const;
+const nativeTransports: Record<NativeModelProtocol, ModelTransport> = {
+  responses: openAIResponsesTransport, messages: anthropicTransport, interactions: geminiTransport,
+  'generate-content': geminiGenerateTransport, dashscope: qwenTransport,
+};
 
 export function configureModel(base: string, name: string, key: string, reasoningEffort?: string): ModelConfig {
-  const url = URL.parse(base.trim());
+  const url = parseModelAddress(base);
   const model = name.trim();
-  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+  if (!url) {
     throw new Error('模型 API 地址需要使用 HTTPS，且只包含域名和接口路径。');
   }
   if (!model || !key.trim()) throw new Error('请填写模型名称和 API 密钥。');
   let path = url.pathname.replace(/\/+$/, '');
+  const { protocol } = modelEndpoint(url);
   // 自定义地址可以写完整接口，也可以沿用原来的 Chat Completions 基础地址。
-  if (path.endsWith(':generateContent')) {
+  if (protocol === 'generate-content') {
     const shortName = model.replace(/^models\//, '');
     if (!/^[a-z0-9_.-]+$/i.test(shortName)) throw new Error('请填写有效的 Gemini 模型名称。');
     path = path.replace(/\/models\/[^/]+:generateContent$/, `/models/${shortName}:generateContent`);
-  } else if (!nativePaths.some(([suffix]) => path.endsWith(suffix)) && !path.endsWith('/chat/completions')) {
+  } else if (protocol === 'chat-completions' && !path.endsWith('/chat/completions')) {
     path = (path || (url.hostname === 'api.openai.com' ? '/v1' : '')) + '/chat/completions';
   }
   url.pathname = path;
@@ -82,14 +82,12 @@ const glmSearch: ChatSearch = {
     .map(({ link, title, content }) => ({ url: link, title, snippet: content })) : undefined }),
 };
 
-const chatSearches: Partial<Record<string, ChatSearch>> = {
-  'api.openai.com': citationSearch(openAIChatSearchBody()),
-  'api.deepseek.com': deepSeekSearch,
-  'agi.tongji.edu.cn': deepSeekSearch,
-  'open.bigmodel.cn': glmSearch,
-  'api.z.ai': glmSearch,
-  'ark.cn-beijing.volces.com': citationSearch({ web_search_options: {} }),
-  'openrouter.ai': citationSearch({ tools: [{ type: 'openrouter:web_search', parameters: { max_total_results: 6 } }] }),
+const chatSearchTools: Record<ChatSearchProtocol, ChatSearch> = {
+  openai: citationSearch(openAIChatSearchBody()),
+  deepseek: deepSeekSearch,
+  glm: glmSearch,
+  doubao: citationSearch({ web_search_options: {} }),
+  openrouter: citationSearch({ tools: [{ type: 'openrouter:web_search', parameters: { max_total_results: 6 } }] }),
 };
 
 // Chat Completions 兼容服务可以有自己的推理参数和支持的 JSON 模式。
@@ -118,7 +116,8 @@ function chatTransport(url: URL, searchTool?: ChatSearch): ModelTransport {
     prepare(config, messages, search) {
       const hostname = url.hostname;
       const body = { model: config.name, messages, stream: false,
-        ...(hostname === 'api.openai.com' || hostname === 'api.groq.com' ? { max_completion_tokens: 4_096 } : { max_tokens: 4_096 }),
+        ...(hostname === 'api.openai.com' || hostname === 'api.groq.com'
+          ? { max_completion_tokens: modelOutputTokens } : { max_tokens: modelOutputTokens }),
         // 保持联网状态由扩展开关控制。禁用 OpenRouter 账户可预设的旧搜索插件。
         ...(hostname === 'openrouter.ai' ? { plugins: [{ id: 'web', enabled: false }] } : {}) };
       const options = search && searchTool ? searchTool.body : ordinaryChatOptions(config, hostname);
@@ -139,8 +138,8 @@ function chatTransport(url: URL, searchTool?: ChatSearch): ModelTransport {
 
 export function selectModelTransport(address: string): { transport: ModelTransport; search: boolean } {
   const url = new URL(address);
-  const native = nativePaths.find(([suffix]) => url.pathname.endsWith(suffix));
-  if (native) return { transport: native[1], search: true };
-  const search = Object.hasOwn(chatSearches, url.hostname) ? chatSearches[url.hostname] : undefined;
+  const endpoint = modelEndpoint(url);
+  if (endpoint.protocol !== 'chat-completions') return { transport: nativeTransports[endpoint.protocol], search: true };
+  const search = endpoint.search && chatSearchTools[endpoint.search];
   return { transport: chatTransport(url, search), search: Boolean(search) };
 }

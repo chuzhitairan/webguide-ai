@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { trialRecordPath } from '../src/trial-record.js';
 import type { TrialRecord, TrialSnapshot } from '../src/trial-record.js';
-import { openTrialStore } from '../src/trial-store.js';
+import { openExperienceEvidenceStore } from '../src/experience-evidence-store.js';
 
 it('保存符合格式的试用记录，无需试用码，重试和乱序不会覆盖最新进度', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'webguide-trials-'));
@@ -19,7 +19,7 @@ it('保存符合格式的试用记录，无需试用码，重试和乱序不会�
     events: [{ kind: 'stage', atMs: 1200, detail: '未找到导出入口' },
       { kind: 'highlight', atMs: 1201, detail: JSON.stringify({ call: 2, site: 'figma.com', targetId: 3,
         phase: 'next', outcome: 'scope-unverified' }) }] };
-  const app = createApp(undefined, undefined, openTrialStore(file));
+  const app = createApp(undefined, undefined, openExperienceEvidenceStore(file));
   const send = (payload: unknown) =>
     app.inject({ method: 'POST', url: trialRecordPath, headers: { 'content-type': 'application/json' },
       payload: JSON.stringify(payload) });

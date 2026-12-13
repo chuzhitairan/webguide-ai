@@ -1,6 +1,75 @@
+import type { FrameLocator, Page } from '@playwright/test';
 import { expect, mockModel, test } from './fixtures.js';
 
+// 先等首次共享选择写入存储，再开始测试卡片的操作。
+async function dismissFirstUse(card: FrameLocator | Page) {
+  const dialog = card.getByRole('dialog', { name: '共享导航经验' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '暂不开启' }).evaluate((button: HTMLButtonElement) => button.click());
+  await expect(dialog).toBeHidden();
+}
+
 test.use({ launchInDock: true });
+
+test('改模型配置时保留暂停的任务，修正地址和密钥后继续', async ({ extension: { panel, activate } }) => {
+  const context = panel.context();
+  const url = 'https://workspace.example/notifications';
+  const endpoint = 'https://api.deepseek.com/v1/chat/completions';
+  const goal = '找到通知设置';
+  const label = '通知设置';
+  const key = 'webguide-test-correct-key';
+  const tools: unknown[] = [];
+  context.on('request', request => { if (request.url() === endpoint) tools.push(request.postDataJSON().tools); });
+  await context.route('https://api.deepseek.com/**', route => route.abort());
+  await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<main><button>${label}</button></main>` }));
+  const site = await context.newPage();
+  await site.goto(url);
+  await site.bringToFront();
+  await activate(site);
+  const card = site.frameLocator('webguide-dock iframe');
+  await dismissFirstUse(card);
+  const closeMock = await mockModel(site, key, async input => {
+    expect(input.goal).toBe(goal);
+    return { kind: 'point', targetId: input.page.nodes.find(node => node.label === label)?.id,
+      requirements: [{ quote: goal, result: goal, source: 'point' }] };
+  }, undefined, false, endpoint, card);
+  try {
+    await card.getByText('模型设置', { exact: true }).click();
+    await card.getByLabel('联网搜索').check();
+    await card.getByText('模型设置', { exact: true }).click();
+    await card.getByLabel('我想做什么').fill(goal);
+    await card.getByLabel('模型 API 密钥').fill('webguide-test-incorrect-key');
+    await card.getByRole('button', { name: '开始引导' }).click();
+    await expect(card.getByRole('status')).toContainText('模型服务拒绝访问');
+
+    await site.reload();
+    await expect(card.getByRole('status')).toContainText('模型服务拒绝访问');
+    await card.getByRole('button', { name: '检查模型设置' }).click();
+    await expect(card.getByLabel('我想做什么')).toHaveValue(goal);
+    const keyField = card.getByLabel('模型 API 密钥');
+    await expect(keyField).toBeFocused();
+    expect(tools).toEqual([[{ type: 'deepseek_web_search' }]]);
+
+    await card.getByLabel('模型服务').selectOption('custom');
+    const addressField = card.getByLabel('模型 API 地址');
+    const save = card.getByRole('button', { name: '保存并继续' });
+    await addressField.fill(endpoint.replace('https:', 'http:'));
+    await keyField.fill(key);
+    await save.click();
+    await expect(card.getByRole('status')).toContainText('模型 API 地址需要使用 HTTPS');
+    await expect(card.getByLabel('我想做什么')).toHaveValue(goal);
+    expect(tools).toHaveLength(1);
+
+    await addressField.fill(endpoint);
+    await keyField.fill(key);
+    await save.click();
+    await expect(site.getByRole('button', { name: label })).toHaveClass(/driver-active-element/);
+    await expect(card.getByRole('status')).toContainText('已完成');
+    expect(tools).toEqual([[{ type: 'deepseek_web_search' }], [{ type: 'deepseek_web_search' }]]);
+  } finally {
+    await closeMock();
+  }
+});
 
 test('窗口里的卡片和悬浮球随普通标签切换，关闭后不会重新出现', async ({ extension: { panel, activate } }) => {
   const context = panel.context();
@@ -13,7 +82,7 @@ test('窗口里的卡片和悬浮球随普通标签切换，关闭后不会重�
   await activate(first);
   const firstCard = first.frameLocator('webguide-dock iframe');
   const secondCard = second.frameLocator('webguide-dock iframe');
-  await firstCard.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(firstCard);
 
   await second.bringToFront();
   await expect(secondCard.getByLabel('我想做什么')).toBeVisible();
@@ -46,7 +115,7 @@ test('切到无关标签时保留暂停的任务，可回原页或从当前页�
   await activate(original);
   const card = original.frameLocator('webguide-dock iframe');
   const otherCard = other.frameLocator('webguide-dock iframe');
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   const goals: string[] = [];
   const closeMock = await mockModel(original, token, async input => {
     goals.push(input.goal);
@@ -141,9 +210,7 @@ test('从窄窗口的卡片打开使用指南，返回后保留目标草稿', as
   const goal = card.getByLabel('我想做什么');
   const help = card.getByRole('button', { name: '使用指南' });
   const guide = card.getByRole('dialog', { name: '使用指南' });
-  const consent = card.getByRole('dialog', { name: '分享试用记录' });
-  await consent.getByRole('button', { name: '暂不开启' }).click();
-  await expect(consent).toBeHidden();
+  await dismissFirstUse(card);
   await goal.fill('找到这个仓库的 Releases');
   await expect(goal).toHaveValue('找到这个仓库的 Releases');
   await expect(guide).toBeHidden();
@@ -170,7 +237,7 @@ test('关闭需要先展开更多操作，收起和拖动球时不会误关', as
   const more = card.getByRole('button', { name: '更多操作' });
   const close = card.getByRole('button', { name: '关闭 WebGuide AI' });
   await activate(page);
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   await expect(close).toBeHidden();
   await card.getByRole('button', { name: '收起卡片' }).click();
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
@@ -201,7 +268,7 @@ test('关闭运行中的悬浮球会结束引导并撤掉网页高亮', async ({
   await activate(page);
   const host = page.locator('webguide-dock');
   const card = host.locator('iframe').contentFrame();
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   const closeMock = await mockModel(page, token, async input => ({ kind: 'highlight',
     targetId: input.page.nodes.find(node => node.label === 'Layout')?.id, instruction: '打开 Layout。' }), undefined, false, undefined, card);
   try {
@@ -236,7 +303,7 @@ test('拖动悬浮球会贴边而不误展开，卡片沿用位置，刷新后�
   const frame = host.locator('iframe');
   const card = frame.contentFrame();
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   const goalEditor = card.getByLabel('我想做什么');
   // 直接在卡片里准备草稿，避免并行浏览器的键盘输入争抢焦点。
   await goalEditor.evaluate((element: HTMLTextAreaElement, text) => {
@@ -330,9 +397,10 @@ test('标题栏可以自由拖动，收起时旧位置立即可以点击，展�
   const card = frame.contentFrame();
   const grip = page.getByRole('button', { name: '移动 WebGuide 卡片' });
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+  const sharing = card.getByRole('dialog', { name: '共享导航经验' });
+  await expect(sharing).toBeVisible();
   await expect(grip).toBeHidden();
-  await card.getByRole('button', { name: '暂不开启' }).click();
-  await expect(card.getByRole('dialog')).toBeHidden();
+  await dismissFirstUse(card);
   await card.getByLabel('我想做什么').fill('拖动后继续编辑');
   await expect(card.getByLabel('我想做什么')).toHaveValue('拖动后继续编辑');
   await expect(grip).toBeVisible();
@@ -378,7 +446,7 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
   const card = page.frameLocator('webguide-dock iframe');
   const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
   let calls = 0;
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   expect(await page.evaluate(() => innerWidth)).toBe(width);
   expect((await host.boundingBox())?.width).toBeLessThanOrEqual(330);
   await expect(card.getByRole('status')).toHaveCount(0);
@@ -433,9 +501,7 @@ test('从工具栏打开卡片，收起后继续，查看结果再开始下一�
     await compact.getByRole('button', { name: '查看结果' }).click();
     await expect(card.getByRole('status')).toHaveText('已完成。找到导出按钮。');
     await expect(card.getByLabel('我想做什么')).toHaveCount(0);
-    await card.getByRole('button', { name: '记录本次试用' }).click();
-    await expect(card.getByRole('region', { name: '试用记录' })).toBeVisible();
-    await card.getByRole('button', { name: '取消' }).click();
+    await expect(card.getByRole('button', { name: '记录本次试用' })).toHaveCount(0);
     await card.getByRole('button', { name: '新任务' }).click();
     await expect(card.getByLabel('我想做什么')).toHaveValue('');
     await expect(card.getByRole('button', { name: '开始引导' })).toBeDisabled();
@@ -460,7 +526,7 @@ test('状态球沿用原任务换页，在新页面展开并回答追问', async
   await page.bringToFront();
   await activate(page);
   const card = page.frameLocator('webguide-dock iframe');
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   const closeMock = await mockModel(page, token, async input => {
     const link = input.page.nodes.find(node => node.label === 'Open report');
     if (link) return { kind: 'highlight', targetId: link.id, instruction: '打开报告。' };
@@ -503,7 +569,7 @@ test('进行中的引导手动收成悬浮球，换页后仍能展开同一任�
   await activate(page);
   const card = page.frameLocator('webguide-dock iframe');
   const compact = page.getByRole('group', { name: 'WebGuide AI 引导状态' });
-  await card.getByRole('button', { name: '暂不开启' }).click();
+  await dismissFirstUse(card);
   const closeMock = await mockModel(page, token, async input => {
     const link = input.page.nodes.find(node => node.label === 'Open report');
     return link ? { kind: 'highlight', targetId: link.id, instruction: '打开报告。' }
@@ -530,35 +596,47 @@ test('进行中的引导手动收成悬浮球，换页后仍能展开同一任�
   }
 });
 
-test('网页内的卡片未能加载时可以打开 WebGuide 小窗口', async ({ extension: { panel, activate } }) => {
-  const url = 'https://workspace.example/no-frames';
-  const context = panel.context();
-  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><main>Example</main><script>
-    new MutationObserver(() => {
-      const frame = document.querySelector('webguide-dock')?.shadowRoot?.querySelector('iframe');
-      if (frame?.src.startsWith('chrome-extension://')) frame.src = 'about:blank';
-    }).observe(document.documentElement, { childList: true, subtree: true });
-  </script>` }));
-  const page = await context.newPage();
-  await page.goto(url);
-  await page.bringToFront();
-  await activate(page);
-  const popupReady = context.waitForEvent('page');
-  await page.getByRole('button', { name: '打开小窗口' }).click();
-  const popup = await popupReady;
-  await expect(popup.getByRole('button', { name: '暂不开启' })).toBeVisible();
-  await popup.getByRole('button', { name: '暂不开启' }).click();
-  // 同意状态写入存储后弹窗才会退场。等它退场再模拟用户填写草稿。
-  await expect(popup.getByRole('dialog', { name: '分享试用记录' })).toBeHidden();
-  await expect(page.locator('webguide-dock')).toBeHidden();
+test.describe('嵌入卡片未能加载', () => {
+  test.use({ embeddedDockUnavailable: true });
+  test('网页内的卡片无法加载时，小窗口可收起恢复，系统关闭会结束引导', async ({ extension: { panel, activate } }) => {
+    const url = 'https://workspace.example/no-frames';
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><button>Layout</button></main>' }));
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.bringToFront();
+    await activate(page);
+    await expect(page.locator('webguide-dock')).toBeAttached();
+    const open = page.getByRole('button', { name: '打开小窗口' });
+    await expect(open).toBeVisible();
+    const [popup] = await Promise.all([context.waitForEvent('page'), open.click()]);
+    await dismissFirstUse(popup);
+    await expect(page.locator('webguide-dock')).toBeHidden();
 
-  const goal = popup.getByLabel('我想做什么');
-  await goal.fill('保留这段草稿');
-  await expect(goal).toHaveValue('保留这段草稿');
-  await popup.getByRole('button', { name: '收起卡片' }).click();
-  const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
-  await expect(ball).toBeVisible();
-  await ball.click();
-  await expect(ball).toBeHidden();
-  await expect(goal).toHaveValue('保留这段草稿');
+    const goal = popup.getByLabel('我想做什么');
+    await goal.fill('保留这段草稿');
+    await expect(goal).toHaveValue('保留这段草稿');
+    await popup.getByRole('button', { name: '收起卡片' }).click();
+    const ball = page.getByRole('button', { name: '展开 WebGuide AI' });
+    await expect(ball).toBeVisible();
+    await ball.click();
+    await expect(ball).toBeHidden();
+    await expect(goal).toHaveValue('保留这段草稿');
+
+    const key = 'model-key-for-popup-test';
+    const closeMock = await mockModel(popup, key, async input => ({ kind: 'highlight',
+      targetId: input.page.nodes.find(node => node.label === 'Layout')?.id, instruction: '点击 Layout。' }));
+    try {
+      await goal.fill('打开布局菜单里的设置');
+      await popup.getByLabel('模型 API 密钥').fill(key);
+      await popup.getByRole('button', { name: '开始引导' }).click();
+      await expect(page.getByRole('button', { name: 'Layout' })).toHaveClass(/driver-active-element/);
+      await popup.close();
+      await expect(page.getByRole('button', { name: 'Layout' })).not.toHaveClass(/driver-active-element/);
+      await expect(page.getByRole('button', { name: '引导操作' })).toHaveCount(0);
+      await expect(page.locator('webguide-dock')).toBeHidden();
+    } finally {
+      await closeMock();
+    }
+  });
 });

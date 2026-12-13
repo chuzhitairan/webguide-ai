@@ -286,7 +286,7 @@ test('本机经验自动复验后可快速高亮，现场不完整时给线索�
 
     const beforeDisabled = await experience();
     await panel.getByText('模型设置', { exact: true }).click();
-    await panel.getByLabel('启用导航经验（试验）').uncheck();
+    await panel.getByRole('checkbox', { name: '使用导航经验' }).uncheck();
     await panel.getByText('模型设置', { exact: true }).click();
     const disabled = await start('b', rephrased);
     expect(disabled.startCalls).toHaveLength(2);
@@ -303,7 +303,7 @@ test('本机经验自动复验后可快速高亮，现场不完整时给线索�
       ] });
     });
     await panel.getByText('模型设置', { exact: true }).click();
-    await panel.getByLabel('启用导航经验（试验）').check();
+    await panel.getByRole('checkbox', { name: '使用导航经验' }).check();
     await panel.getByText('模型设置', { exact: true }).click();
     const migrated = await start('b', rephrased);
     expect(migrated.startCalls).toHaveLength(1);

@@ -1,31 +1,37 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { describeClick, describesTerm } from '../src/page/page-semantics.js';
+import { describeClick } from '../src/page/page-semantics.js';
 import { createObservation } from '../src/page/snapshot.js';
-import type { RecentChoice } from '../src/page/snapshot.js';
+import type { ObservedTarget as PageTarget, RecentChoice } from '../src/page/snapshot.js';
+import { verifyPageProof } from '../src/page/completion-proof.js';
 import { createFontSizeMeasurements } from '../src/page/font-size.js';
 import { clipsOverflow, fitsClientRange, insidePageScope as inside, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
+import { captureSiteState, mapLayerControls, sitePanelElement } from '../src/page/site-state.js';
+import { createInteractionTrace } from '../src/page/interaction-trace.js';
 import { createRenderer } from '../src/page/renderer.js';
 import { createCompactGuide } from '../src/page/compact-guide.js';
 import { dockClose, expandGuide } from '../src/guide/control-messages.js';
-import { guidePort, highlightTarget, isGuideUi } from '../src/guide/page-messages.js';
-import type { PageCommand, PageRequest, PageResponse, PageSignal } from '../src/guide/page-messages.js';
-import { matchesEvidenceCheck, pointRoles } from '../../api/src/guide-protocol.js';
+import { guidePort, isGuideUi } from '../src/guide/page-messages.js';
+import type { InteractionFinish, PageCommand, PageProof, PageRequest, PageResponse, PageSignal, PageVerificationRequest } from '../src/guide/page-messages.js';
+import { pointScopeIds } from '../src/guide/completion.js';
+import { pointRoles } from '../../api/src/guide-protocol.js';
 import type { Evidence, ReadResult, RecentClick } from '../../api/src/guide-protocol.js';
-import type { PageProof } from '../src/guide/session.js';
+import { isNavigationCompletionStep } from '../../api/src/shared-lookup.js';
+import type { NavigationCompletion } from '../../api/src/shared-lookup.js';
 import type { HeadingSizeExperience } from '../src/guide/learned-experience.js';
 import { entranceIntent, mentionsSubject } from '../src/guide/experience-map.js';
 import type { ScopedEntrance, ScopedLookup } from '../src/guide/experience-map.js';
-import type { HighlightOutcome } from '../src/guide/diagnostics.js';
+import {
+  interactionControl, interactionKeys, interactionPageKey, matchesInteractionControl, namedInteractionRegion, navigationScope, navigationScopeKey,
+  rankInteractionRoutes, sameRoute,
+} from '../src/guide/interaction-experience.js';
+import type { InteractionStep, NavigationClick, NavigationRecallStep, NavigationStep } from '../src/guide/interaction-experience.js';
 
 type Port = ReturnType<typeof browser.runtime.connect>;
-type PageTarget = NonNullable<ReturnType<ReturnType<typeof createObservation>['resolve']>>;
-type TargetCheck = { target: PageTarget; failure?: undefined } | { target?: undefined; failure: HighlightOutcome };
+type MatchedInteraction = { target: PageTarget; remaining: InteractionStep[]; skipped: boolean; observedChoice?: PageTarget };
 
-const resultRoles = new Set(['status', 'dialog', 'alertdialog']);
-const arrivalRegions = new Set(['main', 'article', 'region', 'dialog', 'alertdialog', 'tabpanel', 'form']);
-const headerRegions = new Set(['banner', 'group']);
+const interactionRenderWaitMs = 450;
 
 export default defineUnlistedScript(() => {
   // 同一个文档可能被尝试连接多次，页面中只安装一个连接入口。
@@ -43,13 +49,19 @@ export default defineUnlistedScript(() => {
 function connect(port: Port): () => void {
   const renderer = createRenderer();
   const fontSizes = createFontSizeMeasurements(window);
+  const interactions = createInteractionTrace();
+  const sitePanels = { forControl: mapLayerControls(document), byId: (id: number) => sitePanelElement(document, id) };
   let observation: ReturnType<typeof createObservation> | undefined;
+  let readSiteState: (() => Evidence[]) | undefined;
+  let learnInteractions = false;
+  let beforeClick: { control: Element; evidence: Evidence } | undefined;
   // 每次作废页面观察时提升版本号。后台回复回来时，只有版本一致才能沿用上次的控件编号。
   let generation = 0;
   let observed = -1;
-  let sentIds = new Set<number>();
+  const sentEvidence = new Map<number, Evidence>();
   const comparedScopes = new Set<number>();
   const linkAddresses = new Map<number, string>();
+  const offeredInteractions = new Map<number, { steps: InteractionStep[]; match: MatchedInteraction }>();
   let currentTarget: number | undefined;
   let actionTarget: number | undefined;
   let recentChoice: { route: string; choice: RecentChoice } | undefined;
@@ -66,7 +78,8 @@ function connect(port: Port): () => void {
   let scrolled = false;
   let scrollHint: { id: number; element: Element; key: string } | 'any' | undefined;
   const events = new AbortController();
-  const notify = (event: PageSignal, click?: RecentClick) => port.postMessage({ event, ...(click ? { click } : {}) });
+  const notify = (event: PageSignal, click?: RecentClick, navigation?: NavigationClick) =>
+    port.postMessage({ event, ...(click ? { click } : {}), ...(navigation ? { navigation } : {}) });
   const compact = createCompactGuide(document, {
     expand: () => { void browser.runtime.sendMessage({ type: expandGuide }).catch(() => {}); },
     close: () => { void browser.runtime.sendMessage({ type: dockClose }).catch(() => {}); },
@@ -88,7 +101,7 @@ function connect(port: Port): () => void {
 
   function rememberEvidence(nodes: Evidence[]) {
     for (const node of nodes) {
-      sentIds.add(node.id);
+      sentEvidence.set(node.id, node);
       if (node.role !== 'link') continue;
       const address = linkAddress(observation?.resolve(node.id));
       if (address && !linkAddresses.has(node.id)) linkAddresses.set(node.id, address);
@@ -117,18 +130,20 @@ function connect(port: Port): () => void {
     renderer.clear();
   }
 
-  function invalidate(event: 'action' | 'guided-action' | 'boundary' | 'hidden', click?: RecentClick) {
+  function invalidate(event: 'action' | 'guided-action' | 'route' | 'boundary' | 'hidden', click?: RecentClick, navigation?: NavigationClick) {
     // 一次操作可能连续触发 click、input、change。撤掉高亮时先记下这一轮要复查的控件。
     if (event === 'boundary' || event === 'hidden') {
       actionTarget = undefined;
       clickedOption = undefined;
       fontSizes.clear();
+      interactions.reset();
+      beforeClick = undefined;
     } else if (currentTarget !== undefined) {
       actionTarget = currentTarget;
     }
     generation++;
     clear();
-    notify(event, click);
+    notify(event, click, navigation);
   }
 
   function summarize(nodes: Evidence[]) {
@@ -183,11 +198,51 @@ function connect(port: Port): () => void {
     const target = currentTarget === undefined ? undefined : observation?.resolve(currentTarget);
     // 框住列表时，点击列表里的选项也算跟随这一步。
     if (target && (path?.includes(target.element) || path?.includes(target.control))) return target;
+    // 滚动可能撤销旧蓝框和编号。若用户实际点了路线正在等的原控件，重新核对它的身份。
+    const waiting = interactions.waitingOn(path);
+    if (!waiting) return;
+    const live = observation?.readCurrentControl(waiting.target.element);
+    if (live && live.control === waiting.target.control && live.panel === waiting.target.panel && matchesInteractionStep(waiting.step, live)) {
+      return live;
+    }
   }
 
-  const stopWatch = watchPage(document, queueCheck, (event, path) => {
+  function interactionScope(node?: Evidence, named = false) {
+    const read = (id?: number) => id === undefined ? undefined : observation?.resolve(id)?.evidence;
+    const name = (item?: Evidence) => item && { role: item.role, label: item.label };
+    let area = read(node?.region);
+    // 无名称的滚动容器可能随视口或内容出现和消失。继续向外找具名区域。
+    while (named && area && !namedInteractionRegion(area)) area = read(area.region);
+    const region = name(area);
+    const object = name(read(node?.object));
+    return { ...(region ? { region } : {}), ...(object ? { object } : {}) };
+  }
+
+  function rememberChoice(target?: PageTarget) {
+    if (!target) return;
+    const { control, element, evidence } = target;
+    if (control instanceof HTMLInputElement && evidence.label
+      && (evidence.role === 'radio' || evidence.role === 'checkbox') && control.type === evidence.role) {
+      recentChoice = { route: location.pathname + location.search, choice: {
+        control, element, parent: element.parentElement, form: control.form, name: control.name, label: evidence.label, role: evidence.role,
+      } };
+    }
+  }
+
+  function rememberBeforeClick(event: Event) {
+    if (!learnInteractions || !event.isTrusted || stopped || observed !== generation) return;
+    const path = event.composedPath();
+    beforeClick = observation?.clicked(path) ?? followedTarget(path);
+  }
+
+  const stopWatch = watchPage(document, queueCheck, (event, path, plainClick) => {
     if (event === 'page-left') {
       invalidate('boundary');
+      return;
+    }
+    if (event === 'page-route') {
+      // 地址变化会让旧回复失效，刚点击的控件仍在同一份文档里等待复查。
+      invalidate('route');
       return;
     }
     if (event === 'page-hidden') {
@@ -200,38 +255,51 @@ function connect(port: Port): () => void {
     }
     const followed = followedTarget(path);
     let click: RecentClick | undefined;
+    let navigation: NavigationClick | undefined;
     if (event === 'user-click' && path) {
       fontSizes.beforeClick(Boolean(followed));
-      const { control, element, evidence } = followed ?? {};
-      if (control instanceof HTMLInputElement && element && evidence?.label
-        && (evidence.role === 'radio' || evidence.role === 'checkbox') && control.type === evidence.role) {
-        recentChoice = { route: location.pathname + location.search, choice: {
-          control, element, parent: element.parentElement, form: control.form, name: control.name, label: evidence.label, role: evidence.role,
-        } };
+      if (learnInteractions) {
+        const target = observation?.clicked(path) ?? followed;
+        const before = target && (beforeClick?.control === target.control ? beforeClick?.evidence : sentEvidence.get(target.evidence.id));
+        interactions.clicked(path, target, before, Boolean(followed && followed.control === target?.control),
+          interactionScope(before, true), addressAtRead);
+        beforeClick = undefined;
+        const link = followed ?? target;
+        if (plainClick && link && observedNavigation(link)) {
+          const destination = sameTabDestination(link);
+          const identity = interactionControl(link.evidence, navigationScope(interactionScope(link.evidence)));
+          if (destination && identity) navigation = { ...identity, source: addressAtRead, destination };
+        }
       }
+      rememberChoice(followed);
       // 网站可能在响应点击时折叠菜单，所以先记住当时可见的分组和选项。
       const choice = followed && observation?.optionGroup(followed.element);
       clickedOption = choice && followed && { element: followed.element, control: followed.control, choice };
       click = describeClick(path, document, followed?.evidence);
-    } else if (clickedOption && !path?.includes(clickedOption.element) && !path?.includes(clickedOption.control)) {
-      clickedOption = undefined;
+    } else {
+      if (learnInteractions) interactions.otherAction(path);
+      if (clickedOption && !path?.includes(clickedOption.element) && !path?.includes(clickedOption.control)) clickedOption = undefined;
     }
-    invalidate(followed ? 'guided-action' : 'action', click);
+    invalidate(followed ? 'guided-action' : 'action', click, navigation);
   }, path => Boolean(followedTarget(path)));
+  document.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.button === 0) rememberBeforeClick(event);
+  }, { capture: true, signal: events.signal });
+  document.addEventListener('keydown', event => {
+    if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) rememberBeforeClick(event);
+  }, { capture: true, signal: events.signal });
   document.addEventListener('scroll', event => {
     if (scrollHint === 'any' || event.target === scrollHint?.element) scrolled = true;
     queueCheck();
   }, { capture: true, signal: events.signal });
 
-  function checkTarget(id: number): TargetCheck {
+  function visibleTarget(id: number): PageTarget | undefined {
     const target = observation?.resolve(id);
-    if (!target) return { failure: 'target-missing' };
-    if (!target.evidence.available) return { failure: 'target-unavailable' };
-    if (!target.evidence.viewport) return { failure: 'not-in-viewport' };
+    if (!target?.evidence.available || !target.evidence.viewport) return;
     const { element, control } = target;
     const rect = element.getBoundingClientRect();
     // 先核对完整视口和实际命中点，再让 Driver 绘制。
-    if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) return { failure: 'not-in-viewport' };
+    if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) return;
     // 文档滚动已用 innerWidth 和 innerHeight 核对，只额外检查页面内部的裁剪容器。
     for (let parent = pageParent(element); parent && parent !== document.scrollingElement; parent = pageParent(parent)) {
       const style = getComputedStyle(parent);
@@ -239,9 +307,9 @@ function connect(port: Port): () => void {
       const clipLeft = box.left + parent.clientLeft;
       const clipTop = box.top + parent.clientTop;
       if (clipsOverflow(style, 'x')
-        && !fitsClientRange(rect.left, rect.right, clipLeft, clipLeft + parent.clientWidth)) return { failure: 'clipped' };
+        && !fitsClientRange(rect.left, rect.right, clipLeft, clipLeft + parent.clientWidth)) return;
       if (clipsOverflow(style, 'y')
-        && !fitsClientRange(rect.top, rect.bottom, clipTop, clipTop + parent.clientHeight)) return { failure: 'clipped' };
+        && !fitsClientRange(rect.top, rect.bottom, clipTop, clipTop + parent.clientHeight)) return;
     }
     // WebGuide 的悬浮控件会给高亮让位，命中检查只关心网页本身的遮挡。
     const root = element.getRootNode();
@@ -251,14 +319,70 @@ function connect(port: Port): () => void {
       // 透明输入框可能覆盖关联标签，两者都能接到这次操作。
       return hit && (hit === control || element.contains(hit) || (root instanceof ShadowRoot && root.host === hit));
     }
-    if (hitsTarget(rect)) return { target };
+    if (hitsTarget(rect)) return target;
     // 多行链接的外框中心可能落在行间空白。用实际文字所在的矩形再检查一次。
     const parts = [...element.getClientRects()];
-    if (parts.length > 1 && parts.slice(0, 6).some(part => part.width > 0 && part.height > 0 && hitsTarget(part))) return { target };
-    return { failure: 'hit-test-mismatch' };
+    if (parts.length > 1 && parts.slice(0, 6).some(part => part.width > 0 && part.height > 0 && hitsTarget(part))) return target;
   }
 
-  function visibleTarget(id: number) { return checkTarget(id).target; }
+  function matchesInteractionStep(step: InteractionStep, target: PageTarget) {
+    // 已经共享的旧路线可能把匿名容器存成了「region」。
+    const identity = { ...step, region: namedInteractionRegion(step.region) };
+    return step.panel === target.evidence.panel && matchesInteractionControl(identity, target.evidence, interactionScope(target.evidence, true));
+  }
+
+  function interactionTargets(step: Pick<InteractionStep, 'control'>) {
+    const found = observation?.matchingControls(step.control.label, new Set([step.control.role]));
+    if (!found || found.truncated) return;
+    const targets = found.matches.map(({ id }) => observation?.resolve(id)).filter(target => target !== undefined);
+    return { targets, missing: found.matches.length === 0 };
+  }
+
+  function resolveInteraction(step: InteractionStep | NavigationStep) {
+    const found = interactionTargets(step);
+    if (!found) return { checked: false };
+    const matches = found.targets.filter(target => 'field' in step ? matchesInteractionStep(step, target)
+      : matchesInteractionControl(step, target.evidence, navigationScope(interactionScope(target.evidence))));
+    return { checked: true, missing: found.missing, target: matches.length === 1 ? matches[0] : undefined };
+  }
+
+  async function resolveNavigation(step: NavigationRecallStep) {
+    if (!('scopeKey' in step)) return resolveInteraction(step);
+    const found = interactionTargets(step);
+    if (!found) return {};
+    const keys = await Promise.all(found.targets.map(target => navigationScopeKey(navigationScope(interactionScope(target.evidence)))));
+    const matches = found.targets.filter((target, index) => target.evidence.available && keys[index] === step.scopeKey);
+    return { missing: found.missing, target: matches.length === 1 ? matches[0] : undefined };
+  }
+
+  function nextInteraction(steps: InteractionStep[], requireVisible = true): { route?: MatchedInteraction; outcome?: 'complete' | 'mismatch' | 'missing' } {
+    let observedChoice: PageTarget | undefined;
+    for (const [index, step] of steps.entries()) {
+      const { checked, missing, target: candidate } = resolveInteraction(step);
+      if (!checked) return {};
+      if (missing) return { outcome: 'missing' };
+      // 只有读到了实际控件的结果状态才可以跳过。读不到状态或对象变了时交给常规引导。
+      if (candidate?.evidence[step.field] === step.after) {
+        if (step.field === 'checked' && candidate.control instanceof HTMLInputElement) observedChoice = candidate;
+        continue;
+      }
+      if (candidate?.evidence[step.field] !== step.before) return { outcome: 'mismatch' };
+      const target = requireVisible ? visibleTarget(candidate.evidence.id) : candidate;
+      return target ? { route: { target, remaining: steps.slice(index), skipped: index > 0, observedChoice } } : {};
+    }
+    return steps.length ? { outcome: 'complete' } : {};
+  }
+
+  function showInteraction(route: MatchedInteraction, instruction = `请点击「${route.target.evidence.label}」。`) {
+    const { target, remaining, skipped } = route;
+    if (!showStep(target, instruction)) { interactions.stopReplay(); return; }
+    rememberEvidence([target.evidence]);
+    // 下一步若收起面板，仍可读取刚核对过的原生选项。收起导致的重置也会被读到。
+    rememberChoice(route.observedChoice);
+    interactions.start(remaining, skipped);
+    interactions.shown(target);
+    return { target: target.evidence, instruction };
+  }
 
   function scrollKey(id: number) {
     return JSON.stringify(observation?.read({ type: 'region', id }).nodes
@@ -271,6 +395,18 @@ function connect(port: Port): () => void {
     if (!target || !(anchor instanceof HTMLAnchorElement) || anchor.onclick || !address
       || address !== linkAddresses.get(target.evidence.id)) return;
     return { address, target: anchor.target };
+  }
+
+  function sameTabDestination(target: PageTarget) {
+    const anchor = target.control;
+    const address = linkAddress(target);
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.onclick || !address || location.href !== addressAtRead) return;
+    const context = anchor.target || document.querySelector<HTMLBaseElement>('base[target]')?.target || '_self';
+    const next = new URL(address);
+    // 只学习同源整页链接。页面锚点、新窗口、下载和跨站去向沿用普通引导。
+    if (context.toLowerCase() !== '_self' || next.origin !== location.origin
+      || next.pathname === location.pathname && next.search === location.search) return;
+    return address;
   }
 
   function provesScope(target: PageTarget, scopeIds: number[] = [], requireViewport = true, statement?: string) {
@@ -287,6 +423,11 @@ function connect(port: Port): () => void {
       return other?.address !== navigation.address || other.target !== navigation.target;
     }) : matches;
     if (!alternatives.length && !scopeIds.length) return true;
+    if (target.panel) {
+      const otherPanels = alternatives.map(other => observation?.resolve(other.id)?.panel);
+      const hasPanelScope = scopeIds.some(id => (observation?.resolve(id)?.control ?? sitePanelElement(document, id)) === target.panel);
+      if (!otherPanels.includes(target.panel) && (hasPanelScope || !scopeIds.length && otherPanels.every(panel => !panel))) return true;
+    }
     // 引导声称是所选对象的入口时，不能借用另一个面板里的按钮。
     const subject = alternatives.length && statement ? observation?.namedSubject(goalAtRead) : undefined;
     if (subject && statement && mentionsSubject(statement, subject.label) && !observation?.subjectEntrance(target.evidence, subject)
@@ -301,11 +442,11 @@ function connect(port: Port): () => void {
     })) return false;
     // 光看到另一个同名按钮仍无法比较。至少一处不同入口要带着自己的区域或对象一起进入观察。
     if (alternatives.length && !alternatives.some(other => {
-      if (!sentIds.has(other.id)) return false;
+      if (!sentEvidence.has(other.id)) return false;
       const evidence = observation?.resolve(other.id)?.evidence;
       if (!evidence) return false;
       const scopes = [evidence.region, evidence.object].filter(id => id !== undefined);
-      return !scopes.length || scopes.some(id => sentIds.has(id));
+      return !scopes.length || scopes.some(id => sentEvidence.has(id));
     })) return false;
 
     // 同名时，证明要核对一个确实包含目标、且排除其他候选的区域或对象。
@@ -316,24 +457,26 @@ function connect(port: Port): () => void {
     });
   }
 
-  async function targetForDisplay(id: number, scopeIds: number[] | undefined, reveal: boolean | undefined,
-    record: (outcome: HighlightOutcome) => void, statement?: string) {
-    const visible = checkTarget(id);
-    if (visible.target) {
-      const { target } = visible;
-      if (!pointRoles.has(target.evidence.role) || provesScope(target, scopeIds, true, statement)) return target;
-      record('scope-unverified');
+  async function targetForDisplay(id: number, scopeIds: number[] | undefined, reveal: boolean | undefined, statement?: string) {
+    const visible = visibleTarget(id);
+    if (visible) {
+      if (!pointRoles.has(visible.evidence.role) || provesScope(visible, scopeIds, true, statement)) return visible;
       return;
     }
-    if (!reveal || revealing) { record(visible.failure); return; }
-    const source = observation;
-    const before = source?.resolve(id);
-    if (!source || !before?.evidence.available) { record(visible.failure); return; }
+    if (!reveal || revealing) return;
+    const before = observation?.resolve(id);
+    if (!before?.evidence.available) return;
     const isTerm = before.evidence.role === 'term';
-    if (!isTerm && !pointRoles.has(before.evidence.role)) { record(visible.failure); return; }
-    if (!isTerm && !provesScope(before, scopeIds, false, statement)) { record('scope-unverified'); return; }
-    if (!revealVertically(before.element)) { record(visible.failure); return; }
+    if (!isTerm && (!pointRoles.has(before.evidence.role) || !provesScope(before, scopeIds, false, statement))) return;
+    const target = await revealTarget(before);
+    if (!target) return;
+    if (!isTerm && !provesScope(target, scopeIds, true, statement)) return;
+    return target;
+  }
 
+  async function revealTarget(before: PageTarget) {
+    const source = observation;
+    if (!source || revealing || !revealVertically(before.element)) return;
     clear();
     revealing = true;
     const startedIn = generation;
@@ -341,112 +484,65 @@ function connect(port: Port): () => void {
     await new Promise(resolve => setTimeout(resolve, 80));
     revealing = false;
     if (stopped || document.visibilityState === 'hidden' || observation !== source || generation !== startedIn
-      || observed !== generation || !sameContext(source.page().contextKey)) { record('stale-page'); return; }
-    const checked = checkTarget(id);
-    if (!checked.target) { record(checked.failure); return; }
-    if (!isTerm && !provesScope(checked.target, scopeIds, true, statement)) { record('scope-unverified'); return; }
-    return checked.target;
+      || observed !== generation || !sameContext(source.page().contextKey)) return;
+    return visibleTarget(before.evidence.id);
   }
 
-  function arrivalScope(identity: Evidence) {
-    if (identity.role !== 'heading') return arrivalRegions.has(identity.role) ? observation?.resolve(identity.id) : undefined;
-    const object = identity.object === undefined ? undefined : observation?.resolve(identity.object);
-    for (let id = identity.region; id !== undefined;) {
-      const region = observation?.resolve(id);
-      if (!region) return;
-      if (arrivalRegions.has(region.evidence.role)) {
-        // 列表项里的标题不能借用它外面的主体控件作为已到达的证据。
-        return object && !inside(region.element, object.element) ? undefined : region;
-      }
-      // 正文标题常包在页头。只穿过布局分组，到最近的实际内容区为止。
-      if (!headerRegions.has(region.evidence.role)) return;
-      id = region.evidence.region;
-    }
-  }
-
-  function currentPageTab(target: PageTarget, identity: Evidence) {
-    if (identity.role !== 'heading' || identity.object !== undefined || target.evidence.role !== 'link'
-      || target.control.getAttribute('aria-current') !== 'page' || location.href !== addressAtRead
-      || linkAddress(target) !== addressAtRead) return false;
-    const heading = observation?.resolve(identity.id);
-    const navigation = target.element.closest('nav, [role="navigation"]');
-    const header = heading?.element.closest('header, [role="banner"]');
-    // 页面标题和自指标签必须在同一个页头。外层站点导航可能也标着当前页。
-    return !!header && navigation?.closest('header, [role="banner"]') === header;
-  }
-
-  function provesScopedContent(identities: Evidence[], contents: Evidence[],
-    acceptsContent: (content: PageTarget, identity: Evidence) => boolean) {
-    return identities.some(identity => {
-      if (identity.label === identity.role) return false;
-      const region = arrivalScope(identity);
-      if (!region) return false;
-      return contents.some(content => {
-        if (content.id === identity.id || (content.label === identity.label && !content.editable) || !content.available) return false;
-        const target = observation?.resolve(content.id);
-        return !!target && inside(target.element, region.element) && acceptsContent(target, identity);
-      });
-    });
-  }
-
-  function pointScopes(proof: Extract<PageProof, { source: 'point' }>) {
-    return proof.checks.filter(check => check.field === 'label' && check.id !== proof.targetId).map(check => check.id);
-  }
+  const proofPage = {
+    resolve: (id: number) => observation?.resolve(id),
+    visibleTarget,
+    provesScope,
+    isCurrentLink: (target: PageTarget) => location.href === addressAtRead && linkAddress(target) === addressAtRead,
+    readSiteState: () => readSiteState?.() ?? [],
+    panelForId: sitePanels.byId,
+  };
 
   function verifies(proof: PageProof, reveal = false, statement?: string) {
-    const mayBeOffscreen = reveal && proof.source === 'point';
-    const matches = proof.checks.map(check => ({ check, evidence: observation?.resolve(check.id)?.evidence }));
-    if (!matches.length || !matches.every(({ check, evidence }) =>
-      evidence && (mayBeOffscreen || evidence.viewport
-        || (proof.source === 'page' && evidence.stateOnly && (check.field === 'checked' || check.field === 'label')))
-      && matchesEvidenceCheck(evidence, check)
-      && (check.field !== 'fontSize' || proof.source === 'page'))) {
-      return false;
+    return verifyPageProof(proofPage, proof, reveal, statement);
+  }
+
+  function interactionProof(id: number) {
+    const target = observation?.resolve(id);
+    const panel = sitePanelElement(document, id);
+    return target ?? (panel ? { control: panel } : undefined);
+  }
+
+  function learnNavigationCompletion(steps: InteractionStep[], proofs: PageProof[]): NavigationCompletion | undefined {
+    if (steps.length !== 1 || !isNavigationCompletionStep(steps[0])) return;
+    const [step] = steps;
+    const control = resolveInteraction(step).target?.evidence;
+    const state = proofs.find(proof => proof.source === 'page');
+    if (!control || !state?.checks.some(check => check.id === control.id && check.field === step.field && check.equals === step.after)
+      || !state.checks.every(check => check.id === control.id && (check.field === step.field || check.field === 'label'))) return;
+    if (proofs.length === 1) return 'state';
+    // 只有原到达证明可由这一页的标题和目标控件完整重建时，才允许把它一并复验。
+    const arrival = proofs.find(proof => proof.source === 'arrival');
+    const heading = observation?.primaryHeading();
+    if (proofs.length === 2 && arrival?.source === 'arrival' && !arrival.editor && heading && heading.label === observation?.page().title
+      && arrival.checks.length === 2 && [heading.id, control.id].every(id =>
+        arrival.checks.some(check => check.id === id && check.field === 'label'))) return 'arrival-and-state';
+  }
+
+  async function finishInteraction({ address, titleKey, step, completion }: InteractionFinish) {
+    const source = observation;
+    const revision = observed;
+    if (!source || !interactions.replayCompleted() || address !== location.href || !isNavigationCompletionStep(step)) return;
+    const title = source.page().title;
+    if (await interactionPageKey(title) !== titleKey || stopped || source !== observation || revision !== generation
+      || document.hidden || address !== location.href || source.page().title !== title) return;
+    const control = resolveInteraction(step).target?.evidence;
+    if (!control || !verifies({ source: 'page', checks: [{ id: control.id, field: step.field, equals: step.after }] })) return;
+    if (completion === 'arrival-and-state') {
+      const heading = source.primaryHeading();
+      if (!heading || heading.label !== title || !verifies({ source: 'arrival', checks: [heading, control].map(node =>
+        ({ id: node.id, field: 'label', equals: node.label })) })) return;
     }
-    if (proof.source === 'point') {
-      const target = mayBeOffscreen ? observation?.resolve(proof.targetId) : visibleTarget(proof.targetId);
-      return Boolean(target?.evidence.available && pointRoles.has(target.evidence.role)
-        && matches.some(({ check }) => check.id === proof.targetId && check.field === 'label')
-        && provesScope(target, pointScopes(proof), !mayBeOffscreen, statement));
-    }
-    if (proof.source === 'disclosure') {
-      return matches.some(({ check, evidence }) => check.field === 'expanded' && evidence?.label && pointRoles.has(evidence.role));
-    }
-    const labels = matches.flatMap(({ check, evidence }) => check.field === 'label' && evidence?.label ? [evidence] : []);
-    if (proof.source === 'arrival') {
-      if (proof.editor) {
-        const editors = matches.flatMap(({ check, evidence }) => check.field === 'editable' && check.equals === true
-          && evidence?.editable ? [evidence] : []);
-        return provesScopedContent(labels, editors, target => target.evidence.editable === true);
-      }
-      // 文档里的名称和说明是同一组。相邻方法的正文或其他段落中的同名引用不能证明到达。
-      const terms = labels.filter(node => node.role === 'term');
-      if (terms.length) return terms.some(term => {
-        const identity = observation?.resolve(term.id);
-        return identity?.evidence.available && labels.some(node => {
-          const content = node.role === 'text' && node.available ? observation?.resolve(node.id) : undefined;
-          return content && describesTerm(identity.element, content.element);
-        });
-      });
-      // 当前标签可以用已选中状态引用。网页仍须核对 aria-current、同一页头和真实地址。
-      const selectedLinks = matches.flatMap(({ check, evidence }) => check.field === 'selected' && check.equals === true
-        && evidence?.role === 'link' && evidence.label ? [evidence] : []);
-      return provesScopedContent(labels, [...labels, ...selectedLinks], (target, identity) => {
-        const { role } = target.evidence;
-        return role === 'text' || (role === 'link' ? currentPageTab(target, identity) : pointRoles.has(role));
-      });
-    }
-    // 收起的选择控件可在名称里显示当前值。展开时应核对选项状态。
-    const controlShowsResult = matches.some(({ check, evidence }) => {
-      if (check.field === 'fontSize') return labels.some(label => label.id === check.id);
-      if (check.field === 'checked' || check.field === 'selected') return true;
-      if (check.field !== 'label' || !evidence?.label) return false;
-      const choiceSummary = evidence.expanded === false && (evidence.role === 'button' || evidence.role === 'combobox');
-      return choiceSummary || resultRoles.has(evidence.role) || (evidence.role === 'textbox' && evidence.available);
-    });
-    // 有些页面用正文声明当前对象。模型引用整句，浏览器复查它仍属于所指界面。
-    return controlShowsResult || provesScopedContent(labels, labels,
-      target => target.evidence.role === 'text' && target.element.localName === 'p');
+    clear();
+    finishGuide();
+    const [off, on] = step.field === 'selected' ? ['已取消选中', '已选中']
+      : control.role === 'switch' ? ['已关闭', '已开启'] : ['已取消勾选', '已勾选'];
+    const state = step.after ? on : off;
+    return `已完成。「${control.label}」${state}。`;
   }
 
   function showStep(target: PageTarget, instruction: string) {
@@ -454,8 +550,13 @@ function connect(port: Port): () => void {
     scrolled = false;
     currentTarget = target.evidence.id;
     renderer.show(target.element, { title: '下一步', instruction });
+    if (!target.element.classList.contains('driver-active-element')) {
+      // 通知会话重新取证，让侧栏状态与实际上画出的高亮一致。
+      clear();
+      return false;
+    }
     signature = summarize(observation!.page().nodes);
-    return target.element.classList.contains('driver-active-element');
+    return true;
   }
 
   function showFinishedPoint(target: PageTarget, text: string) {
@@ -486,42 +587,112 @@ function connect(port: Port): () => void {
     return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  async function handle(command: PageCommand, record: (outcome: HighlightOutcome) => void) {
+  async function verifyPageResult({ proofs, finish, reveal }: PageVerificationRequest, source: ReturnType<typeof createObservation>) {
+    const statement = proofs.length === 1 ? finish?.text : undefined;
+    if (!proofs.every(proof => verifies(proof, reveal, statement))) return false;
+    if (!finish) return true;
+
+    const revision = observed;
+    const address = addressAtRead;
+    const goal = goalAtRead;
+    const point = proofs.find(proof => proof.source === 'point');
+    let entrance: ScopedEntrance | undefined;
+    let lookup: ScopedLookup | undefined;
+    let target: PageTarget | undefined;
+    if (point) {
+      target = await targetForDisplay(point.targetId, pointScopeIds(point), reveal, statement);
+      if (!target || (reveal && !proofs.every(proof => verifies(proof)))) return false;
+      const subject = finish.learnEntrance && source.namedSubject(goal);
+      if (subject) {
+        const entry = source.subjectEntrance(target.evidence, subject)?.entry;
+        const intent = entry && entranceIntent(goal, entry.control.label, subject.label);
+        if (entry && intent?.length) {
+          entrance = { ...entry, intents: [intent] };
+          const identity = crypto.subtle && source.entranceIdentity(target.evidence, goal);
+          if (identity) {
+            const hash = await entranceDigest(identity).catch(() => undefined);
+            if (hash) entrance.repeats = [hash];
+          }
+        }
+      }
+      if (finish.learnLookup && mentionsSubject(goal, finish.learnLookup.term)) {
+        lookup = source.scopedLookup(target.evidence, finish.learnLookup);
+      }
+    }
+
+    const direction = finish.learnHeadingSize;
+    const heading = clickedOption && direction && source.primaryHeading();
+    const beforePx = heading && heading.fontSize?.beforeActionPx;
+    // 另一个标题变了，或只看见选项，都不足以积累字号经验。
+    const experience = clickedOption && heading && direction && beforePx !== undefined && proofs.some(proof => proof.source === 'page'
+      && proof.checks.some(check => check.id === heading.id && check.field === 'fontSize' && check.equals === direction))
+      ? { site: location.hostname, ...clickedOption.choice, direction, beforePx } : undefined;
+    const learned = finish.learnInteraction && interactions.learned(proofs.flatMap(proof => proof.checks), interactionProof);
+    const keys = learned && await interactionKeys(learned.address, goal);
+    // 滚动或生成经验摘要期间页面可能已经变化。收尾和最后的高亮都用当前证据。
+    if (stopped || document.hidden || observation !== source || generation !== revision || location.href !== address
+      || !proofs.every(proof => verifies(proof, false, reveal ? undefined : statement))) return false;
+    if (point) {
+      const live = visibleTarget(point.targetId);
+      if (!live || live.control !== target?.control || !showFinishedPoint(live, finish.text)) return false;
+    } else clear();
+    const completion = learned && finish.learnInteraction === 'completion' && learnNavigationCompletion(learned.steps, proofs);
+    const interaction = learned && keys && { site: location.hostname, ...keys, steps: learned.steps,
+      ...(completion ? { completion } : {}) };
+    const replayCompleted = interactions.replayCompleted();
+    finishGuide();
+    if (entrance || lookup || experience || interaction || replayCompleted) return { entrance, lookup, experience,
+      ...(experience && heading ? { source: { path: location.pathname, heading: heading.label } } : {}),
+      ...(replayCompleted ? { replayCompleted: true } : {}),
+      ...(interaction ? { interaction } : {}) };
+    return true;
+  }
+
+  async function handle(command: PageCommand) {
     if (command.kind === 'compact') { compact.show(command.state); return true; }
     if (command.kind === 'clear') {
-      if (command.invalidate) { generation++; clickedOption = undefined; recentChoice = undefined; }
+      if (command.invalidate) {
+        generation++;
+        clickedOption = undefined;
+        recentChoice = undefined;
+        interactions.reset();
+        beforeClick = undefined;
+      }
       clear();
       return true;
     }
-    if (stopped || document.visibilityState === 'hidden') {
-      record(stopped ? 'stale-page' : 'page-hidden');
-      return null;
-    }
+    if (stopped || document.visibilityState === 'hidden') return null;
     if (command.kind === 'snapshot') {
+      learnInteractions ||= command.learnInteractions === true;
+      const source = observation;
+      if (learnInteractions && source) interactions.settle(before => {
+        const target = source.resolve(before.evidence.id) ?? source.readCurrentControl(before.element);
+        return target && { ...target, scope: interactionScope(target.evidence, true) };
+      });
+      readSiteState ??= captureSiteState(document, command.allowBaseline !== false);
       if (command.newRound || !observation) {
         // 等页面稳定后重新解析原目标。脱离文档或被复用的控件会自然失效。
         const focus = actionTarget === undefined ? undefined : observation?.resolve(actionTarget)?.element;
         actionTarget = undefined;
         if (recentChoice?.route !== location.pathname + location.search) recentChoice = undefined;
-        observation = createObservation(document, focus, fontSizes, recentChoice?.choice);
+        const retained = command.retained && observation?.retain(command.retained);
+        observation = createObservation(document, focus, fontSizes, recentChoice?.choice, retained, sitePanels);
       }
       observed = generation;
       goalAtRead = command.goal ?? '';
       const { contextKey, ...page } = observation.page();
-      sentIds = new Set();
+      sentEvidence.clear();
       comparedScopes.clear();
       linkAddresses.clear();
+      offeredInteractions.clear();
       rememberEvidence(page.nodes);
       signature = summarize(page.nodes);
       contextAtRead = contextKey;
       addressAtRead = location.href;
-      return page;
+      return { ...page, nodes: [...(readSiteState?.() ?? []), ...page.nodes] };
     }
     // 用户操作之后、侧栏收到事件之前到达的回复也必须作废。
-    if (!observation || observed !== generation || !sameContext(observation.page().contextKey)) {
-      record('stale-page');
-      return null;
-    }
+    if (!observation || observed !== generation || !sameContext(observation.page().contextKey)) return null;
     if (command.kind === 'check-open-context') {
       // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
       if (location.href !== addressAtRead) return false;
@@ -531,6 +702,105 @@ function connect(port: Port): () => void {
     }
     if (command.kind === 'read') {
       return rememberReads(command.queries.map(query => observation!.read(query)));
+    }
+    if (command.kind === 'recall-navigation') {
+      const current = observed;
+      const { missing, target: before } = await resolveNavigation(command.step);
+      if (missing) return 'missing';
+      const destination = before && sameTabDestination(before);
+      if (!before || !destination) return false;
+      const destinationKey = await interactionPageKey(destination);
+      if (stopped || current !== generation || document.hidden) return false;
+      if (destinationKey !== (command.step.linkKey ?? command.step.destinationKey)) return 'mismatch';
+      // 链接身份与去向已核对。屏外时先滚动，再核对滚动后的同一个链接。
+      if (!visibleTarget(before.evidence.id) && !await revealTarget(before)) return false;
+      const resolved = (await resolveNavigation(command.step)).target;
+      if (stopped || current !== generation || document.hidden) return false;
+      const target = resolved && visibleTarget(resolved.evidence.id);
+      if (!target || target.control !== before.control || sameTabDestination(target) !== destination) return false;
+      const instruction = `请点击「${target.evidence.label}」。`;
+      if (!showStep(target, instruction)) return false;
+      rememberEvidence([target.evidence]);
+      return { target: target.evidence, instruction };
+    }
+    if (command.kind === 'recall-interaction') {
+      if (!command.entries) {
+        const steps = interactions.remaining();
+        let { route, outcome } = nextInteraction(steps, false);
+        if (outcome === 'missing') {
+          // 已核对的上一步可能刚打开异步渲染的区域。短等一次，再判断是否失配。
+          const source = observation;
+          const revision = generation;
+          await new Promise(resolve => setTimeout(resolve, interactionRenderWaitMs));
+          if (stopped || document.hidden || observation !== source || revision !== generation
+            || observed !== generation || !sameContext(source.page().contextKey)) return {};
+          ({ route, outcome } = nextInteraction(steps, false));
+        }
+        if (!route) {
+          const replayCompleted = interactions.replayCompleted() || outcome === 'complete';
+          const finished = command.finish && await finishInteraction(command.finish);
+          const replayMismatch = interactions.replayMismatch() || outcome === 'mismatch' || outcome === 'missing';
+          interactions.stopReplay();
+          if (finished) return { finished };
+          return replayCompleted ? { replayCompleted: true } : replayMismatch ? { replayMismatch: true } : {};
+        }
+        if (!visibleTarget(route.target.evidence.id)) {
+          // 这一步的身份和状态已唯一匹配。先滚到它的位置，再核对整条剩余路线。
+          const revealed = await revealTarget(route.target);
+          const live = revealed && nextInteraction(steps).route;
+          if (!live || live.target.control !== route.target.control || !sameRoute(live.remaining, route.remaining)) {
+            interactions.stopReplay();
+            return {};
+          }
+          route = live;
+        }
+        return { shown: showInteraction(route) };
+      }
+      const source = observation;
+      const revision = observed;
+      const address = addressAtRead;
+      const keys = await interactionKeys(address, goalAtRead);
+      if (!keys || stopped || observation !== source || revision !== generation || location.href !== address) return {};
+      const sameSite = command.entries.filter(entry => entry.site === location.hostname && !entry.navigation);
+      const exactEntries = sameSite.filter(entry => entry.key === keys.key || entry.aliases?.includes(keys.key));
+      function exactInteraction() {
+        const checks = exactEntries.map(entry => nextInteraction(entry.steps, false));
+        const matches = checks.flatMap(check => check.route ?? []);
+        const [first, ...other] = matches;
+        // 不同起点可能在眼前汇成完全相同的后续步骤。原句任务仍沿用本机核对。
+        const route = first && other.every(match => sameRoute(first.remaining, match.remaining))
+          ? { ...first, skipped: matches.some(match => match.skipped) } : undefined;
+        return { checks, route };
+      }
+      const { checks, route } = exactInteraction();
+      if (route) {
+        if (visibleTarget(route.target.evidence.id)) return { shown: showInteraction(route) };
+        const revealed = await revealTarget(route.target);
+        if (!revealed) return {};
+        const live = exactInteraction().route;
+        if (live && live.target.control === revealed.control && sameRoute(live.remaining, route.remaining)
+          && visibleTarget(live.target.evidence.id)) return { shown: showInteraction(live) };
+        return {};
+      }
+      const reads: ReadResult[] = [];
+      const sharedRoutes: { routeId: number; sharedId: string }[] = [];
+      const entries = [...sameSite.filter(entry => entry.pageKey === keys.pageKey),
+        ...(command.shared ?? []).filter(entry => entry.site === location.hostname && entry.expiresAt > Date.now())];
+      for (const entry of rankInteractionRoutes(entries, goalAtRead)) {
+        if (reads.some(read => sameRoute(read.interaction!.steps, entry.steps))) continue;
+        const match = nextInteraction(entry.steps).route;
+        if (!match) continue;
+        const read = source.read({ type: 'inspect', id: match.target.evidence.id });
+        if (read.status !== 'ok') continue;
+        const id = reads.length + 1;
+        offeredInteractions.set(id, { steps: entry.steps, match });
+        reads.push({ ...read, interaction: { id, next: entry.steps.length - match.remaining.length, steps: entry.steps } });
+        if ('id' in entry) sharedRoutes.push({ routeId: id, sharedId: entry.id });
+        if (reads.length === 3) break;
+      }
+      return { reads: rememberReads(reads), sharedRoutes,
+        ...(checks.length === 1 && checks[0].outcome === 'missing' ? { awaitingControl: true } : {}),
+        ...(checks.length === 1 && checks[0].outcome === 'mismatch' ? { replayMismatch: true } : {}) };
     }
     if (command.kind === 'recall-entrances') {
       const source = observation;
@@ -553,14 +823,14 @@ function connect(port: Port): () => void {
       const verified = repeats.filter(match => match !== undefined);
       if (verified.length !== 1 || source !== observation || observed !== generation || stopped || document.hidden) return fallback;
       const { match, identity } = verified[0];
-      const target = await targetForDisplay(match.target.id, [match.panel.id], true, record, goal);
+      const target = await targetForDisplay(match.target.id, [match.panel.id], true, goal);
       // 滚动可能复用虚拟列表节点，绘制前重新确认地址、控件和对象仍然相同。
       if (!target || source !== observation || observed !== generation || stopped || document.hidden
         || source.entranceIdentity(target.evidence, goal) !== identity) return { reads: [], refresh: true };
       const completed = `已完成。已标出「${target.evidence.label}」。`;
       if (!showFinishedPoint(target, completed)) return { reads: [], refresh: true };
       finishGuide();
-      return { reads, completed: { text: completed, targetId: target.evidence.id } };
+      return { reads, completed };
     }
     if (command.kind === 'recall') {
       const heading = observation.primaryHeading();
@@ -581,7 +851,7 @@ function connect(port: Port): () => void {
       const [caption, option] = choice.nodes;
       if (command.show && entries.some(entry => entry.reviewed && entry.caption === caption.label && entry.option === option.label)) {
         // 核对分组、测量和绘制在同一次页面消息里完成，避免用跨回合的编号画旧指引。
-        const live = checkTarget(option.id).target;
+        const live = visibleTarget(option.id);
         if (live) {
           const instruction = `在「${caption.label}」中选择「${option.label}」。`;
           if (showStep(live, instruction)) return { reads, possible, shown: { target: live.evidence, instruction } };
@@ -599,61 +869,27 @@ function connect(port: Port): () => void {
       return true;
     }
 
-    if (command.kind === 'verify') {
-      const statement = command.proofs.length === 1 ? command.finish : undefined;
-      if (!command.proofs.every(proof => verifies(proof, command.reveal, statement))) { record('completion-check-failed'); return false; }
-      if (!command.finish) return true;
-      const point = command.proofs.find(proof => proof.source === 'point');
-      let entrance: ScopedEntrance | undefined;
-      let lookup: ScopedLookup | undefined;
-      if (point) {
-        const target = await targetForDisplay(point.targetId, pointScopes(point), command.reveal, record, statement);
-        if (!target) return false;
-        if (command.reveal && !command.proofs.every(proof => verifies(proof))) { record('completion-check-failed'); return false; }
-        const shown = showFinishedPoint(target, command.finish);
-        record(shown ? 'shown' : 'not-rendered');
-        if (!shown) return false;
-        const subject = command.learnEntrance && observation.namedSubject(goalAtRead);
-        if (subject) {
-          const entry = observation.subjectEntrance(target.evidence, subject)?.entry;
-          const intent = entry && entranceIntent(goalAtRead, entry.control.label, subject.label);
-          if (entry && intent?.length) {
-            entrance = { ...entry, intents: [intent] };
-            const identity = crypto.subtle && observation.entranceIdentity(target.evidence, goalAtRead);
-            if (identity) {
-              const hash = await entranceDigest(identity).catch(() => undefined);
-              if (hash) entrance.repeats = [hash];
-            }
-          }
-        }
-        if (command.learnLookup && mentionsSubject(goalAtRead, command.learnLookup.term)) {
-          lookup = observation.scopedLookup(target.evidence, command.learnLookup);
-        }
-      } else clear();
-      const direction = command.learnHeadingSize;
-      const heading = clickedOption && direction && observation.primaryHeading();
-      const beforePx = heading && heading.fontSize?.beforeActionPx;
-      // 只从已经核验过的终点提炼。另一个标题变了，或只看见选项，都不足以产生经验。
-      const experience = clickedOption && heading && direction && beforePx !== undefined && command.proofs.some(proof => proof.source === 'page'
-        && proof.checks.some(check => check.id === heading.id && check.field === 'fontSize' && check.equals === direction))
-        ? { site: location.hostname, ...clickedOption.choice, direction, beforePx } : undefined;
-      finishGuide();
-      if (entrance || lookup) return { entrance, lookup };
-      return experience && heading ? { experience, source: { path: location.pathname, heading: heading.label } } : true;
-    }
+    if (command.kind === 'verify') return verifyPageResult(command, observation);
 
     const decision = command.decision;
-    const target = await targetForDisplay(decision.targetId, decision.scopeIds, decision.reveal, record, decision.instruction);
-    if (!target) return false;
-    record(showStep(target, decision.instruction) ? 'shown' : 'not-rendered');
-    return true;
+    if (decision.routeId !== undefined) {
+      const offered = offeredInteractions.get(decision.routeId);
+      const route = offered && nextInteraction(offered.steps).route;
+      if (!offered || !route || route.target.control !== offered.match.target.control || route.target.evidence.id !== decision.targetId
+        || !sameRoute(route.remaining, offered.match.remaining) || location.href !== addressAtRead
+        || decision.scopeIds?.length && !provesScope(route.target, decision.scopeIds)) {
+        return false;
+      }
+      return Boolean(showInteraction(route, decision.instruction));
+    }
+    const target = await targetForDisplay(decision.targetId, decision.scopeIds, decision.reveal, decision.instruction);
+    return Boolean(target && showStep(target, decision.instruction));
   }
 
   port.onMessage.addListener(async ({ id, command }: PageRequest) => {
-    let highlight: HighlightOutcome | undefined;
-    const value = await handle(command, outcome => { highlight = outcome; }).catch(() => null);
+    const value = await handle(command).catch(() => null);
     try {
-      const response: PageResponse = { id, value, ...(highlightTarget(command) ? { highlight: highlight ?? 'page-error' } : {}) };
+      const response: PageResponse = { id, value };
       port.postMessage(response);
     } catch {
       // 等待滚动期间可能切换标签页或结束了引导。

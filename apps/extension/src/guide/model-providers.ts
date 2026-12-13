@@ -1,7 +1,11 @@
+import { modelEndpoint, parseModelAddress } from '../../../api/src/model-endpoint.js';
+import { configureModel } from '../../../api/src/model-transport.js';
+import type { ModelConfig } from '../../../api/src/model-transport.js';
+
 export const modelProviders = {
   deepseek: { label: 'DeepSeek 官方', address: 'https://api.deepseek.com', name: 'deepseek-flash' },
-  tongji: { label: '同济 DeepSeek', address: 'https://agi.tongji.edu.cn/v1', name: 'DeepSeek-V4.1-Flash' },
-  openai: { label: 'OpenAI', address: 'https://api.openai.com/v1/responses', name: 'gpt-6-luna' },
+  tongji: { label: '同济 DeepSeek', address: 'https://agi.tongji.edu.cn/v1', name: 'DeepSeek-V4.1-Flash', reasoningEffort: 'low' },
+  openai: { label: 'OpenAI', address: 'https://api.openai.com/v1/responses', name: 'gpt-6-luna', reasoningEffort: 'low' },
   anthropic: { label: 'Anthropic Claude', address: 'https://api.anthropic.com/v1/messages', name: 'claude-haiku-5-5' },
   gemini: { label: 'Google Gemini', address: 'https://generativelanguage.googleapis.com/v1/interactions', name: 'gemini-4-hydrogen' },
   qwen: { label: '阿里云百炼（北京）', address: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', name: 'qwen-plus' },
@@ -32,7 +36,10 @@ export const defaultSettings: ModelSettings = { provider: 'deepseek', address: m
 
 export function restoreModelSettings(saved?: SavedSettings): ModelSettings {
   if (!saved) return defaultSettings;
-  const { address = defaultSettings.address, name = defaultSettings.name, useExperience = defaultSettings.useExperience } = saved;
+  const selected = saved.provider && (saved.provider === 'custom' || Object.hasOwn(modelProviders, saved.provider))
+    ? saved.provider : undefined;
+  const preset = selected && selected !== 'custom' ? modelProviders[selected] : defaultSettings;
+  const { address = preset.address, name = preset.name, useExperience = defaultSettings.useExperience } = saved;
   const endpoint = address.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
   // 旧版本保存的是地址，没有服务商编号。只识别原样的预设，其他配置照原值保留。
   const known = (Object.keys(modelProviders) as Exclude<ProviderId, 'custom'>[]).find(id => {
@@ -40,6 +47,31 @@ export function restoreModelSettings(saved?: SavedSettings): ModelSettings {
     return (endpoint === preset.address || id === 'deepseek' && endpoint === preset.address + '/v1')
       && name.toLowerCase() === preset.name.toLowerCase();
   });
-  return { address, name, useExperience, provider: saved.provider ?? known ?? 'custom',
+  return { address, name, useExperience, provider: selected ?? known ?? 'custom',
     useWebSearch: saved.useWebSearch ?? saved.useDeepSeekSearch ?? false };
+}
+
+export function configureSelectedModel(settings: ModelSettings, key: string): ModelConfig {
+  const model = configureModel(settings.address, settings.name, key);
+  const origin = new URL(model.url).origin;
+  const { tongji, openai } = modelProviders;
+  // 旧版只保存同济的接口地址。自定义选项继续沿用同一个已核对的模型档位。
+  if (origin === new URL(tongji.address).origin && model.name.toLowerCase() === tongji.name.toLowerCase()) {
+    return { ...model, reasoningEffort: tongji.reasoningEffort };
+  }
+  if (settings.provider === 'openai' && origin === new URL(openai.address).origin && model.name === openai.name) {
+    return { ...model, reasoningEffort: openai.reasoningEffort };
+  }
+  return model;
+}
+
+export function modelSearchNote(address: string): string | undefined {
+  const url = parseModelAddress(address);
+  if (!url) return;
+  const endpoint = modelEndpoint(url);
+  if (!endpoint.search) return '扩展尚未接入此接口的联网搜索。';
+  if (endpoint.protocol === 'chat-completions' && url.origin === new URL(modelProviders.tongji.address).origin) {
+    return '同济接口曾拒绝联网参数，遇到拒绝时可以关闭联网继续。';
+  }
+  return '首条模型请求会带上联网参数。';
 }

@@ -158,6 +158,48 @@ describe('模型请求', () => {
     expect(guide.validateDecision(point, withOption)?.proofs?.[0]).toMatchObject({ targetId: 1 });
   });
 
+  it('并列提供路线和目标控件编号，只在当前状态任务下接受路线', async () => {
+    const request: GuideRequest = { goal: '切到紧凑视图', finishOnly: false, requirements: [],
+      page: { site: 'example.test', title: 'Preferences', truncated: false, nodes: [] }, reads: [{
+        query: { type: 'inspect', id: 8 }, status: 'ok', truncated: false,
+        nodes: [{ id: 8, role: 'checkbox', label: 'Compact view', viewport: true, available: true, checked: false },
+          { id: 9, role: 'button', label: 'Preferences', viewport: true, available: true, expanded: true }],
+        interaction: { id: 1, next: 1, steps: [
+          { control: { role: 'button', label: 'Preferences' }, field: 'expanded', before: false, after: true },
+          { control: { role: 'checkbox', label: 'Compact view' }, field: 'checked', before: false, after: true },
+        ] },
+      }] };
+    const read = request.reads[0];
+    expect(isGuideRequest(request)).toBe(true);
+    expect(isGuideRequest({ ...request, reads: [{ ...read, query: { type: 'inspect', id: 9 } }] })).toBe(false);
+    const reply = { kind: 'highlight', targetId: 8, routeId: 1, instruction: '勾选紧凑视图。',
+      requirements: [{ start: null, source: 'page', result: '紧凑视图已生效' }] };
+    expect(guide.validateDecision(reply, request)).toMatchObject({ routeId: 1 });
+    expect(guide.validateDecision({ ...reply, routeId: 2 }, request)).not.toHaveProperty('routeId');
+    expect(guide.validateDecision({ ...reply, targetId: 9 }, request)).not.toHaveProperty('routeId');
+    expect(guide.validateDecision({ ...reply, requirements: [{ start: null, source: 'point', result: '找到紧凑视图' }] },
+      request)).not.toHaveProperty('routeId');
+    expect(guide.validateDecision(reply, { ...request, goal: '切到支持 RTL 的紧凑视图' })).not.toHaveProperty('routeId');
+    const incomplete = { ...reply, requirements: undefined };
+    expect(guide.checkDecision(incomplete, request)).toEqual({ reason: 'missing-requirements' });
+    const finish = guide.checkDecision(incomplete, { ...request, finishOnly: true });
+    expect(finish).toMatchObject({ kind: 'highlight', targetId: 8 });
+    expect(finish).not.toHaveProperty('routeId');
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
+    const decide = guide.createModelGuide({ url: 'https://model.example/v1/chat/completions',
+      name: 'practice-model', key: 'test-only-model-key' }, fetch);
+    await decide(request, new AbortController().signal);
+    const { messages } = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.parse(messages[1].content)).toMatchObject({ goal: request.goal, interactionOptions: [{
+      routeId: 1, targetId: 8, pendingSteps: [{ control: 'Compact view', field: 'checked', after: true }],
+    }] });
+    expect(JSON.parse(messages[2].content).reads[0].interaction).toEqual(read.interaction);
+    await decide({ ...request, reads: [] }, new AbortController().signal);
+    const plain = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.parse(plain.messages[1].content)).not.toHaveProperty('interactionOptions');
+  });
+
   it('条目内有多个同名入口时不替模型猜选哪一个', () => {
     const goal = '找到松林步道';
     const found = [

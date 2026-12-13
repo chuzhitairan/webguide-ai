@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import type { GuideRequest, Requirement } from '../../apps/api/src/guide-protocol.js';
 import type { ExperienceMap } from '../../apps/extension/src/guide/experience-map.js';
 import { expect, mockModel, test } from './fixtures.js';
 
@@ -77,7 +77,7 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
     currentCalls = 0;
     const first = calls.length;
     await panel.getByText('模型设置', { exact: true }).click();
-    await panel.getByLabel('启用导航经验（试验）').setChecked(enabled);
+    await panel.getByRole('checkbox', { name: '使用导航经验' }).setChecked(enabled);
     await panel.getByText('模型设置', { exact: true }).click();
     const site = await startGuide(panel, activate, origin + path, goal);
     return { site, requests: () => calls.slice(first) };
@@ -531,7 +531,7 @@ for (const reset of [false, true]) {
         const choiceProof = { index: 0, checks: [{ id: bicycle.id, field: 'checked', equals: true }] };
         if (layers.expanded === false) {
           if (input.feedback) return { kind: 'blocked', instruction: '当前图层没有选中 Bicycle。' };
-          return { kind: 'keep', proofs: [choiceProof, {
+          return { kind: 'keep', proofs: [...(reset ? [choiceProof] : []), {
             index: 1, checks: [{ id: layers.id, field: 'expanded', equals: false }],
           }] };
         }
@@ -572,10 +572,85 @@ for (const reset of [false, true]) {
         expect(calls.at(-1)?.page.nodes.find(node => node.label === 'Bicycle')).toMatchObject({
           available: false, viewport: false, stateOnly: true, checked: !reset,
         });
+        expect(calls[2]?.verifiedRequirements).toEqual(reset ? undefined : [0]);
+        if (reset) expect(calls.at(-1)?.verifiedRequirements).toEqual([1]);
       } finally {
         await closeMock();
       }
     });
+}
+
+for (const view of ['same', 'moved', 'zoomed', 'unknown'] as const) {
+  test(`地图收尾核对原图层、面板和位置缩放（${view}）`, async ({ extension: { panel, activate } }) => {
+    const url = 'https://www.openstreetmap.org/';
+    const start = view === 'unknown' ? '' : '#map=14/48.85660/2.35220';
+    const changed = view === 'moved' || view === 'zoomed';
+    const offset = `#map=${view === 'zoomed' ? 15 : 14}/${view === 'moved' ? '48.86000' : '48.85661'}/2.35219`;
+    const requirements: Requirement[] = [
+      { quote: '切到 CyclOSM，', result: 'CyclOSM 已选中', source: 'page' },
+      { quote: '收起图层面板，', result: '图层面板已收起', source: 'disclosure' },
+      { quote: '保留位置和缩放', result: '地图位置和缩放保持原样', source: 'page' },
+    ];
+    const goal = requirements.map(item => item.quote).join('');
+    const calls: GuideRequest[] = [];
+    const closeMock = await mockModel(panel, key, async input => {
+      calls.push(input);
+      const layer = input.page.nodes.find(node => node.role === 'radio' && node.label === 'CyclOSM');
+      const layers = input.page.nodes.find(node => node.label === 'Map Layers');
+      const center = input.page.nodes.find(node => node.label === 'Map center');
+      const zoom = input.page.nodes.find(node => node.label === 'Map zoom');
+      if (input.feedback) return { kind: 'blocked', instruction: '地图位置或缩放已变化。' };
+      if (layers?.expanded === false) {
+        const disclosure = { index: 1, checks: [{ id: layers.id, field: 'expanded', equals: false }] };
+        if (!center || !zoom) return { kind: 'keep', requirements: requirements.map((item, index) =>
+          index === 2 ? { ...item, source: 'user' } : item), proofs: [disclosure] };
+        return { kind: 'keep', proofs: [disclosure, { index: 2, checks: [
+          { id: center.id, field: 'unchanged', equals: true }, { id: zoom.id, field: 'unchanged', equals: true },
+        ] }] };
+      }
+      if (layer?.checked) return { kind: 'highlight', targetId: input.page.nodes.find(node => node.label === 'Close')?.id,
+        instruction: '关闭图层面板。', proofs: [{ index: 0, checks: [{ id: layer.id, field: 'checked', equals: true }] }] };
+      return { kind: 'highlight', targetId: layer?.id, instruction: '选择 CyclOSM。', requirements };
+    });
+    try {
+      await panel.context().route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+        <main><div id="map">Map</div><aside id="map-ui">
+          <button id="close">Close</button><div class="layers-ui">
+            <h2>Layers</h2>
+            <label><input type="radio" name="layer" checked>Standard</label>
+            <label><input type="radio" name="layer"><span>CyclOSM</span></label>
+          </div>
+        </aside></main>
+        <script>
+          document.querySelector('#close').onclick = () => {
+            document.querySelector('#map-ui').hidden = true;
+            location.hash = ${JSON.stringify(offset + '&layers=Y')};
+          };
+        </script>` }));
+      const site = await startGuide(panel, activate, url + start, goal);
+      const layer = site.getByRole('radio', { name: 'CyclOSM' });
+      await expect(layer).toHaveClass(/driver-active-element/);
+      await layer.click();
+      const close = site.getByRole('button', { name: 'Close' });
+      await expect(close).toHaveClass(/driver-active-element/);
+      await close.click();
+      if (view === 'unknown') {
+        await expect(panel.getByRole('status')).toContainText('CyclOSM 已选中，图层面板已收起');
+        await expect(panel.getByText(requirements[2].result, { exact: true })).toBeVisible();
+        await panel.getByRole('button', { name: '确认这项已完成' }).evaluate(button => (button as HTMLButtonElement).click());
+      }
+      await expect(panel.getByRole('status')).toContainText(changed ? '地图位置或缩放已变化。' : '已完成。');
+      expect(calls[2]?.verifiedRequirements).toEqual([0]);
+      const final = calls[2]?.page.nodes;
+      expect(final?.find(node => node.label === 'Map Layers')?.expanded).toBe(false);
+      expect(final?.find(node => node.label === 'Map center')?.unchanged).toBe(view === 'unknown' ? undefined : view !== 'moved');
+      expect(final?.find(node => node.label === 'Map zoom')?.unchanged).toBe(view === 'unknown' ? undefined : view !== 'zoomed');
+      expect(JSON.stringify(final)).not.toMatch(/48\.85660|48\.86000/);
+      expect(calls).toHaveLength(changed ? 4 : 3);
+    } finally {
+      await closeMock();
+    }
+  });
 }
 
 test('一次成功搜索可复用站内用词，换包后重新核对文件', async ({ extension: { panel, activate } }) => {
@@ -617,7 +692,7 @@ test('一次成功搜索可复用站内用词，换包后重新核对文件', as
     async function run(name: string, version: string, enabled: boolean, extra = '') {
       const firstCall = calls.length;
       await panel.getByText('模型设置', { exact: true }).click();
-      await panel.getByLabel('启用导航经验（试验）').setChecked(enabled);
+      await panel.getByRole('checkbox', { name: '使用导航经验' }).setChecked(enabled);
       await panel.getByText('模型设置', { exact: true }).click();
       const site = await startGuide(panel, activate, `${origin}/${name}`, `指出 ${name} 在 ${term} 上适配 ${version} 的安装包${extra}`);
       await expect(site.locator('#open')).toHaveClass(/driver-active-element/);
