@@ -13,7 +13,7 @@ React + TypeScript 放在 `apps/console`，沿用 Vite 构建为静态文件。C
 | 浏览公开目录、样例 Trace 和 Eval 快照 | 可 | 可 | 可 | 可 |
 | 看本人的托管额度、用量和受限 Trace | — | 本人 | 本人 | 本人 |
 | 看真实目录健康度、候选、版本、内部评测及项目诊断样例 | — | — | 可 | 可 |
-| 审核通过或驳回候选，填写理由 | — | — | 可 | 可 |
+| 审核通过或驳回候选，填写理由 | — | — | 可 | — |
 | 发布、停用、恢复或回滚，填写理由 | — | — | — | 可 |
 
 GitHub OAuth 沿用 `/api/v2/auth/github/callback`。服务端在登录申请中区分 Web 与扩展，回调校验 `state`、对应 Cookie 和 PKCE。Web 回调成功后写入独立的短期、可撤销会话，并重定向到固定的 `/console/`。Cookie 采用 `Secure`、`HttpOnly` 和 `SameSite=Lax`。写操作核验同源 `Origin` 与 CSRF 令牌。扩展继续使用一次性交换得到的会话。服务端按 GitHub 数字 ID 查询当前角色，每次管理操作都核对。维护和发布权限由本机管理命令授予并留痕。托管白名单单独决定谁能用托管模型，控制台可以在托管关闭时单独启用。[GitHub OAuth](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) · [Cookie 属性](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) · [OWASP 同源与 CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)

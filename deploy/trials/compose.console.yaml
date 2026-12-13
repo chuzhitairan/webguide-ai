@@ -1,0 +1,6 @@
+services:
+  webguide-trials:
+    environment:
+      WG_CONSOLE_ENABLED: ${WG_CONSOLE_ENABLED:-0}
+      WG_HOSTED_GITHUB_ID: ${WG_HOSTED_GITHUB_ID:-}
+      WG_HOSTED_GITHUB_SECRET: ${WG_HOSTED_GITHUB_SECRET:-}

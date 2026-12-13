@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "date": "2026-12-14",
+  "source": "fixture",
+  "sites": [
+    { "site": "docs.example.test", "generation": 3, "active": 4, "matched": 18, "mismatch": 2 },
+    { "site": "design.example.test", "generation": 2, "active": 3, "matched": 11, "mismatch": 3 }
+  ]
+}

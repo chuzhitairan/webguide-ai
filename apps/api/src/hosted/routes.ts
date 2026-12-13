@@ -8,8 +8,11 @@ import { HostedCallError } from './gateway.js';
 import { oauthCookie } from './identity.js';
 import { prepareHostedObservation } from './privacy.js';
 import type { createHostedService } from './service.js';
+import { cookieFlags as cookieOptions, readCookie, sameSecret } from './github-oauth.js';
+import { webOAuthCookie, webSessionMs } from '../console/identity.js';
+import { consoleLoginResult } from '../console/routes.js';
+import type { ConsoleService } from '../console/service.js';
 
-const cookieOptions = '; Path=/; Secure; HttpOnly; SameSite=Lax';
 type HostedService = ReturnType<typeof createHostedService>;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
@@ -29,6 +32,34 @@ function browserResult(reply: FastifyReply, success: boolean) {
     .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8')
     .code(success ? 200 : 403).send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>WebGuide AI</title><h1>WebGuide AI</h1><p>${text}</p></html>`);
+}
+
+// GitHub 只有一个回调地址。靠各自的短效 Cookie 和一次性 state 识别原登录流程。
+export function registerGitHubCallback(app: FastifyInstance, hosted?: HostedService, console?: ConsoleService) {
+  if (!hosted && !console) return;
+  app.get(hostedAuthPath + '/callback', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!allowOrigin(request, reply)) return reply.code(403).send({ error: '来源无效。' });
+    const { state, code } = object(request.query);
+    const web = readCookie(request.headers.cookie, webOAuthCookie);
+    const extension = readCookie(request.headers.cookie, oauthCookie);
+    const authorization = typeof code === 'string' && /^[\w-]{1,256}$/.test(code) ? code : undefined;
+    try {
+      if (console && isHostedSecret(state) && isHostedSecret(web) && sameSecret(state, web)) {
+        await console.admitLogin(request.ip);
+        const session = await console.identity.callback(state, authorization);
+        return consoleLoginResult(reply, session, webSessionMs / 1000);
+      }
+      if (hosted) {
+        await hosted.admitLogin(request.ip);
+        const allowed = isHostedSecret(state) && isHostedSecret(extension) && await hosted.identity.callback(state, extension, authorization);
+        return browserResult(reply, allowed);
+      }
+      return reply.code(403).send({ error: '登录已失效，请重新开始。' });
+    } catch (error) {
+      return reply.code(error instanceof GovernanceError ? error.statusCode : 503).send({ error: '暂时无法完成登录。' });
+    }
+  });
 }
 
 export function registerHostedRoutes(app: FastifyInstance, service: HostedService) {
@@ -63,13 +94,6 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
       if (!authorization) return browserResult(reply, false);
       return reply.header('set-cookie', `${oauthCookie}=${authorization.state}; Max-Age=300${cookieOptions}`)
         .header('referrer-policy', 'no-referrer').redirect(authorization.redirect);
-    });
-    routes.get(hostedAuthPath + '/callback', async (request, reply) => {
-      await service.admitLogin(request.ip);
-      const { state, code } = object(request.query);
-      const cookie = request.headers.cookie?.split(/;\s*/).find(value => value.startsWith(oauthCookie + '='))?.slice(oauthCookie.length + 1);
-      const authorization = typeof code === 'string' && /^[\w-]{1,256}$/.test(code) ? code : undefined;
-      return browserResult(reply, isHostedSecret(state) && isHostedSecret(cookie) && await service.identity.callback(state, cookie, authorization));
     });
     routes.post(hostedAuthPath + '/exchange', { bodyLimit: 512 }, async (request, reply) => {
       await service.admitPoll(request.ip);

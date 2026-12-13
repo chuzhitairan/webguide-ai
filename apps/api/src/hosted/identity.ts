@@ -1,40 +1,21 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { ResultSetHeader } from 'mysql2';
 import type { Pool } from 'mysql2/promise';
 import { hostedAuthPath, hostedOrigin, isHostedSecret } from '@webguide/shared/hosted';
 import { inTransaction, rows } from '../governance/database.js';
+import { exchangeGitHubAccount, gitHubAuthorization, oauthSecret as secret, tokenDigest as digest,
+  pkceChallenge as challengeOf, sameSecret as equals } from './github-oauth.js';
+import type { OAuthClient } from './github-oauth.js';
 
-export const hostedCallback = hostedOrigin + hostedAuthPath + '/callback';
+export { hostedCallback } from './github-oauth.js';
 export const oauthCookie = '__Host-wg-oauth';
 const signInMs = 5 * 60_000;
 const sessionMs = 8 * 60 * 60_000;
-const secret = () => randomBytes(32).toString('base64url');
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const challengeOf = (value: string) => createHash('sha256').update(value).digest('base64url');
-const equals = (left: string, right: string) => left.length === right.length && timingSafeEqual(Buffer.from(left), Buffer.from(right));
 type Status = 'pending' | 'authorizing' | 'callback' | 'approved' | 'denied' | 'redeemed' | 'cancelled';
 type SignIn = { id: string; challenge: string; status: Status; expires_at: number; github_id: string | null;
   oauth_verifier: string | null };
-export type GitHubConfig = { clientId: string; clientSecret: string; allowed: ReadonlySet<string> };
+export type GitHubConfig = OAuthClient & { allowed: ReadonlySet<string> };
 
 export function createHostedIdentity(database: Pool, config: GitHubConfig, request = fetch, now = Date.now) {
-  async function getAccount(code: string, verifier: string) {
-    const signal = AbortSignal.timeout(8_000);
-    const tokenResponse = await request('https://github.com/login/oauth/access_token', {
-      method: 'POST', signal, redirect: 'error', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, code,
-        code_verifier: verifier, redirect_uri: hostedCallback }),
-    });
-    if (!tokenResponse.ok) return;
-    const token = (await tokenResponse.json() as { access_token?: unknown }).access_token;
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_]{20,255}$/.test(token)) return;
-    const profile = await request('https://api.github.com/user', { signal, redirect: 'error',
-      headers: { authorization: 'Bearer ' + token, accept: 'application/vnd.github+json', 'user-agent': 'WebGuide-AI' } });
-    if (!profile.ok) return;
-    const { id } = await profile.json() as { id?: unknown };
-    return typeof id === 'number' && Number.isSafeInteger(id) && config.allowed.has(String(id)) ? String(id) : undefined;
-  }
-
   return {
     async begin(challenge: string) {
       const loginId = secret();
@@ -50,10 +31,7 @@ export function createHostedIdentity(database: Pool, config: GitHubConfig, reque
         oauth_state = ?, oauth_verifier = ?, status = 'authorizing' WHERE id = ? AND status = 'pending' AND expires_at > ?`,
         [digest(state), verifier, digest(loginId), now()]);
       if (!updated.affectedRows) return;
-      const url = new URL('https://github.com/login/oauth/authorize');
-      url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: hostedCallback, state,
-        code_challenge: challengeOf(verifier), code_challenge_method: 'S256', prompt: 'select_account' }).toString();
-      return { redirect: url.href, state };
+      return { redirect: gitHubAuthorization(config.clientId, state, verifier), state };
     },
     async callback(state: string, cookie: string | undefined, code: string | undefined) {
       if (!isHostedSecret(cookie) || !equals(state, cookie)) return false;
@@ -66,7 +44,8 @@ export function createHostedIdentity(database: Pool, config: GitHubConfig, reque
         return found;
       });
       if (!signin) return false;
-      const githubId = code ? await getAccount(code, signin.oauth_verifier!).catch(() => undefined) : undefined;
+      const account = code ? await exchangeGitHubAccount(config, code, signin.oauth_verifier!, request).catch(() => undefined) : undefined;
+      const githubId = account && config.allowed.has(account) ? account : undefined;
       const [updated] = await database.execute<ResultSetHeader>(`UPDATE hosted_signins SET status = ?, github_id = ?
         WHERE id = ? AND status = 'callback' AND expires_at > ?`, [githubId ? 'approved' : 'denied', githubId ?? null, signin.id, now()]);
       return Boolean(githubId && updated.affectedRows);

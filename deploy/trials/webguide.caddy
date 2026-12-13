@@ -69,8 +69,50 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	@consoleAPI {
+		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage
+	}
+	handle @consoleAPI {
+		reverse_proxy webguide-trials:43130
+	}
+
+	@consoleReads {
+		method GET HEAD
+		path /api/v2/admin/experience/sites /api/v2/admin/experience/site /api/v2/admin/experience/candidates /api/v2/admin/experience/releases
+	}
+	@consoleWrites {
+		method POST
+		path /api/v2/admin/experience/review /api/v2/admin/experience/preview /api/v2/admin/experience/releases
+	}
+	handle @consoleReads {
+		uri replace /api/v2/admin/experience/ /api/v2/console/experience/ 1
+		reverse_proxy webguide-trials:43130
+	}
+	handle @consoleWrites {
+		uri replace /api/v2/admin/experience/ /api/v2/console/experience/ 1
+		reverse_proxy webguide-trials:43130
+	}
+
 	handle /healthz {
 		respond "ok" 200
+	}
+
+	redir /console /console/ 308
+
+	@consoleFiles path /console/assets/* /console/demo/*
+	handle @consoleFiles {
+		root * /etc/caddy/public/webguide
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+
+	@consolePages path /console/ /console/index.html /console/trace /console/eval
+	handle @consolePages {
+		root * /etc/caddy/public/webguide
+		header Cache-Control no-cache
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+		rewrite * /console/index.html
+		file_server
 	}
 
 	@homepage path / /index.html /styles.css /motion.js /demo.js

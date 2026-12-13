@@ -6,6 +6,7 @@
   "exports": {
     "./arrival-hint": "./dist/arrival-hint.js",
     "./decision": "./dist/decision.js",
+    "./console": "./dist/console.js",
     "./experience-catalog": "./dist/experience-catalog.js",
     "./experience-catalog.json": "./experience-catalog.json",
     "./experience-evidence": "./dist/experience-evidence.js",

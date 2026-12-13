@@ -17,18 +17,20 @@
     "pretest": "npm run build:packages",
     "test": "vitest run",
     "pretypecheck": "npm run build:packages",
-    "typecheck": "tsc --noEmit -p tsconfig.tests.json && npm run typecheck -w @webguide/extension",
+    "typecheck": "tsc --noEmit -p tsconfig.tests.json && npm run typecheck -w @webguide/extension && npm run typecheck -w @webguide/console",
     "lint": "eslint .",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build:api && npm run package:extension",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build:api && npm run build:console && npm run package:extension",
     "dev:api": "npm run build:api && node --env-file-if-exists=apps/api/.env apps/api/dist/server.js",
     "predev:extension": "npm run build:packages",
     "dev:extension": "npm run dev -w @webguide/extension",
     "build:api": "npm run build -w @webguide/api",
+    "prebuild:console": "npm run build:packages",
+    "build:console": "npm run build -w @webguide/console",
     "prebuild:extension": "npm run build:packages",
     "build:extension": "npm run build -w @webguide/extension",
     "prepackage:extension": "npm run build:packages",
     "package:extension": "npm run zip -w @webguide/extension && node scripts/check-build.mjs --zip",
-    "test:e2e": "npm run build:extension && playwright test"
+    "test:e2e": "npm run build:extension && npm run build:console && playwright test"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
