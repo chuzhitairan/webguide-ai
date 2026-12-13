@@ -1,10 +1,11 @@
 import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
-import type { Decision, GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';
+import type { GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
 import type { NavigationCompletion, SharedInteraction, SharedNavigation } from '@webguide/shared/shared-lookup';
 import { GuideModelAccessError, GuideResponseTimeout, GuideSearchError, RejectedGuideDecision } from './model-client.js';
-import type { WebSearchContext } from './model-client.js';
-import { decisionCorrection, recoveryQueries } from './decision-recovery.js';
+import { createModelBudget } from './model-round.js';
+import type { ChooseGuide } from './model-round.js';
+import { createRoundEvidence, queryKey } from './round-evidence.js';
 import { GuideInterrupted } from './diagnostics.js';
 import type { Interruption } from './diagnostics.js';
 import { headingSizeHints, inferLookupTerm, isDirectHeadingSizeGoal, mentionsSubject } from './experience-map.js';
@@ -49,8 +50,7 @@ export interface GuidePage {
 export type SharedExperienceOutcome = 'matched' | 'mismatch';
 
 export interface SessionOptions {
-  choose(input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext, experience?: readonly ExperienceHint[]):
-    Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
+  choose: ChooseGuide;
   useNativeSearch?: boolean;
   resumed?: boolean;
   report(status: GuideStatus): void;
@@ -85,27 +85,14 @@ export interface SessionOptions {
   };
 }
 
-const maxJudgments = 3;
-export const guideRequestLimit = 12;
-// 一轮内可能多次补看和询问模型。用户看完指引再操作的时间另计。
-const roundTimeMs = 45_000;
 const navigationWaitMs = 4_000;
 const noEvidence = '本轮已结束。当前页面还没有足够的线索确定下一步。可以补充想找的具体入口，或切到相关页面后再试。';
-
-function queryKey(query: ReadQuery) {
-  switch (query.type) {
-    case 'search': return JSON.stringify([query.type, query.region, query.query.trim().replace(/\s+/g, ' ').toLowerCase()]);
-    case 'region': return JSON.stringify([query.type, query.id, Boolean(query.includeOffscreen)]);
-    case 'inspect': return JSON.stringify([query.type, query.id, query.property]);
-  }
-}
 
 export function createGuideSession(goal: string, options: SessionOptions) {
   let page: GuidePage | undefined;
   let inFlight: AbortController | undefined;
-  // 本轮的判断和计时在用户继续操作时重置。used 是整项任务累计的模型请求数。
-  let round = { judgments: 0, elapsed: 0, retried: false };
-  let used = options.used ?? 0;
+  const budget = createModelBudget(options);
+  let round = budget.startRound();
   let shown: NonNullable<GuideRequest['previous']> | undefined;
   let usedFastHighlight = false;
   const directHeadingGoal = isDirectHeadingSizeGoal(goal);
@@ -269,7 +256,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     }
     if (reason === 'user') {
       cancel('new-round');
-      round = { judgments: 0, elapsed: 0, retried: false };
+      round = budget.startRound();
       pausedAfterError = false;
     }
     if (reason === 'lost') {
@@ -277,11 +264,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       shown = undefined;
     }
     if (inFlight || pausedAfterError) return;
-    if (used >= guideRequestLimit && !retainedProofs.size) {
+    if (budget.exhausted && !retainedProofs.size) {
       halt('paused', '本次引导已用完调用额度。可以继续尝试。');
       return;
     }
-    if (round.judgments >= maxJudgments || round.elapsed >= roundTimeMs) {
+    if (!round.canJudge()) {
       if (!shown) halt('paused', noEvidence);
       return;
     }
@@ -290,9 +277,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
     const started = Date.now();
     const controller = new AbortController();
     inFlight = controller;
-    const deadline = AbortSignal.timeout(roundTimeMs - round.elapsed);
+    const deadline = AbortSignal.timeout(runningRound.remainingMs());
     const signal = AbortSignal.any([controller.signal, deadline]);
-    const current = () => inFlight === controller && !signal.aborted;
+    const current = () => page === targetPage && inFlight === controller && !signal.aborted;
     let finishWithKnownEvidence = false;
     let reviewingPoint = false;
     let localHints: ExperienceHint[] | undefined;
@@ -309,10 +296,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         ? await targetPage.snapshot(reason === 'user', goal, retained, useBaseline ? undefined : false,
           interactionExperience && !answer ? true : undefined)
         : await targetPage.snapshot(reason === 'user', goal);
-      if (current()) navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
-      const reads: ReadResult[] = [];
-      const queried = new Set<string>();
-      const evidence = new Map(snapshot.nodes.map(node => [node.id, node]));
+      if (!current()) return;
+      navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
+      const observations = createRoundEvidence(snapshot.nodes, queries => targetPage.read(queries), signal);
+      const { nodes: evidence, reads, addReads, newQueries } = observations;
       // 只有用户开始或推进引导时才移动视口，后台复查沿用用户当前的位置。
       const canReveal = (proof: PageProof) => reason === 'user' && proof.source === 'point';
       const verifyObservedProof = (proof: PageProof) => targetPage.verify({ proofs: [proof], ...(canReveal(proof) ? { reveal: true } : {}) });
@@ -333,7 +320,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (await settleCompletion(targetPage, current)) return;
         if (!current()) return;
       }
-      if (used >= guideRequestLimit) {
+      if (budget.exhausted) {
         halt('paused', '本次引导已用完调用额度。可以继续尝试。');
         return;
       }
@@ -429,7 +416,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           if (matching.length === 1 && route?.navigation?.length && await startNavigation(route.navigation, route.steps)) return;
           if (!current()) return;
         }
-        let recalled: InteractionRecall = entries?.length === 0 ? {} : await (sharedInteraction?.finish && entries === undefined && !used
+        let recalled: InteractionRecall = entries?.length === 0 ? {} : await (sharedInteraction?.finish && entries === undefined && !budget.used
           ? targetPage.recallInteraction(undefined, undefined, sharedInteraction.finish) : targetPage.recallInteraction(entries)).catch(() => ({}));
         if (!current()) return;
         if (recalled.finished && sharedInteraction) {
@@ -483,31 +470,6 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       let reviewRequirements = false;
       let followedUpOnProofs = false;
 
-      function addReads(results: ReadResult[]) {
-        reads.push(...results);
-        for (const item of results) {
-          queried.add(queryKey(item.query));
-          for (const node of item.nodes) evidence.set(node.id, node);
-        }
-      }
-
-      function newQueries(queries: ReadQuery[]) {
-        const seen = new Set(queried);
-        return queries.filter(query => {
-          const key = queryKey(query);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        }).slice(0, Math.min(3, Math.max(0, guideReadLimit - reads.length)));
-      }
-
-      async function readQueries(queries: ReadQuery[]) {
-        const results = await targetPage.read(queries);
-        if (!current()) return;
-        addReads(results);
-        return results;
-      }
-
       async function readArrivalContent(rejected: PageProof[]) {
         const queries = newQueries(rejected.flatMap(proof => proof.source === 'arrival' && !proof.editor
           ? proof.checks.flatMap(check => {
@@ -516,12 +478,12 @@ export function createGuideSession(goal: string, options: SessionOptions) {
               ? [{ type: 'inspect' as const, id: check.id, property: 'content' as const }] : [];
           }) : []));
         if (!queries.length) return '';
-        const results = await readQueries(queries);
-        const pairs = results?.filter(read => read.status === 'ok').map(read => {
+        const results = await observations.read(queries);
+        const pairs = results.filter(read => read.status === 'ok').map(read => {
           const [title, ...paragraphs] = read.nodes;
           return `标题 ${title.id}、正文 ${paragraphs.map(node => node.id).join('、')}`;
         });
-        return pairs?.length ? ` 扩展已补看${pairs.join('；')}。正文确实描述目标时，请用同一条 arrival 证明引用标题和一段正文的 label。` : '';
+        return pairs.length ? ` 扩展已补看${pairs.join('；')}。正文确实描述目标时，请用同一条 arrival 证明引用标题和一段正文的 label。` : '';
       }
 
       let sharedLookup: EntranceRecall['sharedLookup'];
@@ -537,7 +499,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           const adaptive = experience.mode === 'adaptive';
           const changedSize = snapshot.nodes.some(({ fontSize }) => fontSize?.beforeActionPx !== undefined
             && fontSize.beforeActionPx !== fontSize.currentPx);
-          const show = (adaptive || (experience.mode === 'fast' && !used && !recentClick))
+          const show = (adaptive || (experience.mode === 'fast' && !budget.used && !recentClick))
             && directHeadingGoal && !usedFastHighlight && !shown && !changedSize && !options.useNativeSearch;
           const recalled = await targetPage.recall(entries, show || undefined);
           if (!current()) return;
@@ -565,12 +527,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           // 快速定位可能已经滚动页面。回退时用新视口和编号请求模型。
           snapshot = await targetPage.snapshot(true, goal);
           if (!current()) return true;
-          evidence.clear();
-          for (const node of snapshot.nodes) evidence.set(node.id, node);
+          observations.replaceNodes(snapshot.nodes);
           return false;
         }
 
-        const allowRepeat = !used && !options.progress && !requirements.length && !options.useNativeSearch;
+        const allowRepeat = !budget.used && !options.progress && !requirements.length && !options.useNativeSearch;
         if (allowRepeat && options.entranceExperience.recallLocal) {
           const local = await options.entranceExperience.recallLocal(snapshot.site).catch(() => []);
           if (!current()) return;
@@ -606,16 +567,14 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         const queries = repeatReads ? reads.slice(recalledCount).map(read => read.query) : [];
         if (scope && !queries.some(query => queryKey(query) === scopeKey)) queries.unshift(scope);
         snapshot = await targetPage.snapshot(false, goal);
-        if (current()) navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
-        reads.length = 0;
+        if (!current()) return;
+        navigationTrace.observe(snapshot.title, snapshot.nodes.length > 0);
+        observations.reset(snapshot.nodes);
         offeredSharedRoutes.clear();
         recalledCount = 0;
         sharedLookup = undefined;
         localHints = undefined;
-        queried.clear();
-        evidence.clear();
         proofs.clear();
-        for (const node of snapshot.nodes) evidence.set(node.id, node);
         await recheckProofs();
         if (!current()) return;
         if (rejectedTarget !== undefined && recalledLookups.length && current() && targetPage.recallEntrances) {
@@ -629,10 +588,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         feedback = hint;
         const remaining = queries.slice(0, Math.max(0, guideReadLimit - reads.length));
         if (remaining.length && current()) {
-          for (const query of remaining) queried.add(queryKey(query));
-          const results = await targetPage.read(remaining);
-          if (!current()) return;
-          addReads(results.filter(read => queryKey(read.query) !== scopeKey || read.status === 'ok'));
+          const results = await observations.read(remaining, read => queryKey(read.query) !== scopeKey || read.status === 'ok');
           if (results.some(read => read.status === 'ok' && queryKey(read.query) === scopeKey)) {
             feedback = '上次指引未通过核对。扩展已补看同名控件和各自区域。先根据目标选择区域，从同一条候选取 targetId 和 scopeId。屏外候选也可选，扩展会滚到正确位置。'
               + ' 如果这里已经是用户要找的入口，选好区域和编号后用 point 收尾。';
@@ -640,76 +596,19 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         }
       }
 
-      async function decide(input: Omit<GuideRequest, 'finishOnly' | 'reads'>) {
-        const lastRequest = () => runningRound.judgments === maxJudgments || used + 1 >= guideRequestLimit;
-        async function send(correction?: string) {
-          signal.throwIfAborted();
-          if (used >= guideRequestLimit) throw new Error('本次引导已用完调用额度。');
-          const hint = !used && reason === 'user' ? await arrivalHint : undefined;
-          signal.throwIfAborted();
-          // 只有新任务的第一条模型请求可以联网。重试沿用普通指引。
-          const canSearch = options.useNativeSearch === true && used === 0 && reason === 'user';
-          const finishOnly = finishWithKnownEvidence || lastRequest();
-          used++;
-          await options.saveUsed?.(used);
-          signal.throwIfAborted();
-          const request = { ...input, reads: [...reads], finishOnly, ...(correction ? {
-            feedback: [input.feedback?.slice(0, 499 - correction.length), correction].filter(Boolean).join('\n'),
-          } : {}) };
-          const webSearch = options.useNativeSearch || webResults.length ? { available: canSearch, results: webResults } : undefined;
-          if (hint) options.arrivalExperience?.markUsed(hint.id);
-          const hints = hint ? [...(localHints ?? []), hint.text] : localHints;
-          const result = hints?.length ? await options.choose(request, signal, webSearch, hints)
-            : webSearch ? await options.choose(request, signal, webSearch) : await options.choose(request, signal);
-          return { result, finishOnly };
-        }
-        try {
-          return await send();
-        } catch (error) {
-          if (!current()) throw error;
-          const fallback = error instanceof RejectedGuideDecision && error.fallback
-            ? { result: error.fallback, finishOnly: false } : undefined;
-          if (error instanceof GuideSearchError || error instanceof GuideModelAccessError
-            || error instanceof GuideResponseTimeout || finishWithKnownEvidence
-            || runningRound.retried || used >= guideRequestLimit) {
-            if (fallback) return fallback;
-            throw error;
-          }
-          runningRound.retried = true;
-          if (!(error instanceof RejectedGuideDecision)) return await send();
-
-          let correction = decisionCorrection(error.rejection);
-          // 补看是浏览器本地的只读操作。最后一次模型请求仍然只用已有证据。
-          if (!fallback && !lastRequest()) {
-            const queries = newQueries(recoveryQueries(error.rejection, input, evidence));
-            if (queries.length) {
-              const results = await readQueries(queries);
-              signal.throwIfAborted();
-              correction += results?.some(result => result.status === 'ok' && result.nodes.length)
-                ? ' 扩展已补看当前页面，请核对新出现的候选及其所属区域。'
-                : ' 本地补看未找到候选。请用已有线索给出一步，或说明当前缺什么。';
-            }
-          }
-          try {
-            return await send(correction);
-          } catch (retryError) {
-            if (fallback && current()) return fallback;
-            throw retryError;
-          }
-        }
-      }
-
-      while (current() && runningRound.judgments < maxJudgments && used < guideRequestLimit) {
-        runningRound.judgments++;
+      while (current() && runningRound.canJudge() && !budget.exhausted) {
         const confirmationHint = arrivalConfirmation
           ? '侧栏会在核验到达目的页后请用户确认当前所选对象。若已有实际选择线索，目的页也显示对应对象，请提交到达证明，由侧栏确认。'
           : undefined;
         const verifiedRequirements = [...proofs.keys()].filter(index => retainedProofs.has(index));
-        const { result, finishOnly } = await decide({ goal, page: snapshot, previous: shown, recentAction,
+        const { result, finishOnly } = await runningRound.judge({ goal, page: snapshot, previous: shown, recentAction,
           ...(recentClick === undefined ? {} : { recentClick }),
           feedback: feedback && confirmationHint ? feedback + '\n' + confirmationHint : feedback ?? confirmationHint,
           userAnswer: answer, requirements, reviewRequirements: reviewRequirements ? true : undefined,
-          ...(verifiedRequirements.length ? { verifiedRequirements } : {}) });
+          ...(verifiedRequirements.length ? { verifiedRequirements } : {}) }, {
+          signal, userDriven: reason === 'user', finishWithKnownEvidence, evidence: observations, webResults,
+          hints: localHints, arrivalHint, markArrivalHintUsed: id => options.arrivalExperience?.markUsed(id),
+        });
         if (!current()) return;
         if (result.kind === 'webSources') {
           webResults = result.results;
@@ -882,8 +781,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
             feedback = reason + '请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
             continue;
           }
-          const queryResults = await readQueries(fresh);
-          if (!queryResults) return;
+          const queryResults = await observations.read(fresh);
           if (queryResults.every(item => item.status !== 'ok' || !item.nodes.length)) {
             feedback = '刚才的补看没有找到可用线索。区分需要用户补充的目标和页面缺少的入口，只在能明确指出新线索时再补看。';
           }
@@ -979,7 +877,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         options.report({ kind: 'paused', text, ...(error instanceof GuideSearchError ? { searchProblem: true } : {}) });
       }
     } finally {
-      runningRound.elapsed += Date.now() - started;
+      runningRound.recordElapsed(Date.now() - started);
       if (inFlight === controller) {
         inFlight = undefined;
         if (softPending) {
@@ -1006,11 +904,16 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       return refresh('user');
     },
     attach(next: GuidePage, document?: GuideDocument) {
+      // 同一编号可在另一份文档指向不同控件。新页面从空白证据开始。
+      if (page && (page !== next || document?.id !== navigationTrace.document()?.id)) {
+        cancel('navigation');
+        retainedProofs.clear();
+      }
       page?.clear();
       if (attached) useBaseline = false;
       if (!navigationTrace.attach(document)) clearNavigationReplay();
       // 先取线索再读页面，只在首条请求前使用。地图经验可以先完成本地定位。
-      if (!used && hintAddress !== document?.address) {
+      if (!budget.used && hintAddress !== document?.address) {
         hintAddress = document?.address;
         arrivalHint = hintAddress ? options.arrivalExperience?.recall(hintAddress).catch(() => undefined) : undefined;
       }
