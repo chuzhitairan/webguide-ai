@@ -44,6 +44,24 @@ Redis 故障时，目录回源 MySQL，新贡献和版本核验暂缓接收，�
 
 Redis 集成测试需要上面的 MySQL 测试库及独立 Redis 的 15 号测试库，例如 `WG_TEST_REDIS_URL=redis://127.0.0.1:6379/15`。运行 `npm test -- apps/api/tests/redis-governance.test.ts`。该测试会清空测试用 Redis 库。
 
+目录基准使用同一类本机测试库，Redis 切到独立实例的 13 号库。构建 API 并执行迁移后，配置两个服务地址并运行 `node scripts/phase2-catalog-benchmark.mjs`。脚本用合成数据写入 MySQL 测试库，并清空所选 Redis 测试库。[本机结果](../../docs/design/ADR-002-经验目录与托管边界.md#目录基准)
+
+### 验证邀请制托管
+
+托管默认关闭。使用独立的 GitHub OAuth App，回调地址填 `https://webguide.chuzhitairan.com/api/v2/auth/github/callback`。将 OAuth App 的 Client ID、Secret 和获邀账号的数字 ID 配到 `.env`。使用测试账号检查登录、退出和权限，日额度按模型控制台的实际费率设定。[GitHub 回调与 PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
+
+`WG_HOSTED_MODELS` 是两个对象的 JSON 数组。先填常用模型，再填另一接口来源的备用模型。每项填 `id`、`address`、`name`、`key`、`dailyTokens`、`priceVersion`、`inputMicrousdPerMillion`、`outputMicrousdPerMillion`，需要时可加 `reasoningEffort`。费率用每百万 Token 的百万分之一美元，例如每百万 Token 收 1 美元时填写 `1000000`。
+
+执行 MySQL 迁移后，把 `compose.hosted.yaml` 加在 MySQL、Redis 配置后面，再设置 `WG_HOSTED_ENABLED=1`。API 继续沿用 Redis 层设定的容器配额。构建和小规模联调完成后，再决定是否启用线上配置。
+
+```shell
+docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f compose.hosted.yaml up -d --build
+```
+
+专项回归在本机使用同一类 MySQL 与 Redis 测试库，通过模拟的 GitHub 和模型上游核对授权与费用，通过真实 HTTP 连接核对浏览器停止后的取消。运行 `npm test -- apps/api/tests/hosted-gateway.test.ts`。
+
+联测反向代理时，将本机 Caddy 的测试路由转发到测试进程的 `45117` 端口，设置 `WG_TEST_CADDY_URL=http://127.0.0.1:<代理端口>` 再运行同一专项。保持 `text/event-stream` 默认刷新行为，客户端断开时 Caddy 会把取消传给服务。[Caddy 流式代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)
+
 ### 更新当前线上服务
 
 部署目录是 `/opt/webguide-trials/`。服务容器和 Caddy 在同一个 Docker 网络 `https-gateway_default` 中，Caddy 按域名把 HTTPS 请求转给服务。更新代码后进入服务器的 `deploy/trials/` 目录运行。

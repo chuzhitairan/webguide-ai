@@ -3,6 +3,7 @@ import { openGovernanceDatabase } from './database.js';
 import { createDirectoryCache } from './directory-cache.js';
 import { createOutboxWorker } from './outbox.js';
 import { openGovernanceRedis } from './redis.js';
+import { pruneHostedRecords } from '../hosted/metering.js';
 
 const address = process.env.WG_GOVERNANCE_DB_URL?.trim();
 const redisAddress = process.env.WG_GOVERNANCE_REDIS_URL?.trim();
@@ -18,11 +19,16 @@ try {
   await database.query('SELECT matched FROM experience_outcome_daily LIMIT 0');
   let ready = false;
   let failed = false;
+  let nextPrune = 0;
   while (!stopping) {
     try {
       if (!ready) { await worker.initialize(); ready = true; }
       const queued = await worker.dispatch();
       const done = await worker.consume();
+      if (process.env.WG_HOSTED_ENABLED === '1' && Date.now() >= nextPrune) {
+        nextPrune = Date.now() + 60_000;
+        await pruneHostedRecords(database);
+      }
       if (failed) console.info('[experience-outbox] 消费已恢复');
       failed = false;
       // 即使积压很多，也给目录读写与同机应用留出时间片。

@@ -6,6 +6,7 @@ import type { GovernedCatalog } from './catalog.js';
 import { GovernanceError } from './catalog.js';
 import type { createGovernanceOutcomes } from './outcomes.js';
 import type { AdmitWrite } from './rate-limit.js';
+import type { createHostedService } from '../hosted/service.js';
 
 export const governancePath = '/api/v2/experience';
 const adminPath = '/api/v2/admin/experience';
@@ -13,7 +14,7 @@ const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 type Operator = { token: string; actor: string };
 export type GovernanceService = { catalog: GovernedCatalog; outcomes: ReturnType<typeof createGovernanceOutcomes>;
-  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; close(): Promise<void> };
+  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; hosted?: ReturnType<typeof createHostedService>; close(): Promise<void> };
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};

@@ -208,7 +208,7 @@ function normalizeSearchSources(sources: SearchSource[]): VerifiedDestination[] 
 }
 
 export function createModelGuide(config: ModelConfig, request: typeof fetch = fetch,
-  onWebSources?: (sources: VerifiedDestination[]) => void): ModelGuide {
+  onWebSources?: (sources: VerifiedDestination[]) => void, onUsage?: (usage: unknown) => void): ModelGuide {
   const { transport, search: supportsSearch } = selectModelTransport(config.url);
   return async ({ goal, userAnswer, finishOnly, page, reads, previous, recentAction, recentClick, feedback, requirements,
     reviewRequirements, verifiedRequirements }, signal,
@@ -265,6 +265,9 @@ export function createModelGuide(config: ModelConfig, request: typeof fetch = fe
     } catch {
       signal.throwIfAborted();
       throw new ModelRequestError({ outcome: 'model-body' });
+    }
+    if (result && typeof result === 'object') {
+      onUsage?.('usage' in result ? result.usage : 'usageMetadata' in result ? result.usageMetadata : undefined);
     }
     const { content, truncated, sources: reportedSources, searchError } = transport.read(result, Boolean(onWebSources));
     if (onWebSources) {

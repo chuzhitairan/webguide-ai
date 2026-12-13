@@ -53,6 +53,22 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	@hostedOAuth {
+		path /api/v2/auth/github/begin /api/v2/auth/github/authorize /api/v2/auth/github/callback /api/v2/auth/github/exchange /api/v2/auth/github/cancel /api/v2/auth/github/logout
+	}
+	handle @hostedOAuth {
+		reverse_proxy webguide-trials:43130
+	}
+
+	@hostedGuide {
+		path /api/v2/guide/stream
+		method POST OPTIONS
+	}
+	handle @hostedGuide {
+		# SSE 按响应类型自动刷新。保留 Caddy 默认的断连传递。
+		reverse_proxy webguide-trials:43130
+	}
+
 	handle /healthz {
 		respond "ok" 200
 	}

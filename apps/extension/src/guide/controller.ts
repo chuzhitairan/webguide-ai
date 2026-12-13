@@ -4,6 +4,7 @@ import { bindGuide, readActiveBinding } from './browser-link.js';
 import { goalDraftKey, initialGuideView, modelSessionKey, modelSettingsKey } from './control-messages.js';
 import type { GuideControl, GuideViewState, ModelSession, ModelSettings } from './control-messages.js';
 import { configureSelectedModel, restoreModelSettings } from './model-providers.js';
+import { loadHostedSession } from './hosted-client.js';
 import { chooseGuide } from './model-client.js';
 import { createGuideSession } from './session.js';
 import { guideRequestLimit } from './model-round.js';
@@ -126,9 +127,17 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     const settings = restoreModelSettings(input.settings);
     const goal = (resume ? draft?.goal : input.goal)?.trim();
     if (!goal) return;
-    let model: ModelConfig;
+    let model: ModelConfig | 'hosted';
     try {
-      model = configureSelectedModel(settings, modelKey);
+      if (settings.provider === 'hosted') {
+        const currentAction = action;
+        const access = await loadHostedSession();
+        if (currentAction !== action) return;
+        if (!access) throw new Error('请先登录托管服务。');
+        model = 'hosted';
+      } else {
+        model = configureSelectedModel(settings, modelKey);
+      }
     } catch (error) {
       const text = error instanceof Error ? error.message : '请检查模型设置。';
       // 本地校验失败时继续保留暂停原因，改好地址或名称后仍能恢复原任务。
@@ -166,7 +175,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       // 模型密钥只随这次浏览器会话保存，普通模型设置可以跨浏览器重启保留。
       await Promise.all([
         browser.storage.local.set({ [modelSettingsKey]: settings }),
-        browser.storage.session.set({ [modelSessionKey]: { settings, key: model.key } satisfies ModelSession }),
+        browser.storage.session.set({ [modelSessionKey]: { settings, key: model === 'hosted' ? '' : model.key } satisfies ModelSession }),
         browser.storage.session.remove(goalDraftKey(windowId)),
         save(draft),
       ]);
@@ -184,6 +193,11 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         used, progress, report, resumed: resume, ...experience,
         choose: (observation, signal, webSearch, localHints) => chooseGuide(observation, model, signal, {
           useExperience: settings.useExperience, allowOpenPage: mayOpen(), webSearch, localHints,
+          onHostedProgress(stage) {
+            if (signal.aborted) return;
+            const text = stage === 'fallback' ? '正在切换备用模型…' : stage === 'checking' ? '正在核对模型指引…' : '正在等待托管模型…';
+            report({ kind: 'reading', text });
+          },
         }),
         useNativeSearch: (!resume || retryFirstRequest) && settings.useWebSearch,
         saveUsed(count) {

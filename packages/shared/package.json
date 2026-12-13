@@ -10,6 +10,7 @@
     "./experience-catalog.json": "./experience-catalog.json",
     "./experience-evidence": "./dist/experience-evidence.js",
     "./guide-protocol": "./dist/guide-protocol.js",
+    "./hosted": "./dist/hosted.js",
     "./shared-lookup": "./dist/shared-lookup.js"
   }
 }
