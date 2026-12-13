@@ -46,6 +46,7 @@ export type PageCommand =
   | { kind: 'recall-interaction'; entries?: InteractionExperience[]; shared?: SharedInteraction[]; finish?: InteractionFinish }
   | { kind: 'recall-navigation'; step: NavigationRecallStep }
   | { kind: 'apply'; decision: PageDecision }
+  | { kind: 'finish-definition'; anchor: string }
   | ({ kind: 'verify' } & PageVerificationRequest)
   | { kind: 'check-open-context'; targetId?: number }
   | { kind: 'track-scroll'; id?: number }

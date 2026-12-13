@@ -135,7 +135,8 @@ export function createObservation(document: Document, focus?: Element, fontSizes
   matchingControls(label: string, roles: ReadonlySet<string>): { matches: { element: Element; id: number }[]; truncated: boolean };
   namedControls(label: string, roles: ReadonlySet<string>, requireComplete?: boolean): { element: Element; id: number }[];
   optionGroup(element: Element): Pick<HeadingSizeExperience, 'caption' | 'option'> | undefined;
-  primaryHeading(): Evidence | undefined;
+  primaryHeading(includeOffscreen?: boolean): Evidence | undefined;
+  definitionAtAnchor(anchor: string): Evidence[];
   recallOption(entries: HeadingSizeExperience[]): { choice?: ReadResult; contradicted: Set<HeadingSizeExperience> };
   namedSubject(goal: string): Evidence | undefined;
   subjectEntrance(target: Evidence, subject: Evidence): EntranceContext | undefined;
@@ -612,11 +613,22 @@ export function createObservation(document: Document, focus?: Element, fontSizes
         return { caption: caption.details.label, option: option.details.label };
       }
     },
-    primaryHeading() {
+    primaryHeading(includeOffscreen = false) {
       const headings = Array.from(document.querySelectorAll('h1')).filter(element => isVisibleTarget(element, document));
       if (headings.length !== 1) return;
       const heading = describeElement(headings[0], document);
-      if (heading?.details.viewport && heading.details.role === 'heading' && heading.details.label) return remember(heading);
+      if (heading && (includeOffscreen || heading.details.viewport)
+        && heading.details.role === 'heading' && heading.details.label) return remember(heading);
+    },
+    definitionAtAnchor(anchor: string) {
+      const matches = document.querySelectorAll(`#${CSS.escape(anchor)}`);
+      const term = matches.length === 1 ? matches[0].closest('dt') : undefined;
+      if (!term) return [];
+      const signature = describeElement(term, document);
+      if (!signature?.details.viewport || signature.details.role !== 'term'
+        || (signature.details.label !== anchor && !signature.details.label.startsWith(anchor + '('))) return [];
+      const content = firstDefinition(term);
+      return content?.details.viewport ? [remember(signature), remember(content)] : [];
     },
     recallOption(entries) {
       const labels = new Set(entries.map(entry => entry.caption));

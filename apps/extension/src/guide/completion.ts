@@ -4,6 +4,13 @@ import type { PageProof } from './page-messages.js';
 
 export type ArrivalConfirmation = { index: number; text: string };
 
+// 只从完整原句识别「打开一个具名定义」。包含版本、后续操作等附加条件时由常规流程核验。
+export function requestedDefinition(goal: string): string | undefined {
+  const command = /^(?:(?:请帮我|请|帮我|先)\s*)*(?:打开|进入|跳到|前往|到达|open\b|go to\b|jump to\b)\s*[`“「"]?([\w-]+(?:\.[\w-]+)*)\s*(\(\))?[`”」"]?\s*(的?\s*(?:小节|章节|条目|定义|文档|section))?[。.!?]?$/iu;
+  const match = command.exec(goal.trim());
+  if (match && (match[2] || match[3])) return match[1];
+}
+
 // 引用必须来自本轮发给模型的证据，之后还要由网页读取实际状态。
 export function resolveSubmittedProof(requirement: Requirement | undefined, proof: RequirementProof,
   hasEvidence: (id: number) => boolean): PageProof | undefined {

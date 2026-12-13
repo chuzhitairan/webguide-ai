@@ -1,6 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
-import { controlMessage, dockClose, dockFallback, dockMessage, dockRestore, expandGuide, goalDraftKey, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
+import { controlMessage, dockClose, dockFallback, dockMessage, dockRegister, dockRestore, expandGuide, goalDraftKey, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
 import { createWindowDock } from '../src/guide/window-dock.js';
@@ -65,7 +65,7 @@ export default defineBackground(() => {
     const pageWindow = sender.tab?.windowId;
     const pageTab = sender.tab?.id;
     if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore || message?.type === dockClose)
-      && sender.id === browser.runtime.id
+      && sender.id === browser.runtime.id && sender.frameId === 0
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
       void (async () => {
         // 状态球由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
@@ -85,28 +85,29 @@ export default defineBackground(() => {
       })().catch(() => respond(false));
       return true;
     }
-    if (message?.type !== controlMessage || typeof message.windowId !== 'number') return;
+    if (message?.type === dockRegister && Number.isSafeInteger(message.windowId)) {
+      void dockUi.registerDock(message.windowId, sender, message.registration).then(respond, () => respond(false));
+      return true;
+    }
+    if (message?.type !== controlMessage || !Number.isSafeInteger(message.windowId) || sender.id !== browser.runtime.id) return;
     const windowId = message.windowId;
     const command = message.command as GuideControl | undefined;
     if (!command) return;
     void (async () => {
-      const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`) ? await dockUi.getDock(windowId) : undefined;
-      const isDock = dock && sender.url === dockUi.dockUrl(windowId, dock)
-        && (dock.popup ? pageWindow === dock.popup.id || dock.popup.id === undefined
-          : pageTab === dock.tabId && pageWindow === windowId);
-      if (!isDock && sender.url !== nativeUrl) return respond(null);
+      const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`) ? await dockUi.authorizedDock(windowId, sender) : undefined;
+      if (!dock && sender.url !== nativeUrl) return respond(null);
       if (command.kind === 'close-dock') {
-        if (isDock) await dockUi.closeDock(windowId, dock);
+        if (dock) await dockUi.closeDock(windowId, dock);
         return respond(null);
       }
       if (command.kind === 'dock-size') {
-        if (isDock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
+        if (dock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
           void dockUi.sendPage(dock.tabId, { type: dockMessage, kind: 'size',
             height: Math.max(120, Math.min(900, command.height)), grip: command.grip }).catch(() => {});
         }
         return respond(null);
       }
-      if (isDock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
+      if (dock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
         // 先保存待提交的文字，卡片即使重新创建也能恢复输入。
         await browser.storage.session.set({ [goalDraftKey(windowId)]: command.goalDraft.slice(0, 500) }).catch(() => {});
         if (dockUi.current(windowId) !== dock) return respond(null);
@@ -114,7 +115,7 @@ export default defineBackground(() => {
       const state = await getController(windowId).control(command);
       respond(state);
       if (command.kind === 'minimize' || command.kind === 'fold-ball') {
-        if (!isDock) void sidePanel.close?.({ windowId }).catch(() => {});
+        if (!dock) void sidePanel.close?.({ windowId }).catch(() => {});
         else void dockUi.foldDock(windowId, dock).catch(() => {});
       }
     })().catch(() => respond(null));

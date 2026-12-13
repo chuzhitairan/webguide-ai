@@ -3,7 +3,7 @@ import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { describeClick } from '../src/page/page-semantics.js';
 import { createObservation } from '../src/page/snapshot.js';
 import type { ObservedTarget as PageTarget, RecentChoice } from '../src/page/snapshot.js';
-import { verifyPageProof } from '../src/page/completion-proof.js';
+import { verifiesArrivalControl, verifyPageProof } from '../src/page/completion-proof.js';
 import { createFontSizeMeasurements } from '../src/page/font-size.js';
 import { clipsOverflow, fitsClientRange, insidePageScope as inside, pageParent, revealVertically } from '../src/page/locator.js';
 import { watchPage } from '../src/page/observer.js';
@@ -517,7 +517,7 @@ function connect(port: Port): () => void {
     if (proofs.length === 1) return 'state';
     // 只有原到达证明可由这一页的标题和目标控件完整重建时，才允许把它一并复验。
     const arrival = proofs.find(proof => proof.source === 'arrival');
-    const heading = observation?.primaryHeading();
+    const heading = observation?.primaryHeading(true);
     if (proofs.length === 2 && arrival?.source === 'arrival' && !arrival.editor && heading && heading.label === observation?.page().title
       && arrival.checks.length === 2 && [heading.id, control.id].every(id =>
         arrival.checks.some(check => check.id === id && check.field === 'label'))) return 'arrival-and-state';
@@ -533,9 +533,8 @@ function connect(port: Port): () => void {
     const control = resolveInteraction(step).target?.evidence;
     if (!control || !verifies({ source: 'page', checks: [{ id: control.id, field: step.field, equals: step.after }] })) return;
     if (completion === 'arrival-and-state') {
-      const heading = source.primaryHeading();
-      if (!heading || heading.label !== title || !verifies({ source: 'arrival', checks: [heading, control].map(node =>
-        ({ id: node.id, field: 'label', equals: node.label })) })) return;
+      const heading = source.primaryHeading(true);
+      if (!heading || heading.label !== title || !verifiesArrivalControl(proofPage, heading, control)) return;
     }
     clear();
     finishGuide();
@@ -693,6 +692,18 @@ function connect(port: Port): () => void {
     }
     // 用户操作之后、侧栏收到事件之前到达的回复也必须作废。
     if (!observation || observed !== generation || !sameContext(observation.page().contextKey)) return null;
+    if (command.kind === 'finish-definition') {
+      const address = URL.parse(addressAtRead);
+      if (!address || location.href !== address.href) return false;
+      let anchor: string;
+      try { anchor = decodeURIComponent(address.hash.slice(1)); } catch { return false; }
+      if (anchor !== command.anchor) return false;
+      const checks = observation.definitionAtAnchor(anchor).map(node => ({ id: node.id, field: 'label' as const, equals: node.label }));
+      if (checks.length !== 2 || !verifies({ source: 'arrival', checks })) return false;
+      clear();
+      finishGuide();
+      return `已完成。已打开 ${anchor} 小节。`;
+    }
     if (command.kind === 'check-open-context') {
       // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
       if (location.href !== addressAtRead) return false;

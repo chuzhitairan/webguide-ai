@@ -2,6 +2,78 @@ import { expect, mockModel, test } from './fixtures.js';
 import { ModelRequestError } from '@webguide/model-client/guide';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
+for (const variant of ['definition', 'wrong-object', 'missing-description', 'duplicate-id', 'extra-condition'] as const) {
+  test(`本地收尾核对文档锚点和原目标（${variant}）`, async ({ extension: { panel, activate } }) => {
+    const url = 'https://docs.example/manual';
+    const id = 'guide.walk';
+    const key = 'definition-fixture-model-key';
+    const goal = `打开 ${id}() 小节${variant === 'extra-condition' ? '并开启通知' : ''}`;
+    const title = variant === 'wrong-object' ? 'guide.walk_extra' : id;
+    const description = variant === 'missing-description' ? '' : '<dd><p>Walk over every item in the document tree.</p></dd>';
+    const duplicate = variant === 'duplicate-id' ? `<span id="${id}">Same anchor</span>` : '';
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: `<!doctype html><main><h1>Manual</h1><dl><dt id="${id}">${title}(node)</dt>${description}</dl>${duplicate}</main>` }));
+    let calls = 0;
+    const stop = await mockModel(panel, key, async () => {
+      calls++;
+      return { kind: 'blocked', instruction: '仍需核对页面。' };
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(url + '#' + id);
+      await page.bringToFront();
+      await activate(page);
+      await panel.getByLabel('我想做什么').fill(goal);
+      await panel.getByLabel('模型 API 密钥').fill(key);
+      await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+      await expect(panel.getByRole('status')).toHaveText(variant === 'definition'
+        ? `已完成。已打开 ${id} 小节。` : '仍需核对页面。');
+      expect(calls).toBe(variant === 'definition' ? 0 : 1);
+    } finally { await stop(); }
+  });
+}
+
+for (const sameDocument of [false, true]) {
+  test(`跟随网页链接到达定义后省去最终模型调用（${sameDocument ? '文档内' : '跨文档'}）`,
+    async ({ extension: { panel, activate } }) => {
+      const origin = 'https://manual.example';
+      const id = 'guide.walk';
+      const goal = `请打开 ${id}() 小节。`;
+      const key = 'definition-route-model-key';
+      const context = panel.context();
+      const link = `<a href="${sameDocument ? '' : '/reference'}#${id}">行走定义</a>`;
+      const definition = `<dl><dt id="${id}">${id}(root)</dt><dd><p>Walk the tree from the specified root.</p></dd></dl>`;
+      await context.route(origin + '/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        const content = path === '/reference' ? definition : link + (sameDocument ? definition : '');
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><main><h1>Manual</h1>${content}</main>` });
+      });
+      let calls = 0;
+      const stop = await mockModel(panel, key, async input => {
+        calls++;
+        const target = input.page.nodes.find(node => node.label === '行走定义');
+        return target ? { kind: 'highlight', targetId: target.id, instruction: '打开定义。',
+          requirements: [{ quote: goal, source: 'arrival', result: '已打开定义' }] }
+          : { kind: 'blocked', instruction: '仍需核对页面。' };
+      });
+      try {
+        const page = await context.newPage();
+        await page.goto(origin);
+        await page.bringToFront();
+        await activate(page);
+        await panel.getByLabel('我想做什么').fill(goal);
+        await panel.getByLabel('模型 API 密钥').fill(key);
+        await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+        const entry = page.getByRole('link', { name: '行走定义' });
+        await expect(entry).toHaveClass(/driver-active-element/);
+        await entry.click();
+        await expect(panel.getByRole('status')).toHaveText(`已完成。已打开 ${id} 小节。`);
+        expect(calls).toBe(1);
+      } finally { await stop(); }
+    });
+}
+
 test('到达目标的标题可以在页头，另一个证据须在同一内容区', async ({ extension: { panel, activate } }) => {
   const origin = 'https://workspace.example';
   const token = 'webguide-test-token-000000';
