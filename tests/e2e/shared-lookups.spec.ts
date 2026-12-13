@@ -239,7 +239,6 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
 
   async function startRoute(panel: Page, activate: (page: Page) => Promise<void>, path: string, goal: string) {
     const page = await panel.context().newPage();
-    page.on('console', message => { if (message.text().startsWith('[wg-linux]')) console.log(message.text()); });
     await page.goto(base + path);
     await page.bringToFront();
     await activate(page);
@@ -254,16 +253,8 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
     const toggle = page.locator('#toggle');
     const choice = page.getByRole('checkbox', { name: option, exact: true });
     for (const target of [toggle, choice, toggle]) {
-      try {
-        await expect(target).toHaveClass(/driver-active-element/);
-      } catch (error) {
-        console.log('[wg-linux] failed', path, await panel.getByRole('status').textContent(), await page.evaluate(() => {
-          const input = document.querySelector('input');
-          const button = document.querySelector('#toggle');
-          return { input: input?.checked, button: button?.getBoundingClientRect().toJSON(), scroll: button?.parentElement?.scrollTop };
-        }));
-        throw error;
-      }
+      await expect(target).toHaveClass(/driver-active-element/);
+      if (path === '/scroll' && target === toggle) await expect(toggle.locator('..')).toHaveCSS('overflow-y', 'auto');
       await target.click();
     }
     const viewName = option === focusOption ? focusOption : option === 'Dense view' ? '密集视图' : '紧凑视图';
