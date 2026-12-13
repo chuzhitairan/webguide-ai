@@ -113,6 +113,8 @@ test('窗口里的卡片和悬浮球随普通标签切换，关闭后不会重�
   await secondCard.getByRole('button', { name: '收起卡片' }).click();
   await first.bringToFront();
   await first.getByRole('button', { name: '展开 WebGuide AI' }).click();
+  // 切回标签后会重建卡片。先等它显示，再判断展开动画是否结束。
+  await expect(first.locator('webguide-dock iframe')).toBeVisible();
   await expect(first.locator('webguide-dock iframe')).toHaveCSS('clip-path', 'none');
   await firstCard.getByRole('button', { name: '更多操作' }).click();
   const close = firstCard.getByRole('button', { name: '关闭 WebGuide AI' });
