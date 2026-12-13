@@ -1,4 +1,4 @@
-import type { Evidence, RecentClick } from '../../../api/src/guide-protocol.js';
+import type { Evidence, RecentClick } from '@webguide/shared/guide-protocol';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
 
 // 将单个 DOM 元素解释成引导所需的角色、名称和可操作状态。

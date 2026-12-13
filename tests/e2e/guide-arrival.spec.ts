@@ -1,6 +1,6 @@
 import { expect, mockModel, test } from './fixtures.js';
-import { ModelRequestError } from '../../apps/api/src/guide.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import { ModelRequestError } from '@webguide/model-client/guide';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
 test('到达目标的标题可以在页头，另一个证据须在同一内容区', async ({ extension: { panel, activate } }) => {
   const origin = 'https://workspace.example';

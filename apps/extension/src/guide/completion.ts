@@ -1,5 +1,5 @@
-import { goalContent, requestsEditorArrival } from '../../../api/src/guide-protocol.js';
-import type { Decision, Requirement, RequirementProof } from '../../../api/src/guide-protocol.js';
+import { goalContent, requestsEditorArrival } from '@webguide/shared/guide-protocol';
+import type { Decision, Requirement, RequirementProof } from '@webguide/shared/guide-protocol';
 import type { PageProof } from './page-messages.js';
 
 export type ArrivalConfirmation = { index: number; text: string };

@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import type { RecentClick } from '../../../api/src/guide-protocol.js';
+import type { RecentClick } from '@webguide/shared/guide-protocol';
 import { guidePort } from './page-messages.js';
 import type { PageCommand, PageResponse, PageSignal } from './page-messages.js';
 import type { GuidePage, GuideStatus } from './session.js';

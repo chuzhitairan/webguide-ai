@@ -1,5 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
+  "references": [{ "path": "../../packages/model-client" }, { "path": "../../packages/shared" }],
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",

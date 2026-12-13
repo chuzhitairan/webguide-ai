@@ -1,6 +1,6 @@
 import { expect, mockModel, test } from './fixtures.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
-import type { ExperienceHint } from '../../apps/api/src/experience-catalog.js';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
+import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import type { ExperienceMap } from '../../apps/extension/src/guide/experience-map.js';
 
 test('点击高亮的自定义控件后，用同一标题的实测字号核对结果', async ({ extension: { panel, activate } }) => {

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { arrivalHintPath, verifiedArrivalKind } from '../src/arrival-hint.js';
+import { arrivalHintPath, verifiedArrivalKind } from '@webguide/shared/arrival-hint';
 import { createApp } from '../src/app.js';
-import { experienceEvidencePath } from '../src/experience-evidence.js';
-import { sharedInteractionCapability, sharedLookupLifetimeMs, sharedLookupPath } from '../src/shared-lookup.js';
+import { experienceEvidencePath } from '@webguide/shared/experience-evidence';
+import { sharedInteractionCapability, sharedLookupLifetimeMs, sharedLookupPath } from '@webguide/shared/shared-lookup';
 import { openSharedLookupStore } from '../src/shared-lookup-store.js';
 import { trialRecordPath } from '../src/trial-record.js';
 import type { TrialSnapshot } from '../src/trial-record.js';

@@ -1,4 +1,4 @@
-import type { VerifiedDestination } from '../../../api/src/experience-catalog.js';
+import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
 
 const markdownSuffix = /\.(?:md|markdown)$/i;
 const documentationGoal = /文档|指南|\b(?:docs?|documentation|guide|reference)\b/i;

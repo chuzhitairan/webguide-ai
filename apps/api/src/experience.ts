@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import type { ExperienceCatalog, ExperienceEntry } from './experience-catalog.js';
+import type { ExperienceCatalog, ExperienceEntry } from '@webguide/shared/experience-catalog';
 
-export { experienceForSite } from './experience-catalog.js';
-export type { ExperienceCatalog, ExperienceEntry } from './experience-catalog.js';
+export { experienceForSite } from '@webguide/shared/experience-catalog';
+export type { ExperienceCatalog, ExperienceEntry } from '@webguide/shared/experience-catalog';
 
 function isEntry(value: unknown): value is ExperienceEntry {
   if (!value || typeof value !== 'object') return false;
@@ -17,7 +17,7 @@ function isEntry(value: unknown): value is ExperienceEntry {
       && (destination.confirmation === undefined || (typeof destination.confirmation === 'string' && !!destination.confirmation.trim()))));
 }
 
-export function loadExperienceCatalog(file = new URL('../experience-catalog.json', import.meta.url)): ExperienceCatalog {
+export function loadExperienceCatalog(file = new URL(import.meta.resolve('@webguide/shared/experience-catalog.json'))): ExperienceCatalog {
   const data = JSON.parse(readFileSync(file, 'utf8')) as (Partial<ExperienceCatalog> & { formatVersion?: number }) | null;
   if (data?.formatVersion !== 1 || typeof data.version !== 'string' || !data.version.trim()
     || !Array.isArray(data.entries) || !data.entries.every(isEntry)) {

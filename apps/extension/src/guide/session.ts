@@ -1,7 +1,7 @@
-import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '../../../api/src/guide-protocol.js';
-import type { Decision, GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '../../../api/src/guide-protocol.js';
-import type { ExperienceHint, VerifiedDestination } from '../../../api/src/experience-catalog.js';
-import type { NavigationCompletion, SharedInteraction, SharedNavigation } from '../../../api/src/shared-lookup.js';
+import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
+import type { Decision, GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';
+import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
+import type { NavigationCompletion, SharedInteraction, SharedNavigation } from '@webguide/shared/shared-lookup';
 import { GuideModelAccessError, GuideResponseTimeout, GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
 import { decisionCorrection, recoveryQueries } from './decision-recovery.js';

@@ -2,7 +2,7 @@ import { createApp } from './app.js';
 import { readConfig, readGuideConfig } from './config.js';
 import { loadExperienceCatalog } from './experience.js';
 import type { ExperienceCatalog } from './experience.js';
-import { createModelGuide } from './guide.js';
+import { createModelGuide } from '@webguide/model-client/guide';
 import { openExperienceEvidenceStore } from './experience-evidence-store.js';
 import { openSharedLookupStore } from './shared-lookup-store.js';
 

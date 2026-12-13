@@ -1,5 +1,5 @@
-import { interactionStepLimit } from '../../../api/src/guide-protocol.js';
-import type { Evidence, EvidenceCheck } from '../../../api/src/guide-protocol.js';
+import { interactionStepLimit } from '@webguide/shared/guide-protocol';
+import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';
 import { observedStep, sameInteraction, sameInteractionScope } from '../guide/interaction-experience.js';
 import type { InteractionScope, InteractionStep } from '../guide/interaction-experience.js';
 

@@ -1,5 +1,5 @@
 import { expect, mockModel, test } from './fixtures.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 
 test('网页控件已经可见时，无需等迟到的脚本就能开始指路', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/settings';

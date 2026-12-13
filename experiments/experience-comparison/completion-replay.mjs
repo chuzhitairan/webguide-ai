@@ -1,6 +1,7 @@
 import { readGuideConfig } from '../../apps/api/dist/config.js';
-import { createModelGuide, ModelRequestError, validateDecision } from '../../apps/api/dist/guide.js';
-import { isGuideRequest } from '../../apps/api/dist/guide-protocol.js';
+import { createModelGuide, ModelRequestError } from '@webguide/model-client/guide';
+import { validateDecision } from '@webguide/shared/decision';
+import { isGuideRequest } from '@webguide/shared/guide-protocol';
 
 const config = readGuideConfig(process.env)?.model;
 if (!config) throw new Error('请先加载 apps/api/.env，再运行此实验。');

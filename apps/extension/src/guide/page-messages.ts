@@ -1,9 +1,9 @@
-import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
+import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { CompactState } from './control-messages.js';
 import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';
 import type { ScopedEntrance, ScopedLookup } from './experience-map.js';
 import type { InteractionExperience, NavigationClick, NavigationRecallStep } from './interaction-experience.js';
-import type { NavigationCompletion, SharedInteraction } from '../../../api/src/shared-lookup.js';
+import type { NavigationCompletion, SharedInteraction } from '@webguide/shared/shared-lookup';
 
 export const guidePort = 'webguide-guide';
 export const compactGuideTag = 'webguide-compact';

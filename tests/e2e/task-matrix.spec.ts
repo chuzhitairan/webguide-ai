@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { GuideRequest, Requirement } from '../../apps/api/src/guide-protocol.js';
+import type { GuideRequest, Requirement } from '@webguide/shared/guide-protocol';
 import type { ExperienceMap } from '../../apps/extension/src/guide/experience-map.js';
 import { expect, mockModel, test } from './fixtures.js';
 

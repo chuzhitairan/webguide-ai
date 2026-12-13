@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { readGuideConfig } from '../../apps/api/dist/config.js';
-import { createModelGuide, ModelRequestError, validateDecision } from '../../apps/api/dist/guide.js';
-import { isGuideRequest } from '../../apps/api/dist/guide-protocol.js';
+import { createModelGuide, ModelRequestError } from '@webguide/model-client/guide';
+import { validateDecision } from '@webguide/shared/decision';
+import { isGuideRequest } from '@webguide/shared/guide-protocol';
 
 const capture = process.argv[2];
 const config = readGuideConfig(process.env)?.model;

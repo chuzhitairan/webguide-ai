@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { chooseGuide, GuideResponseTimeout, RejectedGuideDecision } from '../model-client.js';
 import { createGuideSession, guideRequestLimit } from '../session.js';
 import type { GuidePage, GuideProgress, GuideStatus } from '../session.js';
-import type { Decision, Evidence, GuideRequest, ReadQuery, Requirement } from '../../../../api/src/guide-protocol.js';
+import type { Decision, Evidence, GuideRequest, ReadQuery, Requirement } from '@webguide/shared/guide-protocol';
 
 const button: Evidence = { id: 2, label: 'Publish settings', role: 'button', viewport: true, available: true };
 const heading: Evidence = { id: 5, label: 'Settings published', role: 'status', viewport: true, available: true };

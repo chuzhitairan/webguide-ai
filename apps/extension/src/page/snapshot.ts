@@ -1,5 +1,5 @@
-import { explicitTermsMissingFrom, pointRoles } from '../../../api/src/guide-protocol.js';
-import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult } from '../../../api/src/guide-protocol.js';
+import { explicitTermsMissingFrom, pointRoles } from '@webguide/shared/guide-protocol';
+import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';
 import type { createFontSizeMeasurements } from './font-size.js';
 import { isGuideUi } from '../guide/page-messages.js';
 import type { HeadingSizeExperience } from '../guide/learned-experience.js';

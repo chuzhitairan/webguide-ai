@@ -1,5 +1,5 @@
-import { matchesEvidenceCheck, pointRoles } from '../../../api/src/guide-protocol.js';
-import type { Evidence, EvidenceCheck } from '../../../api/src/guide-protocol.js';
+import { matchesEvidenceCheck, pointRoles } from '@webguide/shared/guide-protocol';
+import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';
 import { pointScopeIds } from '../guide/completion.js';
 import type { PageProof } from '../guide/page-messages.js';
 import { insidePageScope } from './locator.js';

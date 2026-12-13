@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { isExperienceSite, isSharedInteraction, isSharedNavigation, parseSharedExperience, parseSharedExperienceCatalog, sharedInteractionCapability, sharedLookupLimit, sharedLookupUrl,
-  sharedLookupVersion } from '../../../api/src/shared-lookup.js';
-import type { SharedExperience, SharedExperienceInput } from '../../../api/src/shared-lookup.js';
+  sharedLookupVersion } from '@webguide/shared/shared-lookup';
+import type { SharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { sharedExperienceEnabled } from './sharing-preferences.js';
 
 const cacheKey = 'guide-shared-experience-cache-with-routes';

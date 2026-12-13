@@ -3,12 +3,12 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, expect, test as base } from '@playwright/test';
 import type { FrameLocator, Page, Request, Route } from '@playwright/test';
-import { ModelRequestError } from '../../apps/api/src/guide.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
-import type { ExperienceHint, VerifiedDestination } from '../../apps/api/src/experience-catalog.js';
-import { sharedLookupUrl } from '../../apps/api/src/shared-lookup.js';
-import { arrivalHintUrl } from '../../apps/api/src/arrival-hint.js';
-import { experienceEvidenceUrl } from '../../apps/api/src/experience-evidence.js';
+import { ModelRequestError } from '@webguide/model-client/guide';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
+import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
+import { sharedLookupUrl } from '@webguide/shared/shared-lookup';
+import { arrivalHintUrl } from '@webguide/shared/arrival-hint';
+import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
 import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');

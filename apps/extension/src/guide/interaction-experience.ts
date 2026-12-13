@@ -1,10 +1,10 @@
-import { interactionFields } from '../../../api/src/guide-protocol.js';
-import type { Evidence, InteractionStep } from '../../../api/src/guide-protocol.js';
-import type { NavigationCompletion, SharedNavigationHop } from '../../../api/src/shared-lookup.js';
+import { interactionFields } from '@webguide/shared/guide-protocol';
+import type { Evidence, InteractionStep } from '@webguide/shared/guide-protocol';
+import type { NavigationCompletion, SharedNavigationHop } from '@webguide/shared/shared-lookup';
 import { experienceWords, mentionsSubject } from './experience-map.js';
 
-export type { InteractionStep } from '../../../api/src/guide-protocol.js';
-export { navigationStepLimit } from '../../../api/src/shared-lookup.js';
+export type { InteractionStep } from '@webguide/shared/guide-protocol';
+export { navigationStepLimit } from '@webguide/shared/shared-lookup';
 
 type NamedControl = Pick<Evidence, 'role' | 'label'>;
 export type InteractionScope = Pick<InteractionStep, 'region' | 'object'>;

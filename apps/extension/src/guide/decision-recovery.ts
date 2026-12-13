@@ -1,6 +1,6 @@
-import type { DecisionRejection } from '../../../api/src/guide.js';
-import { pointRoles } from '../../../api/src/guide-protocol.js';
-import type { Evidence, GuideRequest, InvalidDecisionShape, ReadQuery } from '../../../api/src/guide-protocol.js';
+import type { DecisionRejection } from '@webguide/shared/decision';
+import { pointRoles } from '@webguide/shared/guide-protocol';
+import type { Evidence, GuideRequest, InvalidDecisionShape, ReadQuery } from '@webguide/shared/guide-protocol';
 
 const fieldHelp: Record<InvalidDecisionShape['field'], string> = {
   object: '请返回一个导航 JSON 对象。',

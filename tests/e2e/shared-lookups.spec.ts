@@ -1,12 +1,12 @@
 import type { Page } from '@playwright/test';
 import { createApp } from '../../apps/api/src/app.js';
-import { experienceEvidencePath, experienceEvidenceUrl } from '../../apps/api/src/experience-evidence.js';
-import type { ExperienceEvidence } from '../../apps/api/src/experience-evidence.js';
+import { experienceEvidencePath, experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
+import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
 import { openSharedLookupStore } from '../../apps/api/src/shared-lookup-store.js';
 import { openExperienceEvidenceStore } from '../../apps/api/src/experience-evidence-store.js';
-import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '../../apps/api/src/shared-lookup.js';
-import type { SharedInteraction } from '../../apps/api/src/shared-lookup.js';
-import type { GuideRequest } from '../../apps/api/src/guide-protocol.js';
+import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '@webguide/shared/shared-lookup';
+import type { SharedInteraction } from '@webguide/shared/shared-lookup';
+import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import { expect, mockModel, test } from './fixtures.js';
 
 const key = 'shared-lookups-test-key';

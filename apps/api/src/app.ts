@@ -3,12 +3,21 @@ import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isExtensionOrigin } from './config.js';
 import { experienceForSite } from './experience.js';
-import { isGuideRequest } from './guide-protocol.js';
-import { ModelRequestError, validateDecision } from './guide.js';
-import type { GuideService, ModelFailure } from './guide.js';
+import { isGuideRequest } from '@webguide/shared/guide-protocol';
+import { ModelRequestError } from '@webguide/model-client/guide';
+import type { ModelFailure, ModelGuide } from '@webguide/model-client/guide';
+import { validateDecision } from '@webguide/shared/decision';
+import type { ExperienceCatalog } from '@webguide/shared/experience-catalog';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 import { registerExperienceRoutes } from './experience-routes.js';
+
+export interface GuideService {
+  token: string;
+  origins: string[];
+  catalog?: ExperienceCatalog;
+  decide: ModelGuide;
+}
 
 const guidePath = '/api/v1/guide';
 // 比扩展的 15 秒多留一点时间。收到浏览器断开通知时会立即中止上游。
