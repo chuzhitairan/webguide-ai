@@ -3,10 +3,15 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { isExperienceKey } from '@webguide/shared/arrival-hint';
 import { isExperienceSite, parseSharedExperience } from '@webguide/shared/shared-lookup';
 import type { GovernedCatalog } from './catalog.js';
+import type { ReleaseAction } from './catalog.js';
 import { GovernanceError } from './catalog.js';
 import type { createGovernanceOutcomes } from './outcomes.js';
 import type { AdmitWrite } from './rate-limit.js';
 import type { createHostedService } from '../hosted/service.js';
+import { consoleApi } from '@webguide/shared/console';
+import { consoleAccess } from '../console/routes.js';
+import { consolePageSize, directoryConflicts } from '../console/read-model.js';
+import type { ConsoleService } from '../console/service.js';
 
 export const governancePath = '/api/v2/experience';
 const adminPath = '/api/v2/admin/experience';
@@ -14,7 +19,8 @@ const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 type Operator = { token: string; actor: string };
 export type GovernanceService = { catalog: GovernedCatalog; outcomes: ReturnType<typeof createGovernanceOutcomes>;
-  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; hosted?: ReturnType<typeof createHostedService>; close(): Promise<void> };
+  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; hosted?: ReturnType<typeof createHostedService>;
+  console?: ConsoleService; close(): Promise<void> };
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -38,6 +44,63 @@ function reasonFor(body: Record<string, unknown>) {
     throw new GovernanceError(400, '请填写本次操作的原因，最多 200 字。');
   }
   return body.reason.trim();
+}
+
+function releaseInput(body: Record<string, unknown>) {
+  const { action, expectedGeneration } = body;
+  if (typeof expectedGeneration !== 'number' || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+    throw new GovernanceError(400, '请提供当前的目录世代。');
+  }
+  const site = siteOf(body.site);
+  let command: ReleaseAction;
+  if (action === 'publish' && uuid(body.candidateId)) command = { action, candidateId: body.candidateId };
+  else if (action === 'rollback' && uuid(body.releaseId)) command = { action, releaseId: body.releaseId };
+  else if ((action === 'pause' || action === 'restore') && isExperienceKey(body.experienceId)) command = { action, experienceId: body.experienceId };
+  else throw new GovernanceError(400, '请选择有效的发布、停用、恢复或回滚操作。');
+  return { site, expectedGeneration, command };
+}
+
+function pageOffset(query: Record<string, unknown>) {
+  if (query.page === undefined) return 0;
+  if (typeof query.page !== 'string' || !/^[1-9]\d{0,3}$/.test(query.page)) throw new GovernanceError(400, '页码格式不正确。');
+  return (Number(query.page) - 1) * consolePageSize;
+}
+
+function adminHandlers(admin: FastifyInstance, catalog: GovernedCatalog, actorFor: (request: FastifyRequest) => string, web?: ConsoleService) {
+  admin.get('/candidates', request => {
+    const query = object(request.query);
+    return catalog.candidates(siteOf(query.site), web ? pageOffset(query) : undefined, web ? consolePageSize : undefined);
+  });
+  admin.get('/releases', request => {
+    const query = object(request.query);
+    return catalog.history(siteOf(query.site), web ? pageOffset(query) : undefined, web ? consolePageSize : undefined);
+  });
+  admin.post('/review', { bodyLimit: 2048 }, request => {
+    const body = object(request.body);
+    const { candidateId, status } = body;
+    if (!uuid(candidateId) || (status !== 'approved' && status !== 'rejected')) throw new GovernanceError(400, '请选择候选编号与审核结果。');
+    return catalog.review(siteOf(body.site), candidateId, status, actorFor(request), reasonFor(body));
+  });
+  admin.post('/releases', { bodyLimit: 2048 }, request => {
+    const body = object(request.body);
+    const { site, expectedGeneration, command } = releaseInput(body);
+    return catalog.release(site, expectedGeneration, command, actorFor(request), reasonFor(body));
+  });
+  if (!web) return;
+  admin.get('/sites', request => {
+    const { after } = object(request.query);
+    return web.reads.sites(after === undefined ? '' : siteOf(after));
+  });
+  admin.get('/site', async request => {
+    const query = object(request.query);
+    const site = siteOf(query.site);
+    const [snapshot, trends, paused] = await Promise.all([catalog.read(site), web.reads.trends(site), web.reads.paused(site, pageOffset(query))]);
+    return { ...snapshot, ...trends, paused, conflicts: directoryConflicts(snapshot.entries) };
+  });
+  admin.post('/preview', { bodyLimit: 2048 }, request => {
+    const { site, expectedGeneration, command } = releaseInput(object(request.body));
+    return catalog.preview(site, expectedGeneration, command);
+  });
 }
 
 function admitsOperator(request: FastifyRequest, operator?: Operator) {
@@ -102,42 +165,24 @@ export function registerGovernanceRoutes(app: FastifyInstance, service: Governan
       return reply.code(204).send();
     });
 
-    // 维护接口先用于可信网络中的命令行。账号与角色在托管身份模块接入后替换这里。
+    // 命令行入口继续只在容器内使用。公网由 Caddy 转发到仅接收 Web 会话的入口。
     await routes.register(async admin => {
       admin.addHook('onRequest', (request, reply, next) => {
         if (!admitsOperator(request, service.operator)) { void reply.code(401).send({ error: '需要维护权限。' }); return; }
         next();
       });
-      admin.get('/candidates', request => service.catalog.candidates(siteOf(object(request.query).site)));
-      admin.get('/releases', request => service.catalog.history(siteOf(object(request.query).site)));
-      admin.post('/review', { bodyLimit: 2048 }, request => {
-        const body = object(request.body);
-        const { candidateId, status } = body;
-        if (!uuid(candidateId) || (status !== 'approved' && status !== 'rejected')) {
-          throw new GovernanceError(400, '请选择候选编号与审核结果。');
-        }
-        return service.catalog.review(siteOf(body.site), candidateId, status, service.operator!.actor, reasonFor(body));
-      });
-      admin.post('/releases', { bodyLimit: 2048 }, request => {
-        const body = object(request.body);
-        const { expectedGeneration, action } = body;
-        if (typeof expectedGeneration !== 'number' || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
-          throw new GovernanceError(400, '请提供当前的目录世代。');
-        }
-        const site = siteOf(body.site);
-        const actor = service.operator!.actor;
-        const reason = reasonFor(body);
-        if (action === 'publish' && uuid(body.candidateId)) {
-          return service.catalog.release(site, expectedGeneration, { action, candidateId: body.candidateId }, actor, reason);
-        }
-        if (action === 'rollback' && uuid(body.releaseId)) {
-          return service.catalog.release(site, expectedGeneration, { action, releaseId: body.releaseId }, actor, reason);
-        }
-        if ((action === 'pause' || action === 'restore') && isExperienceKey(body.experienceId)) {
-          return service.catalog.release(site, expectedGeneration, { action, experienceId: body.experienceId }, actor, reason);
-        }
-        throw new GovernanceError(400, '请选择有效的发布、停用、恢复或回滚操作。');
-      });
+      adminHandlers(admin, service.catalog, () => service.operator!.actor);
     }, { prefix: adminPath });
+    const web = service.console;
+    if (web) await routes.register(async admin => {
+      const actors = new WeakMap<FastifyRequest, string>();
+      admin.addHook('onRequest', async (request, reply) => {
+        const reads = request.method === 'GET' || request.method === 'HEAD';
+        const review = request.routeOptions.url?.endsWith('/review');
+        const current = await consoleAccess(request, reply, web, reads ? ['maintainer', 'admin'] : review ? ['maintainer'] : ['admin']);
+        if (current) actors.set(request, 'github:' + current.githubId);
+      });
+      adminHandlers(admin, service.catalog, request => actors.get(request)!, web);
+    }, { prefix: consoleApi + '/experience' });
   });
 }

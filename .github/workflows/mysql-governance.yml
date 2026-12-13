@@ -51,3 +51,7 @@ jobs:
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
           WG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/15
+      - run: npm test -- apps/api/tests/console.test.ts
+        env:
+          WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
+          WG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/15

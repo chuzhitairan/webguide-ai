@@ -27,7 +27,7 @@ WebGuide AI 帮用户找到网页上的操作入口。用户输入目标，扩�
 
 Phase 1 已合入，覆盖共享契约、会话拆分、浮窗登记和本地终点核验。Phase 2 开发版加入 MySQL 经验治理、Redis 目录缓存和可选的邀请制托管。公开使用默认自带 Key 直连。生产部署前需先核对快照迁移、真实 OAuth 与同机资源。[Phase 1 决策记录](design/ADR-001-会话协调与现场核验.md) · [Phase 2 决策与目录基准](design/ADR-002-经验目录与托管边界.md) · [验证与部署](../deploy/trials/README.md#验证-mysql-经验治理)
 
-Phase 3 已确认经验治理、Trace 和 Eval 三视图，访客可浏览显式发布的公开快照。按 3A、3B、3C 交付。[Phase 3 提案](design/WebGuideAI-Phase3-控制台与评测提案.md) · [线上启用清单](../deploy/trials/上线验收清单.md)
+Phase 3A 实现控制台框架、公开目录快照、GitHub Web 登录及经验治理。下一步接通 Trace，随后实现 Eval 流水线与对比看板。[Phase 3 提案](design/WebGuideAI-Phase3-控制台与评测提案.md) · [线上启用清单](../deploy/trials/上线验收清单.md)
 
 1. **维护预览版。** 继续收集现有引导和经验复用中的问题。发布涉及共享经验的变更时，先更新经验服务和网关，再发布扩展安装包并同步产品主页。[扩展打包](design/WebGuideAI-工程配置与开发方式-v0.1.md#生成预览安装包) · [服务部署](../deploy/trials/README.md#怎么部署)
 2. **保留真实对照基线。** 暂停新增真实站点任务。后续复测沿用实际到达、扩展收尾、首次正确高亮、模型请求数和经验命中的口径。[首轮完整对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-开发版完整对照) · [文字线索对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-自动文字线索开关对照)

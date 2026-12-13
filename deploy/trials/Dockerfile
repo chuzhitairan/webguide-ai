@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/tsconfig.json ./apps/api/
 COPY apps/extension/package.json ./apps/extension/
+COPY apps/console/package.json ./apps/console/
 COPY packages/shared/package.json ./packages/shared/
 COPY packages/model-client/package.json ./packages/model-client/
 RUN npm ci --workspace @webguide/api --include-workspace-root
@@ -17,6 +18,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/extension/package.json ./apps/extension/
+COPY apps/console/package.json ./apps/console/
 COPY packages/shared/package.json packages/shared/experience-catalog.json ./packages/shared/
 COPY packages/model-client/package.json ./packages/model-client/
 # 在新的阶段只安装服务运行需要的依赖，构建和测试工具留在上一个阶段。

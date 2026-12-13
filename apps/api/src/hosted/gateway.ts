@@ -42,7 +42,9 @@ function failureOf(error: unknown, timedOut: boolean): { code: HostedError; retr
 
 export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?: ExperienceCatalog, fetchModel = fetch) {
   // 单 API 实例各模型独立熔断。冷却结束后只允许一个请求探测恢复。
-  const circuits = new Map<string, Circuit>(config.models.map(model => [model.id, { failures: 0, reopenAt: 0, probing: false }]));
+  const [primary, fallback] = config.models;
+  const models = fallback ? [primary, fallback] : [primary];
+  const circuits = new Map<string, Circuit>(models.map(model => [model.id, { failures: 0, reopenAt: 0, probing: false }]));
   function acquireCircuit(model: HostedModel) {
     const circuit = circuits.get(model.id)!;
     if (circuit.reopenAt > Date.now() || circuit.probing) return;
@@ -53,7 +55,7 @@ export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?
   return async function guide(call: Call): Promise<Decision> {
     const { request, signal, report } = call;
     const complex = request.page.nodes.length >= 120 || request.reads.length >= 2 || Boolean(request.feedback);
-    const ordered = complex ? [config.models[1], config.models[0]] : config.models;
+    const ordered = complex && fallback ? [fallback, primary] : models;
     let failed: HostedError = 'capacity';
     let attempts = 0;
     const experience = call.useExperience ? experienceForSite(catalog, request.page.site) : [];

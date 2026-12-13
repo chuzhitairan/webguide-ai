@@ -52,7 +52,7 @@ Redis 集成测试需要上面的 MySQL 测试库及独立 Redis 的 15 号测�
 
 托管默认关闭。使用独立的 GitHub OAuth App，回调地址填 `https://webguide.chuzhitairan.com/api/v2/auth/github/callback`。将 OAuth App 的 Client ID、Secret 和获邀账号的数字 ID 配到 `.env`。使用测试账号检查登录、退出和权限，日额度按模型控制台的实际费率设定。[GitHub 回调与 PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
 
-`WG_HOSTED_MODELS` 是两个对象的 JSON 数组。先填常用模型，再填另一接口来源的备用模型。每项填 `id`、`address`、`name`、`key`、`dailyTokens`、`priceVersion`、`inputMicrousdPerMillion`、`outputMicrousdPerMillion`，需要时可加 `reasoningEffort`。费率用每百万 Token 的百万分之一美元，例如每百万 Token 收 1 美元时填写 `1000000`。
+`WG_HOSTED_MODELS` 是一或两个对象的 JSON 数组。先填常用模型，需要降级时再填另一接口来源的备用模型。每项填 `id`、`address`、`name`、`key`、`dailyTokens`、`priceVersion`、`inputMicrousdPerMillion`、`outputMicrousdPerMillion`，需要时可加 `reasoningEffort`。费率用每百万 Token 的百万分之一美元，例如每百万 Token 收 1 美元时填写 `1000000`。
 
 执行 MySQL 迁移后，把 `compose.hosted.yaml` 加在 MySQL、Redis 配置后面，再设置 `WG_HOSTED_ENABLED=1`。API 继续沿用 Redis 层设定的容器配额。构建和小规模联调完成后，再决定是否启用线上配置。
 
@@ -93,6 +93,12 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 ```
 
 更新后打开主页，滚过三个演示案例，再点下载确认 ZIP 版本。用 `/healthz` 和共享经验接口确认网关仍能处理访问。
+
+### 构建并验证控制台
+
+在仓库根目录执行 `npm run build:console`。将 `apps/console/dist/` 的内容放进 Caddy 静态目录下的 `webguide/console/`。先验证 `/console/`、`/console/trace`、`/console/eval` 可直达，缺失的 `/console/assets/missing.js` 返回 404。公开目录快照可用服务容器中的 `node apps/api/dist/console/publish-directory.js /data/directory.json <公开站点>` 生成。核对快照后才复制到 `webguide/console/demo/directory.json`。
+
+Web 登录沿用托管 OAuth 的 Client ID 和 Secret。执行 MySQL 迁移，在已有 MySQL、Redis 配置后追加 `compose.console.yaml` 并设置 `WG_CONSOLE_ENABLED=1`。用容器内的 `node apps/api/dist/console/roles.js <GitHub 数字 ID> <user|maintainer|admin> <操作者> <原因>` 登记账号和角色。审核使用 `maintainer`，发布、停用与回滚使用 `admin`。同一人可通过维护命令授予所需角色，每次变更会留痕。
 
 ## 怎么查数据
 

@@ -8,7 +8,7 @@ import { inTransaction, rows } from './database.js';
 export const candidateLimit = 100;
 type Site = { generation: number; current_release: string | null };
 type SnapshotEntry = { experience_id: string; version_id: string; expires_at: number };
-type ReleaseAction =
+export type ReleaseAction =
   | { action: 'publish'; candidateId: string }
   | { action: 'pause' | 'restore'; experienceId: string }
   | { action: 'rollback'; releaseId: string };
@@ -76,6 +76,47 @@ async function writeRelease(transaction: PoolConnection, site: string, previous:
   return { site, releaseId, generation };
 }
 
+async function prepareRelease(transaction: PoolConnection, site: string, siteRow: Site, request: ReleaseAction, time: number) {
+  let basedOn = siteRow.current_release;
+  const before = await snapshotEntries(transaction, basedOn, time);
+  const entries = await (async () => {
+    if (request.action === 'publish') {
+      const [candidate] = await rows<SnapshotEntry & { paused_reason: string | null }>(transaction,
+        `SELECT v.experience_id, c.version_id, e.paused_reason FROM experience_candidates c
+         JOIN governed_versions v ON v.id = c.version_id JOIN governed_experiences e ON e.id = v.experience_id
+         WHERE c.site = ? AND c.id = ? AND c.status = 'approved'`, [site, request.candidateId]);
+      if (!candidate) throw new GovernanceError(404, '找不到已批准的候选经验。');
+      if (candidate.paused_reason !== null) throw new GovernanceError(409, '该条目已停用，请先复核并解除停用。');
+      const { experience_id, version_id } = candidate;
+      return [{ experience_id, version_id, expires_at: time + sharedLookupLifetimeMs }, ...before.filter(entry => entry.experience_id !== experience_id)];
+    }
+    if (request.action === 'rollback') {
+      const [previous] = await rows<{ id: string }>(transaction,
+        'SELECT id FROM catalog_releases WHERE id = ? AND site = ?', [request.releaseId, site]);
+      if (!previous) throw new GovernanceError(404, '找不到该站点的发布记录。');
+      basedOn = previous.id;
+      return snapshotEntries(transaction, previous.id, time);
+    }
+    const [experience] = await rows<{ id: string }>(transaction,
+      'SELECT id FROM governed_experiences WHERE site = ? AND id = ?', [site, request.experienceId]);
+    if (!experience) throw new GovernanceError(404, '找不到该经验。');
+    const others = before.filter(entry => entry.experience_id !== request.experienceId);
+    if (request.action === 'pause') return others;
+    const [previous] = await rows<SnapshotEntry>(transaction, `SELECT c.experience_id, c.version_id, c.expires_at
+      FROM catalog_release_entries c JOIN catalog_releases r ON r.id = c.release_id
+      WHERE r.site = ? AND c.experience_id = ? AND c.expires_at > ?
+      ORDER BY r.generation DESC LIMIT 1`, [site, request.experienceId, time]);
+    // 导入前停用的条目可能没有发布记录，仍可使用有效的导入版本恢复。
+    const restored = previous ?? (await rows<SnapshotEntry>(transaction, `SELECT experience_id, id AS version_id,
+      imported_expires_at AS expires_at FROM governed_versions
+      WHERE experience_id = ? AND imported_expires_at > ? ORDER BY created_at DESC, id LIMIT 1`, [request.experienceId, time]))[0];
+    if (!restored) throw new GovernanceError(409, '此前发布的版本已过期，请重新提交候选。');
+    return [restored, ...others];
+  })();
+  if (entries.length > sharedLookupLimit) throw new GovernanceError(409, '活跃目录已满。请先审核并停用一个现有条目。');
+  return { before, entries, basedOn };
+}
+
 export type CatalogSnapshot = { site: string; generation: number; releaseId: string | null;
   entries: (SharedExperience & { versionId: string })[] };
 export type ImportedExperience = SharedExperience & { pausedReason?: string };
@@ -119,12 +160,12 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
       });
     },
 
-    async candidates(site: string) {
+    async candidates(site: string, offset = 0, limit = 100) {
       const candidates = await rows<{ id: string; experience_id: string; version_id: string; payload: string;
         status: string; source: string; received_at: number; reviewed_at: number | null }>(database,
         `SELECT c.id, v.experience_id, c.version_id, v.payload, c.status, c.source, c.received_at, c.reviewed_at
          FROM experience_candidates c JOIN governed_versions v ON v.id = c.version_id
-         WHERE c.site = ? ORDER BY (c.status = 'pending') DESC, c.received_at DESC, c.id LIMIT 100`, [site]);
+         WHERE c.site = ? ORDER BY (c.status = 'pending') DESC, c.received_at DESC, c.id LIMIT ? OFFSET ?`, [site, limit, offset]);
       return candidates.map(row => ({ id: row.id, experienceId: row.experience_id, versionId: row.version_id,
         entry: parseSharedExperience(JSON.parse(row.payload)), status: row.status === 'pending'
           && row.received_at <= now() - sharedLookupLifetimeMs ? 'expired' : row.status,
@@ -148,10 +189,10 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
       });
     },
 
-    async history(site: string) {
+    async history(site: string, offset = 0, limit = 100) {
       return rows<{ id: string; generation: number; action: string; based_on: string | null; created_at: number }>(database,
         `SELECT id, generation, action, based_on, created_at FROM catalog_releases
-         WHERE site = ? ORDER BY generation DESC LIMIT 100`, [site]);
+         WHERE site = ? ORDER BY generation DESC LIMIT ? OFFSET ?`, [site, limit, offset]);
     },
 
     async importedSites() {
@@ -160,49 +201,32 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
       return imported.map(row => row.site);
     },
 
+    preview(site: string, expectedGeneration: number, request: ReleaseAction) {
+      return inTransaction(database, async transaction => {
+        const siteRow = await lockSite(transaction, site);
+        if (siteRow.generation !== expectedGeneration) throw new GovernanceError(409, '目录已有新版本，请刷新后重试。');
+        const { before, entries } = await prepareRelease(transaction, site, siteRow, request, now());
+        const old = new Map(before.map(entry => [entry.experience_id, entry]));
+        const next = new Map(entries.map(entry => [entry.experience_id, entry]));
+        return { generation: expectedGeneration, previousCount: old.size, nextCount: next.size,
+          added: entries.filter(entry => !old.has(entry.experience_id)).map(entry => entry.experience_id),
+          removed: before.filter(entry => !next.has(entry.experience_id)).map(entry => entry.experience_id),
+          updated: entries.filter(entry => {
+            const previous = old.get(entry.experience_id);
+            return previous && previous.version_id !== entry.version_id;
+          }).map(entry => entry.experience_id) };
+      });
+    },
+
     release(site: string, expectedGeneration: number, request: ReleaseAction, actor: string, reason: string): Promise<PublishedCatalog> {
       return inTransaction(database, async transaction => {
         const siteRow = await lockSite(transaction, site);
         if (siteRow.generation !== expectedGeneration) throw new GovernanceError(409, '目录已有新版本，请刷新后重试。');
         const time = now();
-        let basedOn = siteRow.current_release;
-        let entries = await snapshotEntries(transaction, basedOn, time);
-        if (request.action === 'publish') {
-          const [candidate] = await rows<SnapshotEntry & { paused_reason: string | null }>(transaction,
-            `SELECT v.experience_id, c.version_id, e.paused_reason FROM experience_candidates c
-             JOIN governed_versions v ON v.id = c.version_id JOIN governed_experiences e ON e.id = v.experience_id
-             WHERE c.site = ? AND c.id = ? AND c.status = 'approved'`, [site, request.candidateId]);
-          if (!candidate) throw new GovernanceError(404, '找不到已批准的候选经验。');
-          if (candidate.paused_reason !== null) throw new GovernanceError(409, '该条目已停用，请先复核并解除停用。');
-          entries = [{ experience_id: candidate.experience_id, version_id: candidate.version_id, expires_at: time + sharedLookupLifetimeMs },
-            ...entries.filter(entry => entry.experience_id !== candidate.experience_id)];
-        } else if (request.action === 'rollback') {
-          const [previous] = await rows<{ id: string }>(transaction,
-            'SELECT id FROM catalog_releases WHERE id = ? AND site = ?', [request.releaseId, site]);
-          if (!previous) throw new GovernanceError(404, '找不到该站点的发布记录。');
-          basedOn = previous.id;
-          entries = await snapshotEntries(transaction, basedOn, time);
-        } else {
-          const [experience] = await rows<{ paused_reason: string | null }>(transaction,
-            'SELECT paused_reason FROM governed_experiences WHERE site = ? AND id = ?', [site, request.experienceId]);
-          if (!experience) throw new GovernanceError(404, '找不到该经验。');
-          if (request.action === 'pause') {
-            await transaction.execute('UPDATE governed_experiences SET paused_reason = ? WHERE id = ?', [reason, request.experienceId]);
-            entries = entries.filter(entry => entry.experience_id !== request.experienceId);
-          } else {
-            const [previous] = await rows<SnapshotEntry>(transaction, `SELECT c.experience_id, c.version_id, c.expires_at
-              FROM catalog_release_entries c JOIN catalog_releases r ON r.id = c.release_id
-              WHERE r.site = ? AND c.experience_id = ? AND c.expires_at > ?
-              ORDER BY r.generation DESC LIMIT 1`, [site, request.experienceId, time]);
-            // 导入前已经停用的旧条目可能从未出现在发布清单。维护者可显式恢复其导入版本。
-            const restored = previous ?? (await rows<SnapshotEntry>(transaction, `SELECT experience_id, id AS version_id,
-              imported_expires_at AS expires_at FROM governed_versions
-              WHERE experience_id = ? AND imported_expires_at > ? ORDER BY created_at DESC, id LIMIT 1`,
-            [request.experienceId, time]))[0];
-            if (!restored) throw new GovernanceError(409, '此前发布的版本已过期，请重新提交候选。');
-            await transaction.execute('UPDATE governed_experiences SET paused_reason = NULL WHERE id = ?', [request.experienceId]);
-            entries = [restored, ...entries.filter(entry => entry.experience_id !== request.experienceId)];
-          }
+        const { entries, basedOn } = await prepareRelease(transaction, site, siteRow, request, time);
+        if (request.action === 'pause' || request.action === 'restore') {
+          await transaction.execute('UPDATE governed_experiences SET paused_reason = ? WHERE id = ?',
+            [request.action === 'pause' ? reason : null, request.experienceId]);
         }
         const target = request.action === 'publish' ? request.candidateId
           : request.action === 'rollback' ? request.releaseId : request.experienceId;

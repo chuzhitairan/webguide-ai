@@ -4,7 +4,7 @@ import type { GitHubConfig } from './identity.js';
 
 export type HostedModel = { id: string; config: ModelConfig; dailyTokens: number; priceVersion: string;
   inputMicrousdPerMillion: number; outputMicrousdPerMillion: number };
-export type HostedConfig = { github: GitHubConfig; models: [HostedModel, HostedModel]; globalTokens: number; userTokens: number;
+export type HostedConfig = { github: GitHubConfig; models: [HostedModel, HostedModel?]; globalTokens: number; userTokens: number;
   attemptMs: number; deadlineMs: number };
 
 function integer(value: unknown, min: number, max: number) {
@@ -36,12 +36,13 @@ export function readHostedConfig(env: NodeJS.ProcessEnv): HostedConfig | undefin
   }
   let providers: unknown;
   try { providers = JSON.parse(env.WG_HOSTED_MODELS ?? ''); } catch { throw new Error('WG_HOSTED_MODELS 需要有效的 JSON。'); }
-  if (!Array.isArray(providers) || providers.length !== 2) throw new Error('请按顺序配置两个托管模型。');
-  const models: [HostedModel, HostedModel] = [model(providers[0]), model(providers[1])];
-  if (models[0].id === models[1].id || new URL(models[0].config.url).origin === new URL(models[1].config.url).origin) {
+  if (!Array.isArray(providers) || providers.length < 1 || providers.length > 2) throw new Error('请配置一个主模型，按需加一个备用模型。');
+  const primary = model(providers[0]);
+  const fallback = providers.length === 2 ? model(providers[1]) : undefined;
+  if (fallback && (primary.id === fallback.id || new URL(primary.config.url).origin === new URL(fallback.config.url).origin)) {
     throw new Error('托管主模型与备用模型需要各自的编号和接口来源。');
   }
-  return { github: { clientId, clientSecret, allowed }, models,
+  return { github: { clientId, clientSecret, allowed }, models: fallback ? [primary, fallback] : [primary],
     globalTokens: integer(env.WG_HOSTED_DAILY_TOKENS ?? 2_000_000, 1, 100_000_000),
     userTokens: integer(env.WG_HOSTED_USER_DAILY_TOKENS ?? 200_000, 1, 100_000_000), attemptMs: 8_000, deadlineMs: 18_000 };
 }
