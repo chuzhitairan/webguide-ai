@@ -11,6 +11,7 @@ import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
 import type { GovernedCatalog } from './governance/catalog.js';
 import { GovernanceError } from './governance/catalog.js';
+import type { AdmitWrite } from './governance/rate-limit.js';
 
 // 各写入接口分别计数，每到下一分钟重新开始。
 function limitWritesPerMinute(limit: number, message: string) {
@@ -28,8 +29,8 @@ function limitWritesPerMinute(limit: number, message: string) {
 }
 
 export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedLookupStore, evidence?: ExperienceEvidenceStore,
-  governed?: GovernedCatalog) {
-  if (catalog || governed) registerCatalogRoutes(app, catalog, evidence, governed);
+  governed?: GovernedCatalog, admitWrite?: AdmitWrite) {
+  if (catalog || governed) registerCatalogRoutes(app, catalog, evidence, governed, admitWrite);
   if (evidence) {
     app.addHook('onClose', async () => evidence.close());
     registerEvidenceRoutes(app, evidence);
@@ -38,7 +39,7 @@ export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedL
 }
 
 function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore | undefined, evidence?: ExperienceEvidenceStore,
-  governed?: GovernedCatalog) {
+  governed?: GovernedCatalog, admitWrite?: AdmitWrite) {
   if (store) app.addHook('onClose', async () => store.close());
   app.get(sharedLookupPath, async (request, reply) => {
     const { site, version, include, navigation, redirects, completion } = request.query as {
@@ -79,17 +80,21 @@ function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore | 
 
   app.post(sharedLookupPath, {
     bodyLimit: 8_192,
-    onRequest: limitWritesPerMinute(120, '经验提交过多。'),
+    onRequest: admitWrite ? undefined : limitWritesPerMinute(120, '经验提交过多。'),
   }, async (request, reply) => {
     const experience = parseSharedExperience(request.body);
     if (!experience) return reply.code(400).send({ error: '经验格式不正确。' });
     if (!governed) return { id: store!.save(experience) };
     try {
+      await admitWrite?.('candidate', request.ip);
       // 旧扩展仍收到同样的编号。维护者审核并发布后才会出现在共享目录。
       const { id } = await governed.submit(experience, 'legacy');
       return { id };
     } catch (error) {
-      if (error instanceof GovernanceError) return reply.code(error.statusCode).send({ error: error.message });
+      if (error instanceof GovernanceError) {
+        if (error.retryAfter) reply.header('retry-after', error.retryAfter);
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
       return reply.code(503).send({ error: '经验目录暂时无法接收提交。' });
     }
   });

@@ -2,9 +2,9 @@ import { createPool } from 'mysql2/promise';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { governanceSchema } from './schema.js';
 
-export function openGovernanceDatabase(address: string) {
+export function openGovernanceDatabase(address: string, connectionLimit = 8) {
   return createPool({ uri: address, charset: 'utf8mb4', jsonStrings: true,
-    connectionLimit: 8, queueLimit: 64, connectTimeout: 4_000, enableKeepAlive: true });
+    connectionLimit, queueLimit: 64, connectTimeout: 4_000, enableKeepAlive: true });
 }
 
 export async function migrateGovernanceDatabase(database: Pool) {

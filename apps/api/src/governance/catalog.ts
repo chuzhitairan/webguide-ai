@@ -14,7 +14,7 @@ type ReleaseAction =
   | { action: 'rollback'; releaseId: string };
 
 export class GovernanceError extends Error {
-  constructor(public statusCode: 400 | 404 | 409 | 410 | 429, message: string) { super(message); }
+  constructor(public statusCode: 400 | 404 | 409 | 410 | 429, message: string, public retryAfter?: number) { super(message); }
 }
 
 export async function lockSite(transaction: PoolConnection, site: string, create = false): Promise<Site> {
@@ -79,6 +79,7 @@ async function writeRelease(transaction: PoolConnection, site: string, previous:
 export type CatalogSnapshot = { site: string; generation: number; releaseId: string | null;
   entries: (SharedExperience & { versionId: string })[] };
 export type ImportedExperience = SharedExperience & { pausedReason?: string };
+type PublishedCatalog = { site: string; releaseId: string; generation: number; synchronization?: 'current' | 'pending' };
 
 export function createGovernedCatalog(database: Pool, now = Date.now) {
   return {
@@ -159,7 +160,7 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
       return imported.map(row => row.site);
     },
 
-    release(site: string, expectedGeneration: number, request: ReleaseAction, actor: string, reason: string) {
+    release(site: string, expectedGeneration: number, request: ReleaseAction, actor: string, reason: string): Promise<PublishedCatalog> {
       return inTransaction(database, async transaction => {
         const siteRow = await lockSite(transaction, site);
         if (siteRow.generation !== expectedGeneration) throw new GovernanceError(409, '目录已有新版本，请刷新后重试。');

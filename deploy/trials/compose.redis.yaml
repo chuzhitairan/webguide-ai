@@ -1,0 +1,38 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    cpus: 0.20
+    mem_limit: 192m
+    command: ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory', '96mb', '--maxmemory-policy', 'noeviction',
+      '--requirepass', '${WG_GOVERNANCE_REDIS_PASSWORD:?Set WG_GOVERNANCE_REDIS_PASSWORD}']
+    environment:
+      REDISCLI_AUTH: ${WG_GOVERNANCE_REDIS_PASSWORD:?Set WG_GOVERNANCE_REDIS_PASSWORD}
+    networks:
+      - governance
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  webguide-trials:
+    image: webguide-api:local
+    environment:
+      WG_GOVERNANCE_REDIS_URL: ${WG_GOVERNANCE_REDIS_URL:?Set WG_GOVERNANCE_REDIS_URL}
+      WG_GOVERNANCE_TRUST_PROXY: '1'
+  experience-worker:
+    image: webguide-api:local
+    command: ['node', 'apps/api/dist/governance/worker.js']
+    restart: unless-stopped
+    cpus: 0.15
+    mem_limit: 128m
+    environment:
+      WG_GOVERNANCE_DB_URL: ${WG_GOVERNANCE_DB_URL:?Set WG_GOVERNANCE_DB_URL}
+      WG_GOVERNANCE_REDIS_URL: ${WG_GOVERNANCE_REDIS_URL:?Set WG_GOVERNANCE_REDIS_URL}
+    depends_on:
+      webguide-trials:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - governance

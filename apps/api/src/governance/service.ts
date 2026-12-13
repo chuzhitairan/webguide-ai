@@ -1,10 +1,15 @@
 import { createGovernedCatalog } from './catalog.js';
 import { openGovernanceDatabase } from './database.js';
+import { createDirectoryCache, withDirectoryCache } from './directory-cache.js';
 import { createGovernanceOutcomes } from './outcomes.js';
+import { createGovernanceWriteLimit } from './rate-limit.js';
+import { openGovernanceRedis } from './redis.js';
 import type { GovernanceService } from './routes.js';
 
 export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<GovernanceService | undefined> {
   const address = env.WG_GOVERNANCE_DB_URL?.trim();
+  const redisAddress = env.WG_GOVERNANCE_REDIS_URL?.trim();
+  if (redisAddress && !address) throw new Error('Redis 经验服务需要 MySQL 主库。');
   if (!address) return;
   const token = env.WG_GOVERNANCE_ADMIN_TOKEN?.trim();
   const actor = env.WG_GOVERNANCE_ADMIN_ACTOR?.trim();
@@ -15,8 +20,16 @@ export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<Gov
   try {
     // 显式执行迁移后才能切换生产读写，配置错误时要在服务启动前发现。
     await database.query('SELECT generation FROM experience_sites LIMIT 0');
-    return { catalog: createGovernedCatalog(database), outcomes: createGovernanceOutcomes(database),
-      operator: actor && token ? { actor, token } : undefined, close: () => database.end() };
+    const catalog = createGovernedCatalog(database);
+    const redis = redisAddress && openGovernanceRedis(redisAddress);
+    return {
+      catalog: redis ? withDirectoryCache(catalog, createDirectoryCache(redis)) : catalog,
+      outcomes: createGovernanceOutcomes(database),
+      operator: actor && token ? { actor, token } : undefined,
+      admitWrite: redis ? createGovernanceWriteLimit(redis) : undefined,
+      trustProxy: env.WG_GOVERNANCE_TRUST_PROXY === '1',
+      async close() { if (redis) redis.close(); await database.end(); },
+    };
   } catch (error) {
     await database.end();
     throw error;

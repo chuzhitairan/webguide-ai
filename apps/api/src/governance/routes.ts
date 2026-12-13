@@ -5,6 +5,7 @@ import { isExperienceSite, parseSharedExperience } from '@webguide/shared/shared
 import type { GovernedCatalog } from './catalog.js';
 import { GovernanceError } from './catalog.js';
 import type { createGovernanceOutcomes } from './outcomes.js';
+import type { AdmitWrite } from './rate-limit.js';
 
 export const governancePath = '/api/v2/experience';
 const adminPath = '/api/v2/admin/experience';
@@ -12,7 +13,7 @@ const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 type Operator = { token: string; actor: string };
 export type GovernanceService = { catalog: GovernedCatalog; outcomes: ReturnType<typeof createGovernanceOutcomes>;
-  operator?: Operator; close(): Promise<void> };
+  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; close(): Promise<void> };
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -46,7 +47,7 @@ function admitsOperator(request: FastifyRequest, operator?: Operator) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-// 2A 延用单进程临时限额。2B 再对多实例统一实施滑动窗口。
+// 未部署 Redis 时，轻量模式仍可单实例运行。
 function writeLimit() {
   let window = -1;
   let requests = 0;
@@ -62,7 +63,10 @@ export function registerGovernanceRoutes(app: FastifyInstance, service: Governan
   // 封装在插件内，旧版 API 沿用自己的错误响应。
   void app.register(async routes => {
     routes.setErrorHandler((error, request, reply) => {
-      if (error instanceof GovernanceError) return reply.code(error.statusCode).send({ error: error.message });
+      if (error instanceof GovernanceError) {
+        if (error.retryAfter) reply.header('retry-after', error.retryAfter);
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
       const status = (error as { statusCode?: number }).statusCode;
       if (status !== undefined && status < 500) return reply.code(status).send({ error: '请求内容不符合要求。' });
       request.log.error({ code: (error as { code?: string }).code }, '经验治理服务暂时不可用');
@@ -72,20 +76,23 @@ export function registerGovernanceRoutes(app: FastifyInstance, service: Governan
     routes.get(governancePath + '/catalog', request => service.catalog.read(siteOf(object(request.query).site)));
     const limitCandidates = writeLimit();
     routes.post(governancePath + '/candidates', { bodyLimit: 8192 }, async (request, reply) => {
-      limitCandidates();
+      if (service.admitWrite) await service.admitWrite('candidate', request.ip);
+      else limitCandidates();
       const entry = parseSharedExperience(request.body);
       if (!entry) throw new GovernanceError(400, '经验格式不正确。');
       const candidate = await service.catalog.submit(entry, 'public');
       return reply.code(202).send(candidate);
     });
     const limitDistributions = writeLimit();
-    routes.post(governancePath + '/distributions', { bodyLimit: 1024 }, request => {
-      limitDistributions();
+    routes.post(governancePath + '/distributions', { bodyLimit: 1024 }, async request => {
+      if (service.admitWrite) await service.admitWrite('distribution', request.ip);
+      else limitDistributions();
       return service.outcomes.issue(distribution(request.body));
     });
     const limitOutcomes = writeLimit();
     routes.post(governancePath + '/outcomes', { bodyLimit: 1024 }, async (request, reply) => {
-      limitOutcomes();
+      if (service.admitWrite) await service.admitWrite('outcome', request.ip);
+      else limitOutcomes();
       const { credential, outcome } = object(request.body);
       if (!isExperienceKey(credential) || (outcome !== 'matched' && outcome !== 'mismatch')) {
         throw new GovernanceError(400, '经验核验结果无效。');
