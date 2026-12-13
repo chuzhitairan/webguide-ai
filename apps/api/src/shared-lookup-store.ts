@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureExperiencePauseColumn, writeExperienceTransaction } from './experience-database.js';
-import { isSharedNavigation, parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
+import { parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput, SharedExperience } from '@webguide/shared/shared-lookup';
+import { sharedExperienceId } from './experience-identity.js';
 
 type CatalogRow = { id: unknown; payload: unknown; updated_at: unknown; paused_reason?: unknown };
 
@@ -50,9 +50,7 @@ export function openSharedLookupStore(file: string) {
     save(entry: SharedExperienceInput) {
       const now = Date.now();
       const payload = JSON.stringify(entry);
-      // 收尾证据是同一路线的新能力。更新它时保留原编号和使用记录。
-      const identity = isSharedNavigation(entry) ? JSON.stringify({ ...entry, completion: undefined }) : payload;
-      const id = createHash('sha256').update(identity).digest('hex');
+      const id = sharedExperienceId(entry);
       writeExperienceTransaction(db, () => {
         save.run(id, entry.site, payload, now);
         expire.run(now - sharedLookupLifetimeMs);

@@ -1,0 +1,39 @@
+name: MySQL governance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mysql-governance.yml'
+      - 'apps/api/**'
+      - 'packages/shared/**'
+      - 'package-lock.json'
+      - 'deploy/trials/**'
+  workflow_dispatch:
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: integration-test-root
+          MYSQL_DATABASE: webguide_test
+          MYSQL_USER: webguide_test
+          MYSQL_PASSWORD: local_mysql_test_only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="MYSQL_PWD=local_mysql_test_only mysql -h127.0.0.1 -uwebguide_test webguide_test -sNe 'SELECT 1'"
+          --health-interval=5s --health-timeout=3s --health-retries=25
+    env:
+      WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm install --global npm@11.19.1
+      - run: npm ci
+      - run: npm test -- apps/api/tests/mysql-governance.test.ts

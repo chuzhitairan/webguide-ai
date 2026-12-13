@@ -38,6 +38,21 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	@governedCatalog {
+		path /api/v2/experience/catalog
+		method GET
+	}
+	handle @governedCatalog {
+		reverse_proxy webguide-trials:43130
+	}
+	@governedWrites {
+		path /api/v2/experience/candidates /api/v2/experience/distributions /api/v2/experience/outcomes
+		method POST
+	}
+	handle @governedWrites {
+		reverse_proxy webguide-trials:43130
+	}
+
 	handle /healthz {
 		respond "ok" 200
 	}
