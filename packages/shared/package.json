@@ -12,6 +12,7 @@
     "./experience-evidence": "./dist/experience-evidence.js",
     "./guide-protocol": "./dist/guide-protocol.js",
     "./hosted": "./dist/hosted.js",
+    "./navigation-trace": "./dist/navigation-trace.js",
     "./shared-lookup": "./dist/shared-lookup.js"
   }
 }

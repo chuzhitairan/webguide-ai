@@ -70,9 +70,14 @@ https://webguide.chuzhitairan.com {
 	}
 
 	@consoleAPI {
-		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage
+		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage /api/v2/console/traces /api/v2/console/trace
 	}
 	handle @consoleAPI {
+		reverse_proxy webguide-trials:43130
+	}
+
+	@traceUpload path /api/v2/auth/github/trace/begin /api/v2/auth/github/trace/authorize /api/v2/auth/github/trace/exchange /api/v2/auth/github/trace/cancel /api/v2/auth/github/trace/logout /api/v2/traces/batches
+	handle @traceUpload {
 		reverse_proxy webguide-trials:43130
 	}
 

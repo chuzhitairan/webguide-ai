@@ -4,6 +4,7 @@ import { consoleApi, consolePath, isPublicDirectory } from '@webguide/shared/con
 import type { ConsoleSession, PublicDirectory } from '@webguide/shared/console';
 import { ApiError, messageOf, request } from './api.js';
 import { Governance } from './Governance.js';
+import { Trace } from './Trace.js';
 import './styles.css';
 
 const pages = [{ path: '', title: '经验治理' }, { path: 'trace', title: 'Agent Trace' }, { path: 'eval', title: 'Harness Eval' }] as const;
@@ -95,7 +96,7 @@ function App() {
       <div className="page-title"><h1>{page.title}</h1>{!session && <span>公开只读</span>}</div>
       {notice && <p className="notice" role="status">{notice}</p>}
       {page.path === '' && (session && session.role !== 'user' ? <Governance session={session} /> : <DemoDirectory />)}
-      {page.path === 'trace' && <section className="surface"><p>暂无已发布的 Trace 样例。</p></section>}
+      {page.path === 'trace' && <Trace authenticated={Boolean(session)} />}
       {page.path === 'eval' && <section className="surface"><p>暂无已发布的 Eval 报告。</p></section>}
       {session && <UsagePanel />}
     </main>

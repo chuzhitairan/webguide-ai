@@ -305,6 +305,50 @@ thead th {
   white-space: nowrap;
 }
 
+.trace-step {
+  display: grid;
+  grid-template-columns: minmax(110px, 185px) 1fr;
+  gap: .45rem .8rem;
+  align-items: center;
+  min-height: 56px;
+  border-top: 1px solid var(--line);
+}
+
+.trace-timeline .section-title {
+  padding-bottom: .65rem;
+}
+
+.trace-meta small {
+  display: block;
+}
+
+.trace-bar {
+  height: 18px;
+  position: relative;
+  background: #eaf1ee;
+  border-radius: 6px;
+  margin-right: 4px;
+}
+
+.trace-bar i {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.trace-bar i:is([data-outcome="failed"], [data-outcome="rejected"], [data-outcome="timeout"]) {
+  background: var(--fault);
+}
+
+.trace-attempts {
+  grid-column: 1 / -1;
+  padding: .3rem 0 .65rem;
+  overflow: auto;
+}
+
 .scroll {
   overflow-x: auto;
 }

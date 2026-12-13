@@ -11,6 +11,18 @@ import { guideRequestLimit } from './model-round.js';
 import type { GuideProgress, GuideStatus } from './session.js';
 import { loadSessionExperience } from './session-experience.js';
 import type { Interruption } from './diagnostics.js';
+import { beginNavigationTrace } from './trace-recorder.js';
+import type { RecordTrace } from './trace-recorder.js';
+import type { RequestDiagnostic } from './diagnostics.js';
+import type { TraceOutcome } from '@webguide/shared/navigation-trace';
+
+function traceModelOutcome(result: RequestDiagnostic): TraceOutcome {
+  if (result.outcome === 'ok' || result.outcome === 'web-sources') return 'ok';
+  if (result.outcome === 'decision-rejected' || result.outcome === 'input-rejected') return 'rejected';
+  if (result.outcome === 'request-deadline' || result.outcome === 'round-deadline') return 'timeout';
+  if (result.outcome === 'guide-interrupted') return 'cancelled';
+  return 'failed';
+}
 
 type Checkpoint = { goal: string; used: number; progress?: GuideProgress; runId?: string;
   finished?: GuideStatus; tabId?: number; allowOpenPage?: boolean; settings?: ModelSettings };
@@ -25,6 +37,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   let finishTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingWrite = Promise.resolve();
   let action = 0;
+  let trace: RecordTrace | undefined;
 
   function update(changes: Partial<GuideViewState>) {
     view = { ...view, ...changes };
@@ -67,6 +80,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   }
 
   function detach(trigger: Interruption) {
+    if (trigger !== 'task-complete') trace?.('result', 'stopped');
+    trace = undefined;
     clearTimeout(finishTimer);
     connection?.dispose(trigger);
     connection = undefined;
@@ -86,6 +101,7 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   function pause() {
     if (!session || !view.active || view.status.kind === 'paused') return;
     session.pause();
+    trace?.('result', 'paused');
     const status: GuideStatus = { kind: 'paused', text: '已暂停引导。可以随时继续。' };
     update({ status, pausedByUser: true });
   }
@@ -157,15 +173,18 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
       status: { kind: 'reading', text: '正在连接当前标签页…' } });
 
     let finished = false;
+    let taskTrace: RecordTrace | undefined;
     function report(next: GuideStatus) {
       if (action !== task || finished || view.pausedByUser) return;
       update({ status: next, active: next.kind !== 'complete' });
       if (next.kind === 'complete') {
+        taskTrace?.('result', 'complete');
+        trace = undefined;
         finished = true;
         void save({ goal: goal!, used: draft?.used ?? used, allowOpenPage: view.allowOpenPage, finished: next }).catch(() => {});
         draft = undefined;
         finishTimer = setTimeout(() => detach('task-complete'), view.compact ? 8_000 : 4_200);
-      }
+      } else if (next.kind === 'paused') taskTrace?.('result', 'paused');
     }
 
     try {
@@ -184,21 +203,32 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         report({ kind: 'paused', text: '切到要引导的网页，再选择继续引导。' });
         return;
       }
+      taskTrace = await beginNavigationTrace(model === 'hosted' ? 'hosted' : 'direct');
+      if (action !== task) return;
+      trace = taskTrace;
       // 开页前读取当前开关，已运行的任务也能立即使用修改后的权限。
       const mayOpen = () => view.allowOpenPage;
       const experience = settings.useExperience
-        ? await loadSessionExperience(binding.site, goal, runId, () => action === task) : undefined;
+        ? await loadSessionExperience(binding.site, goal, runId, () => action === task, taskTrace) : undefined;
       if (action !== task) return;
       const guiding = createGuideSession(goal, {
-        used, progress, report, resumed: resume, ...experience,
-        choose: (observation, signal, webSearch, localHints) => chooseGuide(observation, model, signal, {
-          useExperience: settings.useExperience, allowOpenPage: mayOpen(), webSearch, localHints,
-          onHostedProgress(stage) {
-            if (signal.aborted) return;
-            const text = stage === 'fallback' ? '正在切换备用模型…' : stage === 'checking' ? '正在核对模型指引…' : '正在等待托管模型…';
-            report({ kind: 'reading', text });
-          },
-        }),
+        used, progress, report, resumed: resume, ...experience, trace: taskTrace,
+        choose: (observation, signal, webSearch, localHints) => {
+          let requestId: string | undefined;
+          return chooseGuide(observation, model, signal, {
+            useExperience: settings.useExperience, allowOpenPage: mayOpen(), webSearch, localHints,
+            onHostedRequestId(id) { requestId = id; },
+            onDiagnostic(info) {
+              taskTrace?.('model', traceModelOutcome(info), { requestId, durationMs: info.elapsedMs, headersMs: info.headersMs });
+            },
+            onHostedProgress(stage) {
+              if (signal.aborted) return;
+              if (stage === 'fallback') taskTrace?.('fallback', 'ok');
+              const text = stage === 'fallback' ? '正在切换备用模型…' : stage === 'checking' ? '正在核对模型指引…' : '正在等待托管模型…';
+              report({ kind: 'reading', text });
+            },
+          });
+        },
         useNativeSearch: (!resume || retryFirstRequest) && settings.useWebSearch,
         saveUsed(count) {
           if (action !== task) return Promise.resolve();

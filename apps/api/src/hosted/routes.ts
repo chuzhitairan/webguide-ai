@@ -12,8 +12,12 @@ import { cookieFlags as cookieOptions, readCookie, sameSecret } from './github-o
 import { webOAuthCookie, webSessionMs } from '../console/identity.js';
 import { consoleLoginResult } from '../console/routes.js';
 import type { ConsoleService } from '../console/service.js';
+import { isTraceBatch, traceAuthPath, traceBatchPath } from '@webguide/shared/navigation-trace';
+import { TraceConflict } from '../trace/store.js';
 
 type HostedService = ReturnType<typeof createHostedService>;
+type ExtensionLogin = Pick<HostedService, 'identity' | 'admitLogin' | 'admitPoll'>;
+const traceCookie = '__Host-wg-trace-oauth';
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
 
@@ -25,10 +29,10 @@ function allowOrigin(request: FastifyRequest, reply: FastifyReply) {
   return true;
 }
 
-function browserResult(reply: FastifyReply, success: boolean) {
+function browserResult(reply: FastifyReply, success: boolean, cookie = oauthCookie) {
   // 回调页只显示结果，不从地址、GitHub 用户名或上游错误拼接 HTML。
-  const text = success ? '登录成功。回到 WebGuide AI 继续。' : '无法完成登录。请确认所选账号已获托管权限，再从扩展重试。';
-  return reply.header('set-cookie', oauthCookie + '=; Max-Age=0' + cookieOptions)
+  const text = success ? '登录成功。回到 WebGuide AI 继续。' : '无法完成登录。请确认所选账号有权使用此功能，再从扩展重试。';
+  return reply.header('set-cookie', cookie + '=; Max-Age=0' + cookieOptions)
     .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8')
     .code(success ? 200 : 403).send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>WebGuide AI</title><h1>WebGuide AI</h1><p>${text}</p></html>`);
@@ -43,12 +47,17 @@ export function registerGitHubCallback(app: FastifyInstance, hosted?: HostedServ
     const { state, code } = object(request.query);
     const web = readCookie(request.headers.cookie, webOAuthCookie);
     const extension = readCookie(request.headers.cookie, oauthCookie);
+    const trace = readCookie(request.headers.cookie, traceCookie);
     const authorization = typeof code === 'string' && /^[\w-]{1,256}$/.test(code) ? code : undefined;
     try {
       if (console && isHostedSecret(state) && isHostedSecret(web) && sameSecret(state, web)) {
         await console.admitLogin(request.ip);
         const session = await console.identity.callback(state, authorization);
         return consoleLoginResult(reply, session, webSessionMs / 1000);
+      }
+      if (console && isHostedSecret(state) && isHostedSecret(trace) && sameSecret(state, trace)) {
+        await console.trace.admitLogin(request.ip);
+        return browserResult(reply, await console.trace.identity.callback(state, trace, authorization), traceCookie);
       }
       if (hosted) {
         await hosted.admitLogin(request.ip);
@@ -62,7 +71,7 @@ export function registerGitHubCallback(app: FastifyInstance, hosted?: HostedServ
   });
 }
 
-export function registerHostedRoutes(app: FastifyInstance, service: HostedService) {
+function extensionRoutes(app: FastifyInstance, register: (routes: FastifyInstance) => void) {
   void app.register(async routes => {
     routes.addHook('onRequest', async (request, reply) => {
       reply.header('cache-control', 'no-store');
@@ -77,45 +86,78 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
       return reply.code(status && status < 500 ? status : 503).send({ error: '托管服务暂时无法处理请求。' });
     });
 
-    for (const path of [hostedGuidePath, ...['begin', 'exchange', 'cancel', 'logout'].map(name => hostedAuthPath + '/' + name)]) {
-      routes.options(path, (_request, reply) => reply.header('access-control-allow-methods', 'POST')
-        .header('access-control-allow-headers', 'content-type, authorization').code(204).send());
-    }
-    routes.post(hostedAuthPath + '/begin', { bodyLimit: 512 }, async (request, reply) => {
-      await service.admitLogin(request.ip);
-      const { challenge } = object(request.body);
-      if (!isHostedSecret(challenge)) return reply.code(400).send({ error: '登录校验值无效。' });
-      return service.identity.begin(challenge);
+    register(routes);
+  });
+}
+
+function extensionPreflight(routes: FastifyInstance, path: string) {
+  routes.options(path, (_request, reply) => reply.header('access-control-allow-methods', 'POST')
+    .header('access-control-allow-headers', 'content-type, authorization').code(204).send());
+}
+
+function registerExtensionLogin(routes: FastifyInstance, service: ExtensionLogin, path: string, cookie: string) {
+  for (const name of ['begin', 'exchange', 'cancel', 'logout']) extensionPreflight(routes, path + '/' + name);
+  routes.post(path + '/begin', { bodyLimit: 512 }, async (request, reply) => {
+    await service.admitLogin(request.ip);
+    const { challenge } = object(request.body);
+    if (!isHostedSecret(challenge)) return reply.code(400).send({ error: '登录校验值无效。' });
+    return service.identity.begin(challenge);
+  });
+  routes.get(path + '/authorize', async (request, reply) => {
+    await service.admitLogin(request.ip);
+    const { login } = object(request.query);
+    const authorization = isHostedSecret(login) && await service.identity.authorize(login);
+    if (!authorization) return browserResult(reply, false, cookie);
+    return reply.header('set-cookie', `${cookie}=${authorization.state}; Max-Age=300${cookieOptions}`)
+      .header('referrer-policy', 'no-referrer').redirect(authorization.redirect);
+  });
+  routes.post(path + '/exchange', { bodyLimit: 512 }, async (request, reply) => {
+    await service.admitPoll(request.ip);
+    const { loginId, verifier } = object(request.body);
+    if (!isHostedSecret(loginId) || !isHostedSecret(verifier)) return reply.code(400).send({ error: '登录凭据无效。' });
+    const result = await service.identity.exchange(loginId, verifier);
+    if (result.status === 200) return { accessToken: result.accessToken, expiresAt: result.expiresAt };
+    if (result.status === 202) return reply.code(202).send({ status: 'pending' });
+    return reply.code(result.status).send({ error: result.status === 403 ? '此 GitHub 账号暂未开通。' : '登录已失效，请重新登录。' });
+  });
+  routes.post(path + '/cancel', { bodyLimit: 512 }, async (request, reply) => {
+    await service.admitLogin(request.ip);
+    const { loginId, verifier } = object(request.body);
+    if (isHostedSecret(loginId) && isHostedSecret(verifier)) await service.identity.cancel(loginId, verifier);
+    return reply.code(204).send();
+  });
+  routes.post(path + '/logout', async (request, reply) => {
+    await service.admitLogin(request.ip);
+    const user = await service.identity.authenticate(request.headers.authorization);
+    if (user) await service.identity.revoke(user.id);
+    return reply.code(204).send();
+  });
+}
+
+export function registerTraceUploadRoutes(app: FastifyInstance, service: ConsoleService['trace']) {
+  extensionRoutes(app, routes => {
+    registerExtensionLogin(routes, service, traceAuthPath, traceCookie);
+    extensionPreflight(routes, traceBatchPath);
+    routes.post(traceBatchPath, { bodyLimit: 16 * 1024 }, async (request, reply) => {
+      const owner = await service.identity.authenticate(request.headers.authorization);
+      if (!owner) return reply.code(401).send({ error: '诊断连接已失效。' });
+      await service.admitBatch(owner.githubId);
+      if (!isTraceBatch(request.body)) return reply.code(400).send({ error: '诊断事件字段无效。' });
+      try {
+        await service.store.store(owner.githubId, request.body);
+        return reply.code(204).send();
+      } catch (error) {
+        if (error instanceof TraceConflict) return reply.code(409).send({ error: '诊断记录与当前会话不匹配。' });
+        throw error;
+      }
     });
-    routes.get(hostedAuthPath + '/authorize', async (request, reply) => {
-      await service.admitLogin(request.ip);
-      const { login } = object(request.query);
-      const authorization = isHostedSecret(login) && await service.identity.authorize(login);
-      if (!authorization) return browserResult(reply, false);
-      return reply.header('set-cookie', `${oauthCookie}=${authorization.state}; Max-Age=300${cookieOptions}`)
-        .header('referrer-policy', 'no-referrer').redirect(authorization.redirect);
-    });
-    routes.post(hostedAuthPath + '/exchange', { bodyLimit: 512 }, async (request, reply) => {
-      await service.admitPoll(request.ip);
-      const { loginId, verifier } = object(request.body);
-      if (!isHostedSecret(loginId) || !isHostedSecret(verifier)) return reply.code(400).send({ error: '登录凭据无效。' });
-      const result = await service.identity.exchange(loginId, verifier);
-      if (result.status === 200) return { accessToken: result.accessToken, expiresAt: result.expiresAt };
-      if (result.status === 202) return reply.code(202).send({ status: 'pending' });
-      return reply.code(result.status).send({ error: result.status === 403 ? '此 GitHub 账号暂未开放托管。' : '登录已失效，请重新登录。' });
-    });
-    routes.post(hostedAuthPath + '/cancel', { bodyLimit: 512 }, async (request, reply) => {
-      await service.admitLogin(request.ip);
-      const { loginId, verifier } = object(request.body);
-      if (isHostedSecret(loginId) && isHostedSecret(verifier)) await service.identity.cancel(loginId, verifier);
-      return reply.code(204).send();
-    });
-    routes.post(hostedAuthPath + '/logout', async (request, reply) => {
-      await service.admitLogin(request.ip);
-      const user = await service.identity.authenticate(request.headers.authorization);
-      if (user) await service.identity.revoke(user.id);
-      return reply.code(204).send();
-    });
+  });
+}
+
+export function registerHostedRoutes(app: FastifyInstance, service: HostedService) {
+  extensionRoutes(app, routes => {
+    registerExtensionLogin(routes, service, hostedAuthPath, oauthCookie);
+    extensionPreflight(routes, hostedGuidePath);
 
     routes.post(hostedGuidePath, { bodyLimit: 96 * 1024 }, async (request, reply) => {
       const user = await service.identity.authenticate(request.headers.authorization);

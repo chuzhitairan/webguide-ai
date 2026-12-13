@@ -100,6 +100,8 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 
 Web 登录沿用托管 OAuth 的 Client ID 和 Secret。执行 MySQL 迁移，在已有 MySQL、Redis 配置后追加 `compose.console.yaml` 并设置 `WG_CONSOLE_ENABLED=1`。用容器内的 `node apps/api/dist/console/roles.js <GitHub 数字 ID> <user|maintainer|admin> <操作者> <原因>` 登记账号和角色。审核使用 `maintainer`，发布、停用与回滚使用 `admin`。同一人可通过维护命令授予所需角色，每次变更会留痕。
 
+扩展设置中的「导航诊断」由用户通过独立 GitHub 会话开启。下一次引导才上传阶段，控制台只显示当前账号的记录。关闭上传立即在本机生效，已上传的阶段按 30 天保留。想重新制作公开样例，运行 `npm run test:e2e -- tests/e2e/trace.spec.ts --output=tmp/trace-sample`。将该试次的 `trace-batches.json` 交给 `node scripts/publish-trace-demo.mjs <批次文件> <输出 JSON>`。脚本只复制时间轴的枚举与数值字段，生成后核对再发布到 `demo/trace.json`。
+
 ## 怎么查数据
 
 ### 查看和调整共享经验

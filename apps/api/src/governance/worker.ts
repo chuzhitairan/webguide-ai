@@ -4,6 +4,7 @@ import { createDirectoryCache } from './directory-cache.js';
 import { createOutboxWorker } from './outbox.js';
 import { openGovernanceRedis } from './redis.js';
 import { pruneHostedRecords } from '../hosted/metering.js';
+import { pruneNavigationTraces } from '../trace/store.js';
 
 const address = process.env.WG_GOVERNANCE_DB_URL?.trim();
 const redisAddress = process.env.WG_GOVERNANCE_REDIS_URL?.trim();
@@ -25,9 +26,10 @@ try {
       if (!ready) { await worker.initialize(); ready = true; }
       const queued = await worker.dispatch();
       const done = await worker.consume();
-      if (process.env.WG_HOSTED_ENABLED === '1' && Date.now() >= nextPrune) {
+      if (Date.now() >= nextPrune) {
         nextPrune = Date.now() + 60_000;
-        await pruneHostedRecords(database);
+        if (process.env.WG_HOSTED_ENABLED === '1') await pruneHostedRecords(database);
+        if (process.env.WG_CONSOLE_ENABLED === '1') await pruneNavigationTraces(database);
       }
       if (failed) console.info('[experience-outbox] 消费已恢复');
       failed = false;

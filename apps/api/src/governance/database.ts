@@ -1,8 +1,9 @@
 import { createPool } from 'mysql2/promise';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { governanceSchema } from './schema.js';
-import { hostedSchema } from '../hosted/schema.js';
+import { hostedSchema, traceIdentitySchema } from '../hosted/schema.js';
 import { consoleSchema } from '../console/schema.js';
+import { navigationTraceSchema } from '../trace/schema.js';
 
 export function openGovernanceDatabase(address: string, connectionLimit = 8) {
   return createPool({ uri: address, charset: 'utf8mb4', jsonStrings: true,
@@ -10,7 +11,9 @@ export function openGovernanceDatabase(address: string, connectionLimit = 8) {
 }
 
 export async function migrateGovernanceDatabase(database: Pool) {
-  for (const definition of [...governanceSchema, ...hostedSchema, ...consoleSchema]) await database.query(definition);
+  for (const definition of [...governanceSchema, ...hostedSchema, ...consoleSchema, ...traceIdentitySchema, ...navigationTraceSchema]) {
+    await database.query(definition);
+  }
 }
 
 export async function inTransaction<T>(database: Pool, work: (transaction: PoolConnection) => Promise<T>) {

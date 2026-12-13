@@ -6,6 +6,7 @@ import { decisionCorrection, recoveryQueries } from './decision-recovery.js';
 import { GuideModelAccessError, GuideResponseTimeout, GuideSearchError, RejectedGuideDecision } from './model-client.js';
 import type { WebSearchContext } from './model-client.js';
 import type { createRoundEvidence } from './round-evidence.js';
+import type { RecordTrace } from './trace-recorder.js';
 
 export type ChooseGuide = (input: GuideRequest, signal: AbortSignal, webSearch?: WebSearchContext,
   experience?: readonly ExperienceHint[]) => Promise<Decision | { kind: 'webSources'; results: VerifiedDestination[] }>;
@@ -36,7 +37,7 @@ export function formatGuideFeedback(previous?: string, correction?: string) {
 
 /** 任务累计请求数贯穿暂停和换页。每个新回合单独计时、计判断和重试。 */
 export function createModelBudget(options: { choose: ChooseGuide; useNativeSearch?: boolean;
-  used?: number; saveUsed?(used: number): Promise<void> }) {
+  used?: number; saveUsed?(used: number): Promise<void>; trace?: RecordTrace }) {
   let used = options.used ?? 0;
 
   function startRound() {
@@ -83,6 +84,7 @@ export function createModelBudget(options: { choose: ChooseGuide; useNativeSearc
           throw error;
         }
         retried = true;
+        options.trace?.('retry', error instanceof RejectedGuideDecision ? 'rejected' : 'failed');
         if (!(error instanceof RejectedGuideDecision)) return await send();
 
         let correction = decisionCorrection(error.rejection);

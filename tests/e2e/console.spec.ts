@@ -29,6 +29,8 @@ test('公开目录用构建快照显示，显式演示模式不会访问 API', a
   await expect(page.getByText('公开只读')).toBeVisible();
   await page.getByRole('link', { name: 'Agent Trace' }).click();
   await expect(page.getByRole('heading', { name: 'Agent Trace' })).toBeVisible();
+  await expect(page.getByText('切换备用模型')).toBeVisible();
+  await expect(page.getByText('DOM 核验')).toBeVisible();
   expect(apiCalls).toBe(0);
 });
 

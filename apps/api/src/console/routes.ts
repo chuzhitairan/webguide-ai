@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { consoleApi, consolePath } from '@webguide/shared/console';
 import type { ConsoleRole } from '@webguide/shared/console';
-import { hostedOrigin } from '@webguide/shared/hosted';
+import { hostedOrigin, isHostedRequestId } from '@webguide/shared/hosted';
 import { cookieFlags, sameSecret } from '../hosted/github-oauth.js';
 import { webOAuthCookie, webSessionCookie } from './identity.js';
 import type { ConsoleService } from './service.js';
@@ -41,6 +41,21 @@ export function registerConsoleRoutes(app: FastifyInstance, service: ConsoleServ
     console.get('/usage', async (request, reply) => {
       const current = await consoleAccess(request, reply, service);
       if (current) return { ...await service.reads.usage(current.githubId), dailyTokens: service.dailyTokens ?? null };
+    });
+    console.get('/traces', async (request, reply) => {
+      const current = await consoleAccess(request, reply, service);
+      if (!current) return;
+      const page = (request.query as { page?: unknown }).page ?? '1';
+      if (typeof page !== 'string' || !/^[1-9]\d{0,3}$/.test(page)) return reply.code(400).send({ error: '页码格式不正确。' });
+      return service.trace.store.list(current.githubId, (Number(page) - 1) * 25);
+    });
+    console.get('/trace', async (request, reply) => {
+      const current = await consoleAccess(request, reply, service);
+      if (!current) return;
+      const { id } = request.query as { id?: unknown };
+      if (!isHostedRequestId(id)) return reply.code(400).send({ error: '任务编号格式不正确。' });
+      const result = await service.trace.store.detail(current.githubId, id);
+      return result ?? reply.code(404).send({ error: '没有找到这条诊断记录。' });
     });
     console.post('/logout', { bodyLimit: 512 }, async (request, reply) => {
       const current = await consoleAccess(request, reply, service);
