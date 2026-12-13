@@ -1,12 +1,12 @@
 # WebGuide AI Phase 3 · 控制台与评测闭环
 
-状态：待确认 · 设计基线 `239019d` · 2026-12-13
+状态：已确认 · 设计基线 `239019d`
 
 这一阶段交付一个可用于维护经验、排查引导和比较 Harness 版本的控制台。评审打开公开演示即可看到三个视图，维护人员登录后可以操作真实目录。每份评测结果都能查到用例版本、运行条件和判断依据。[Phase 2 实施决策](ADR-002-经验目录与托管边界.md) · [线上启用清单](../../deploy/trials/上线验收清单.md)
 
 ## 1. 部署形态和权限
 
-React + TypeScript 放在 `apps/console`，沿用 Vite 构建为静态文件。Caddy 负责 `/console/` 和该路径下的页面直达，找不到的静态资产直接返回 404。官网继续使用 `/`。控制台与现有 Fastify API 同源，复用 MySQL、Redis 和后台消费者，服务器上只增加一份静态构建物。首版用表格、时间轴和小图展示数据，三块视图共用筛选、日期范围和空状态。[Vite 子路径构建](https://vite.dev/guide/build#public-base-path) · [Caddy 静态应用路由](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps)
+React + TypeScript 放在 `apps/console`，沿用 Vite 构建为静态文件。Caddy 仅为 `/console/` 内的页面路由回退到 `/console/index.html`。缺失的 `/console/assets/*` 或 JSON 快照直接返回 404。官网继续使用 `/`。控制台与现有 Fastify API 同源，复用 MySQL、Redis 和后台消费者，服务器上只增加一份静态构建物。首版用表格、时间轴和小图展示数据，三块视图共用筛选、日期范围和空状态。[Vite 子路径构建](https://vite.dev/guide/build#public-base-path) · [Caddy 静态应用路由](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps)
 
 | 操作 | 公开访客 | 用户 | 经验维护者 | 发布管理员 |
 | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ React + TypeScript 放在 `apps/console`，沿用 Vite 构建为静态文件。C
 
 GitHub OAuth 沿用 `/api/v2/auth/github/callback`。服务端在登录申请中区分 Web 与扩展，回调校验 `state`、对应 Cookie 和 PKCE。Web 回调成功后写入独立的短期、可撤销会话，并重定向到固定的 `/console/`。Cookie 采用 `Secure`、`HttpOnly` 和 `SameSite=Lax`。写操作核验同源 `Origin` 与 CSRF 令牌。扩展继续使用一次性交换得到的会话。服务端按 GitHub 数字 ID 查询当前角色，每次管理操作都核对。维护和发布权限由本机管理命令授予并留痕。托管白名单单独决定谁能用托管模型，控制台可以在托管关闭时单独启用。[GitHub OAuth](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) · [Cookie 属性](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) · [OWASP 同源与 CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-公开演示使用经校验、显式发布的静态 JSON 快照。目录展示允许公开的站点和汇总指标，Trace 使用合成样例或专门采集的公开测试，Eval 展示选定报告。每页标明数据来源和快照日期，带「示例」「离线回放」「真实站点抽样」标识。公开快照无个人账号、运行编号、原始备注和费用明细。只有明确选中的字段和记录能进入公开构建，访客访问不经过 MySQL，也不会触发模型调用。上线前用放入个人字段的反例校验导出器和最终静态目录。
+公开演示使用经校验、显式发布的静态 JSON 快照。目录展示允许公开的站点和汇总指标。Trace 从 3B 的实际联测事件导出，优先保留模型降级与 DOM 核验的样例。Eval 从 3C 的实际配对报告导出，展示有无经验的可核对差异。每页标明数据来源和快照日期，带「示例」「离线回放」「真实站点抽样」标识。公开快照无个人账号、运行编号、原始备注和费用明细。只有明确选中的字段和记录能进入公开构建，访客访问不经过 MySQL，也不会触发模型调用。上线前用放入个人字段的反例校验导出器和最终静态目录。
 
 ## 2. 三块视图怎么用
 
