@@ -11,6 +11,8 @@ import type { ExperienceCatalog } from '@webguide/shared/experience-catalog';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 import { registerExperienceRoutes } from './experience-routes.js';
+import { registerGovernanceRoutes } from './governance/routes.js';
+import type { GovernanceService } from './governance/routes.js';
 
 export interface GuideService {
   token: string;
@@ -44,11 +46,12 @@ function hasToken(authorization: string | undefined, token: string): boolean {
 
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
-  evidence?: ExperienceEvidenceStore, sharedLookups?: SharedLookupStore): FastifyInstance {
+  evidence?: ExperienceEvidenceStore, sharedLookups?: SharedLookupStore, governance?: GovernanceService): FastifyInstance {
   const app = Fastify();
   app.get('/health', async () => ({ status: 'ok' }));
 
-  registerExperienceRoutes(app, sharedLookups, evidence);
+  registerExperienceRoutes(app, sharedLookups, evidence, governance?.catalog);
+  if (governance) registerGovernanceRoutes(app, governance);
 
   app.options(guidePath, (request, reply) => {
     if (!service || !allowOrigin(request, reply, service)) {

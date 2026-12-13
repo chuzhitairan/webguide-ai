@@ -14,6 +14,23 @@
 
 ## 怎么部署
 
+### 验证 MySQL 经验治理
+
+2A 的 MySQL 存储使用额外的 Compose 文件，现有发布版继续由当前配置运行。先在测试环境配置 `WG_GOVERNANCE_DB_PASSWORD` 并运行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d mysql`。MySQL 使用独立的数据卷、网络和容器限额。
+
+在执行迁移的容器内配置 `WG_GOVERNANCE_DB_URL`，其中密码按 URL 编码。用 SQLite 备份快照导入，恢复和正式切换先按 [Phase 2 迁移方案](../../docs/design/WebGuideAI-Phase2-端云与经验治理提案.md#5-部署迁移与回退)核对。
+
+```shell
+node apps/api/dist/governance/migrate.js schema
+node apps/api/dist/governance/migrate.js import-sqlite /data/experience-snapshot.sqlite
+```
+
+目录导入保留编号、有效期和停用状态。重复导入相同快照保留同一个发布编号。旧文字线索、使用统计和试用记录继续从原 `trials.sqlite` 兼容存储读取。切换到 MySQL 后，旧扩展仍按原格式读取目录、提交经验和核验。贡献会进入候选池，发布审核决定哪些条目可用。旧格式的统计可供维护者查阅，在线目录采用已发布的顺序。
+
+环境中的 `WG_GOVERNANCE_ADMIN_ACTOR` 和 `WG_GOVERNANCE_ADMIN_TOKEN` 启用维护接口。用 `docker compose exec webguide-trials node apps/api/dist/governance/admin.js --help` 查看候选、审核、发布、停用和回滚的命令，管理接口只走容器内部。并发发布返回 409 时，重新查当前世代和变更内容。
+
+专项 MySQL 测试使用独立的 `webguide_test` 库，设置 `WG_TEST_MYSQL_URL` 后运行 `npm test -- apps/api/tests/mysql-governance.test.ts`。普通单测沿用 SQLite 和内存；遇到 MySQL 未配置时，该文件会跳过。
+
 部署目录是 `/opt/webguide-trials/`。服务容器和 Caddy 在同一个 Docker 网络 `https-gateway_default` 中，Caddy 按域名把 HTTPS 请求转给服务。更新代码后进入服务器的 `deploy/trials/` 目录运行。
 
 ```bash

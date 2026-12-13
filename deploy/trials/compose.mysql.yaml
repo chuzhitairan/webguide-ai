@@ -1,0 +1,41 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    cpus: 0.50
+    mem_limit: 768m
+    command: ['--max-connections=24', '--innodb-buffer-pool-size=256M']
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: '1'
+      MYSQL_DATABASE: webguide
+      MYSQL_USER: webguide
+      MYSQL_PASSWORD: ${WG_GOVERNANCE_DB_PASSWORD:?Set WG_GOVERNANCE_DB_PASSWORD}
+    volumes:
+      - governance_mysql:/var/lib/mysql
+    networks:
+      - governance
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql -h127.0.0.1 -u"$${MYSQL_USER}" "$${MYSQL_DATABASE}" -sNe "SELECT 1"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  webguide-trials:
+    cpus: 0.40
+    mem_limit: 192m
+    # 刚加数据库时可以保持原接口。迁移校对后才设置应用的 MySQL 地址。
+    environment:
+      WG_GOVERNANCE_DB_URL: ${WG_GOVERNANCE_DB_URL:-}
+      WG_GOVERNANCE_ADMIN_TOKEN: ${WG_GOVERNANCE_ADMIN_TOKEN:-}
+      WG_GOVERNANCE_ADMIN_ACTOR: ${WG_GOVERNANCE_ADMIN_ACTOR:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - gateway
+      - governance
+
+networks:
+  governance:
+    internal: true
+volumes:
+  governance_mysql:

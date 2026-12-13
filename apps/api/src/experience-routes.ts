@@ -5,9 +5,12 @@ import {
   isExperienceSite, isLegacyPythonLookup, isSharedInteraction, isSharedNavigation, legacySharedLookupSite, parseSharedExperience, sharedInteractionCapability, sharedLookupLegacyVersion,
   sharedLookupPath, sharedLookupVersion,
 } from '@webguide/shared/shared-lookup';
+import type { SharedExperience } from '@webguide/shared/shared-lookup';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
+import type { GovernedCatalog } from './governance/catalog.js';
+import { GovernanceError } from './governance/catalog.js';
 
 // 各写入接口分别计数，每到下一分钟重新开始。
 function limitWritesPerMinute(limit: number, message: string) {
@@ -24,8 +27,9 @@ function limitWritesPerMinute(limit: number, message: string) {
   };
 }
 
-export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedLookupStore, evidence?: ExperienceEvidenceStore) {
-  if (catalog) registerCatalogRoutes(app, catalog, evidence);
+export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedLookupStore, evidence?: ExperienceEvidenceStore,
+  governed?: GovernedCatalog) {
+  if (catalog || governed) registerCatalogRoutes(app, catalog, evidence, governed);
   if (evidence) {
     app.addHook('onClose', async () => evidence.close());
     registerEvidenceRoutes(app, evidence);
@@ -33,8 +37,9 @@ export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedL
   }
 }
 
-function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore, evidence?: ExperienceEvidenceStore) {
-  app.addHook('onClose', async () => store.close());
+function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore | undefined, evidence?: ExperienceEvidenceStore,
+  governed?: GovernedCatalog) {
+  if (store) app.addHook('onClose', async () => store.close());
   app.get(sharedLookupPath, async (request, reply) => {
     const { site, version, include, navigation, redirects, completion } = request.query as {
       site?: string; version?: string; include?: string; navigation?: string; redirects?: string; completion?: string;
@@ -44,14 +49,24 @@ function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore, e
       return reply.code(400).send({ error: '站点或经验目录版本不受支持。' });
     }
 
-    const entries = store.list(site);
+    let entries: SharedExperience[];
+    try {
+      entries = governed ? (await governed.read(site)).entries.map(entry => {
+        const legacy: SharedExperience & { versionId?: string } = { ...entry };
+        delete legacy.versionId;
+        return legacy;
+      }) : store!.list(site);
+    } catch (error) {
+      if (governed) return reply.code(503).send({ error: '经验目录暂时无法读取。' });
+      throw error;
+    }
     if (legacy) return { version: sharedLookupLegacyVersion, site, entries: entries.filter(isLegacyPythonLookup) };
     // 较早的扩展不认识新类型，继续提供它原来支持的目录内容。
     const other = entries.filter(entry => !isSharedInteraction(entry) && !isSharedNavigation(entry));
     const routes = entries.filter(entry => isSharedInteraction(entry) && include === sharedInteractionCapability
       || isSharedNavigation(entry) && navigation === '1' && (redirects === '1' || entry.navigation.every(hop => !hop.linkKey)))
       .map(entry => isSharedNavigation(entry) && completion !== '1' && entry.completion ? { ...entry, completion: undefined } : entry);
-    if (!routes.length || !evidence) return { version: sharedLookupVersion, site, entries: [...other, ...routes] };
+    if (!routes.length || !evidence || governed) return { version: sharedLookupVersion, site, entries: [...other, ...routes] };
     const observations = evidence.experienceOutcomes(site);
     const score = (id: string) => {
       const { matched, mismatch } = observations.get(id) ?? { matched: 0, mismatch: 0 };
@@ -68,7 +83,15 @@ function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore, e
   }, async (request, reply) => {
     const experience = parseSharedExperience(request.body);
     if (!experience) return reply.code(400).send({ error: '经验格式不正确。' });
-    return { id: store.save(experience) };
+    if (!governed) return { id: store!.save(experience) };
+    try {
+      // 旧扩展仍收到同样的编号。维护者审核并发布后才会出现在共享目录。
+      const { id } = await governed.submit(experience, 'legacy');
+      return { id };
+    } catch (error) {
+      if (error instanceof GovernanceError) return reply.code(error.statusCode).send({ error: error.message });
+      return reply.code(503).send({ error: '经验目录暂时无法接收提交。' });
+    }
   });
 }
 
