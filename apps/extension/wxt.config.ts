@@ -5,6 +5,7 @@ export default defineConfig({
   browser: 'chrome',
   manifestVersion: 3,
   outDirTemplate: '{{browser}}-mv{{manifestVersion}}',
+  zip: { artifactTemplate: 'webguide-ai-v{{version}}-chrome-edge{{modeSuffix}}.zip' },
   webExt: { disabled: true },
   manifest: {
     name: 'WebGuide AI',

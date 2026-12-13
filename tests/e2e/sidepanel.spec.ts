@@ -1,14 +1,22 @@
 import { expect, mockModel, test } from './fixtures.js';
 import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
-import type { TrialRecord, TrialSnapshot } from '../../apps/api/src/trial-record.js';
 
-test.use({ showTrialConsent: true });
+test.use({ showSharingPrompt: true });
 
-test('生产扩展启动后台并加载侧栏页面', async ({ extension: { panel } }) => {
-  await expect(panel.getByRole('dialog', { name: '分享试用记录' })).toBeVisible();
-  await panel.getByRole('button', { name: '暂不开启' }).click();
+test('首次选择经验共享之后可重开卡片或修改设置', async ({ extension: { panel } }) => {
+  const sharing = panel.getByRole('dialog', { name: '共享导航经验' });
+  await expect(sharing).toBeVisible();
+  await sharing.getByRole('button', { name: '暂不开启' }).click();
+  await expect(sharing).toBeHidden();
+  await panel.reload();
   await expect(panel.getByRole('heading', { name: 'WebGuide AI' })).toBeVisible();
   await expect(panel.getByLabel('我想做什么')).toBeVisible();
+  await expect(sharing).toBeHidden();
+  await panel.getByText('经验共享', { exact: true }).click();
+  await expect(panel.getByText('已关闭。引导时使用本机经验。')).toBeVisible();
+  await panel.getByRole('button', { name: '管理经验共享' }).click();
+  await sharing.getByRole('button', { name: '开启经验共享' }).click();
+  await expect(panel.getByText('已开启。引导时会使用并贡献共享经验。')).toBeVisible();
   await panel.getByRole('button', { name: '使用指南' }).click();
   const guide = panel.getByRole('dialog', { name: '使用指南' });
   await expect(guide).toBeVisible();
@@ -16,99 +24,40 @@ test('生产扩展启动后台并加载侧栏页面', async ({ extension: { pane
   await expect(guide).toBeHidden();
 });
 
-test('组员核对并提交试用记录，网络重试沿用编号', async ({ extension: { panel, activate } }) => {
-  const url = 'https://workspace.example/export?project=private';
-  const modelKey = 'test-model-key';
-  const goal = '打开私有项目的导出设置';
-  const records: TrialRecord[] = [];
-  const context = panel.context();
-  await panel.getByRole('button', { name: '暂不开启' }).click();
-  await context.route(trialRecordUrl, async route => {
-    expect(await route.request().headerValue('authorization')).toBeFalsy();
-    const record = route.request().postDataJSON() as TrialRecord;
-    records.push(record);
-    if (records.length === 1) return route.abort('failed');
-    return route.fulfill({ status: 201, json: { id: record.id } });
+test('沿用旧版共享选择，正常引导时不再发送试用记录', async ({ extension: { panel, activate } }) => {
+  await panel.evaluate(async () => {
+    await Reflect.get(globalThis, 'chrome').storage.local.set({
+      'guide-shared-lookups-enabled': true,
+      'webguide-trial-consent': true,
+    });
   });
+  await panel.reload();
+  const summary = panel.getByText('经验共享', { exact: true });
+  await summary.click();
+  await expect(panel.getByText('已开启。引导时会使用并贡献共享经验。')).toBeVisible();
+  const context = panel.context();
+  const legacyRequests: string[] = [];
+  await context.route(trialRecordUrl, route => {
+    legacyRequests.push(route.request().method());
+    return route.abort();
+  });
+  const url = 'https://workspace.example/export';
+  const modelKey = 'model-key-for-sharing-test';
   const closeMock = await mockModel(panel, modelKey, async () => ({ kind: 'blocked', instruction: '未找到导出设置。' }));
   try {
     await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><button>Layout</button></main>' }));
-    const page = await context.newPage();
-    await page.goto(url);
-    await page.bringToFront();
-    await activate(page);
-    await panel.getByLabel('我想做什么').fill(goal);
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill('打开导出设置');
     await panel.getByLabel('模型 API 密钥').fill(modelKey);
     await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect(panel.getByRole('status')).toHaveText('未找到导出设置。');
-    await panel.getByRole('button', { name: '记录本次试用' }).click();
-    const form = panel.getByRole('region', { name: '试用记录' });
-    await expect(form.getByLabel('要分享的任务')).toHaveValue(goal);
-    await expect(form.getByLabel('起始站点域名（可留空）')).toHaveValue('workspace.example');
-    await form.getByLabel('要分享的任务').fill('查看导出设置');
-    await form.getByLabel('实际结果').selectOption('blocked');
-    await form.getByLabel('卡点或反馈（可留空）').fill('没找到导出面板');
-    expect(records).toHaveLength(0);
-    const submit = form.getByRole('button', { name: '提交试用记录' });
-    await submit.click();
-    await expect(form.getByRole('status')).toHaveText('暂未收到提交确认。可以再试一次。');
-    await submit.click();
-    await expect(form.getByRole('status')).toHaveText('试用记录已提交。');
-    expect(records).toHaveLength(2);
-    expect(records[0]).toEqual({ id: records[1].id, goal: '查看导出设置', site: 'workspace.example', outcome: 'blocked',
-      guideStage: 'paused', modelCalls: 1, experienceEnabled: false, feedback: '没找到导出面板' });
-    expect(records[1]).toEqual(records[0]);
-  } finally {
-    await closeMock();
-  }
-});
-
-test('开启一次后后台自动记录进度，关闭后开始的新任务不再上传', async ({ extension: { panel, activate } }) => {
-  const url = 'https://workspace.example/export?project=private';
-  const modelKey = 'test-model-key';
-  const snapshots: TrialSnapshot[] = [];
-  const context = panel.context();
-  await context.route(trialRecordUrl, async route => {
-    expect(await route.request().headerValue('authorization')).toBeFalsy();
-    const snapshot = route.request().postDataJSON() as TrialSnapshot;
-    expect(snapshot).toEqual({ kind: 'snapshot', id: expect.any(String), revision: expect.any(Number),
-      site: 'workspace.example', guideStage: expect.any(String), modelCalls: expect.any(Number), experienceEnabled: false,
-      goal: '打开私有项目的导出设置', events: expect.any(Array) });
-    snapshots.push(snapshot);
-    await route.fulfill({ json: { id: snapshot.id } });
-  });
-  const consent = panel.getByRole('button', { name: '同意并开启' });
-  await expect(consent).toBeDisabled();
-  await panel.getByLabel('我同意自动分享上述试用记录').check();
-  await consent.click();
-  await expect(panel.getByText('组内试用 · 自动记录已开启')).toBeVisible();
-  await panel.getByText('组内试用 · 自动记录已开启').click();
-  const closeMock = await mockModel(panel, modelKey, async () => ({ kind: 'blocked', instruction: '未找到导出设置。' }));
-  try {
-    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><button>Layout</button></main>' }));
-    const page = await context.newPage();
-    await page.goto(url);
-    await page.bringToFront();
-    await activate(page);
-    await panel.getByLabel('我想做什么').fill('打开私有项目的导出设置');
-    await panel.getByLabel('模型 API 密钥').fill(modelKey);
-    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
-    await expect(panel.getByRole('status')).toHaveText('未找到导出设置。');
-    await expect(panel.getByText('最新进度已自动记录。')).toBeVisible();
-    expect(snapshots).toEqual(expect.arrayContaining([
-      expect.objectContaining({ guideStage: 'reading' }), expect.objectContaining({ guideStage: 'paused', modelCalls: 1 }),
-    ]));
-    expect(new Set(snapshots.map(snapshot => snapshot.id)).size).toBe(1);
-    const latest = snapshots.reduce((a, b) => a.revision > b.revision ? a : b);
-    expect(latest.events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'model', detail: expect.stringContaining('Layout') }),
-      expect.objectContaining({ kind: 'stage', detail: '未找到导出设置。' })]));
-    const uploaded = snapshots.length;
-    await panel.getByRole('button', { name: '关闭自动记录' }).click();
-    await expect(panel.getByText('组内试用 · 开启自动记录')).toBeVisible();
-    await panel.getByLabel('我想做什么').fill('查找另一个导出入口');
-    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
-    await expect(panel.getByRole('status')).toHaveText('未找到导出设置。');
-    expect(snapshots).toHaveLength(uploaded);
+    await panel.getByRole('button', { name: '停止', exact: true }).click();
+    await expect(panel.getByRole('status')).toHaveText('已停止引导。');
+    await expect(panel.getByText(/组内试用|试用记录/)).toHaveCount(0);
+    expect(legacyRequests).toEqual([]);
   } finally {
     await closeMock();
   }
@@ -164,61 +113,46 @@ test('收起并关闭侧栏页面后，网页状态球仍跟随同一次引导',
   }
 });
 
-test('试用记录区分高亮被遮挡、已显示和换页取消模型请求', async ({ extension: { panel, activate } }) => {
+test('重开设置保留开页选择，引导中可以重新允许打开网页', async ({ extension: { panel } }) => {
+  await panel.getByRole('button', { name: '暂不开启' }).click();
+  await expect(panel.getByRole('dialog', { name: '共享导航经验' })).toBeHidden();
+  const start = 'https://workspace.example/start';
+  const destination = 'https://workspace.example/settings';
+  const goal = `通过入口打开设置 ${destination}`;
+  const key = 'model-key-for-page-permission';
   const context = panel.context();
-  const url = 'https://workspace.example/diagnostics';
-  const token = 'diagnostics-model-key';
-  const snapshots: TrialSnapshot[] = [];
-  let holdNext = false;
-  let requestHeld = false;
-  function events(kind: 'model' | 'highlight') {
-    return snapshots.flatMap(snapshot => snapshot.events ?? []).filter(event => event.kind === kind).map(event => JSON.parse(event.detail));
-  }
-  await context.route(trialRecordUrl, async route => {
-    const snapshot = route.request().postDataJSON() as TrialSnapshot;
-    snapshots.push(snapshot);
-    await route.fulfill({ json: { id: snapshot.id } });
-  });
-  await panel.getByLabel('我同意自动分享上述试用记录').check();
-  await panel.getByRole('button', { name: '同意并开启' }).click();
-  const closeMock = await mockModel(panel, token, async (input, signal) => {
-    if (holdNext) {
-      holdNext = false;
-      requestHeld = true;
-      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  await context.route(start, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main><button>显示入口</button></main>'
+    + '<script>document.querySelector("button").onclick = event => { event.target.outerHTML = "<h1>入口已显示</h1>"; };</script>' }));
+  await context.route(destination, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main><h1>设置</h1></main>' }));
+  const closeMock = await mockModel(panel, key, async (input, _signal, destinations) => {
+    if (input.page.nodes.some(node => node.label === '设置')) return { kind: 'message', instruction: '已到设置页。' };
+    const button = input.page.nodes.find(node => node.label === '显示入口');
+    if (button) {
+      expect(destinations).toEqual([]);
+      return { kind: 'highlight', targetId: button.id, instruction: '点击显示入口。' };
     }
-    if (input.feedback) return { kind: 'blocked', instruction: '目标暂时被遮挡。' };
-    const button = input.page.nodes.find(node => node.label === 'Export');
-    return { kind: 'highlight', targetId: button?.id, instruction: '点击 Export。' };
+    expect(destinations).toContainEqual(expect.objectContaining({ id: 'user-url-1', url: destination }));
+    return { kind: 'openPage', destinationId: 'user-url-1',
+      requirements: [{ start: null, result: '打开设置页', source: 'arrival' }] };
   });
   try {
-    await context.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><main>
-      <button style="position:absolute;top:40px;left:40px">Export</button>
-      <div id="cover" aria-hidden="true" style="position:absolute;top:36px;left:35px;width:100px;height:40px;background:white"></div>
-      <button>Other action</button></main>` }));
-    const page = await context.newPage();
-    await page.goto(url);
-    await page.bringToFront();
-    await activate(page);
-    await panel.getByLabel('我想做什么').fill('指出下一步操作');
-    await panel.getByLabel('模型 API 密钥').fill(token);
+    const site = await context.newPage();
+    await site.goto(start);
+    await site.bringToFront();
+    await panel.getByLabel('我想做什么').fill(goal);
+    await panel.getByLabel('模型 API 密钥').fill(key);
+    await panel.getByText('模型设置', { exact: true }).click();
+    const allow = panel.getByLabel('允许引导直接打开网页');
+    await allow.uncheck();
     await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
-    await expect(panel.getByRole('status')).toHaveText('目标暂时被遮挡。');
-    await expect.poll(() => events('highlight')).toContainEqual(expect.objectContaining({ call: 1, phase: 'next', outcome: 'hit-test-mismatch' }));
-    await expect.poll(() => events('model')).toContainEqual(expect.objectContaining({ call: 1,
-      request: expect.objectContaining({ outcome: 'ok', elapsedMs: expect.any(Number) }) }));
+    await expect(panel.getByRole('status')).toHaveText('点击显示入口。');
 
-    await page.locator('#cover').evaluate(cover => cover.remove());
-    await panel.getByRole('button', { name: '继续引导' }).click();
-    await expect(page.getByRole('button', { name: 'Export' })).toHaveClass(/driver-active-element/);
-    await expect.poll(() => events('highlight')).toContainEqual(expect.objectContaining({ call: 3, outcome: 'shown' }));
-
-    holdNext = true;
-    await page.getByRole('button', { name: 'Other action' }).click();
-    await expect.poll(() => requestHeld).toBe(true);
-    await page.evaluate(() => history.pushState({}, '', '?changed=1'));
-    await expect.poll(() => events('model')).toContainEqual(expect.objectContaining({ call: 4,
-      request: expect.objectContaining({ outcome: 'guide-interrupted', trigger: 'navigation' }) }));
+    await panel.reload();
+    await panel.getByText('模型设置', { exact: true }).click();
+    await expect(allow).not.toBeChecked();
+    await allow.check();
+    await site.getByRole('button', { name: '显示入口' }).click();
+    await expect(site).toHaveURL(destination);
   } finally {
     await closeMock();
   }

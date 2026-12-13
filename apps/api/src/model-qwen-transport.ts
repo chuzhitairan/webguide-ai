@@ -1,3 +1,4 @@
+import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 
 interface DashScopeReply {
@@ -20,7 +21,7 @@ export const qwenTransport: ModelTransport = {
         // DashScope uses an HTTP header to enable streaming. This request uses the default single JSON response.
         parameters: {
           result_format: 'message',
-          max_tokens: 4_096,
+          max_tokens: modelOutputTokens,
           ...(supportsThinkingToggle ? { enable_thinking: false } : {}),
           ...(search ? { enable_search: true, search_options: { enable_source: true } }
             : supportsJson ? { response_format: { type: 'json_object' } } : {}),

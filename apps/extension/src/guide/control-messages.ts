@@ -1,4 +1,3 @@
-import type { TrialSummary } from '../../../api/src/trial-record.js';
 import type { GuideStatus } from './session.js';
 import type { ModelSettings } from './model-providers.js';
 
@@ -25,18 +24,27 @@ export type GuideViewState = {
   status: GuideStatus;
   active: boolean;
   compact: boolean;
+  allowOpenPage: boolean;
   pausedByUser?: boolean;
   returnTabId?: number;
-  trial?: TrialSummary & { id: string };
-  trialNotice: string;
 };
+
+export const initialGuideView: GuideViewState = {
+  goal: '', status: initialStatus, active: false, compact: false, allowOpenPage: true,
+};
+
+export type DockPageUpdate = { type: typeof dockMessage } & (
+  | { kind: 'show'; url: string }
+  | { kind: 'fold' | 'task-status'; taskPaused: boolean }
+  | { kind: 'size'; height: number; grip?: DockGrip }
+  | { kind: 'hide' | 'close' }
+);
 
 export type GuideControl =
   | { kind: 'start'; goal: string; settings: ModelSettings; key: string; allowOpenPage: boolean; resume: boolean }
   | { kind: 'reply'; text: string }
   | { kind: 'confirm'; index: number }
   | { kind: 'allow-open'; allowed: boolean }
-  | { kind: 'consent'; enabled: boolean }
   | { kind: 'dock-size'; height: number; grip?: DockGrip }
   | { kind: 'fold-ball'; goalDraft?: string }
   | { kind: 'state' | 'stop' | 'pause' | 'resume' | 'return-to-task' | 'minimize' | 'expand' | 'close-dock' };

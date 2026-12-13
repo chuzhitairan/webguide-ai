@@ -26,6 +26,7 @@ const nativeRoles: Record<string, string> = {
   h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', main: 'main',
   nav: 'navigation', option: 'option', output: 'status', progress: 'progressbar', summary: 'button', textarea: 'textbox',
 };
+const nativeCheckedRoles = new Set(['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio', 'option']);
 
 const inputRoles: Record<string, string> = {
   button: 'button', checkbox: 'checkbox', image: 'button', number: 'spinbutton', radio: 'radio', range: 'slider',
@@ -198,9 +199,10 @@ export function describeElement(element: Element, document: Document, includeTex
   const selected = ariaState(control.getAttribute('aria-selected'))
     ?? (current && current !== 'false' ? true : undefined)
     ?? (element.localName === 'option' ? (element as HTMLOptionElement).selected : undefined);
-  const checked = ariaState(control.getAttribute('aria-checked'))
-    ?? (control.localName === 'input' && (role === 'checkbox' || role === 'radio')
-      ? (control as HTMLInputElement).checked : undefined);
+  const input = control.localName === 'input' ? control as HTMLInputElement : undefined;
+  // 角色说明控件的用途。原生复选框即使显示成开关，真实状态仍来自 checked 属性。
+  const checked = nativeCheckedRoles.has(role) && (input?.type === 'checkbox' || input?.type === 'radio')
+    ? input.checked : ariaState(control.getAttribute('aria-checked'));
 
   return {
     element, control, isRegion,

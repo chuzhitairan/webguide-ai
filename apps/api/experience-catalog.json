@@ -25,6 +25,18 @@
       "source": "docs/design/导航Harness-真实站点验证-2026-11-23.md#网络恢复后的复测"
     },
     {
+      "id": "openstreetmap.layer-labels",
+      "revision": 1,
+      "hostname": "www.openstreetmap.org",
+      "additionalHostnames": ["openstreetmap.org"],
+      "status": "candidate",
+      "goal": "在 OpenStreetMap 切换到 CyclOSM 图层。",
+      "when": "地图图层列表因界面语言不同而显示本地化名称。",
+      "advice": "简体中文界面将 CyclOSM 显示为「自行车地图」，将另一图层 Cycle Map 显示为「骑行运动地图」。按当前界面的名称在图层列表中核对实际单选控件。",
+      "check": "关闭图层面板前核对「自行车地图」或 CyclOSM 单选项已选中。需要收起面板时，继续核对图层面板已关闭。切换图层时不要移动地图。",
+      "source": "https://github.com/openstreetmap/openstreetmap-website/blob/master/config/locales/zh-CN.yml"
+    },
+    {
       "id": "google.country-association",
       "revision": 3,
       "hostname": "policies.google.com",

@@ -1,6 +1,6 @@
 {
   "name": "webguide-ai",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -15,11 +15,12 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.tests.json && npm run typecheck -w @webguide/extension",
     "lint": "eslint .",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build:api && npm run build:extension && node scripts/check-build.mjs",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build:api && npm run package:extension",
     "dev:api": "npm run build:api && node --env-file-if-exists=apps/api/.env apps/api/dist/server.js",
     "dev:extension": "npm run dev -w @webguide/extension",
     "build:api": "npm run build -w @webguide/api",
     "build:extension": "npm run build -w @webguide/extension",
+    "package:extension": "npm run zip -w @webguide/extension && node scripts/check-build.mjs --zip",
     "test:e2e": "npm run build:extension && playwright test"
   },
   "devDependencies": {

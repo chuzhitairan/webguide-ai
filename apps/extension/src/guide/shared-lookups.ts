@@ -1,10 +1,10 @@
 import { browser } from 'wxt/browser';
-import { isExperienceSite, parseSharedExperience, parseSharedExperienceCatalog, sharedLookupLimit, sharedLookupUrl,
+import { isExperienceSite, isSharedInteraction, isSharedNavigation, parseSharedExperience, parseSharedExperienceCatalog, sharedInteractionCapability, sharedLookupLimit, sharedLookupUrl,
   sharedLookupVersion } from '../../../api/src/shared-lookup.js';
 import type { SharedExperience, SharedExperienceInput } from '../../../api/src/shared-lookup.js';
+import { sharedExperienceEnabled } from './sharing-preferences.js';
 
-export const sharedLookupEnabledKey = 'guide-shared-lookups-enabled';
-const cacheKey = 'guide-shared-experience-cache-v2';
+const cacheKey = 'guide-shared-experience-cache-with-routes';
 const outboxKey = 'guide-shared-lookups-outbox';
 const cacheLifetimeMs = 86_400_000;
 const requestTimeMs = 2_000;
@@ -14,10 +14,6 @@ const refreshing = new Map<string, Promise<SharedExperience[] | undefined>>();
 let cacheWrites = Promise.resolve();
 let updates = Promise.resolve();
 let sending = Promise.resolve();
-
-async function enabled() {
-  return (await browser.storage.local.get(sharedLookupEnabledKey))[sharedLookupEnabledKey] !== false;
-}
 
 async function readCache(): Promise<Record<string, Cache>> {
   return (await browser.storage.local.get(cacheKey))[cacheKey] as Record<string, Cache> | undefined ?? {};
@@ -38,7 +34,8 @@ function refresh(site: string): Promise<SharedExperience[] | undefined> {
   const pending = refreshing.get(site);
   if (pending) return pending;
   const request = (async () => {
-    const query = new URLSearchParams({ site, version: String(sharedLookupVersion) });
+    const query = new URLSearchParams({ site, version: String(sharedLookupVersion), include: sharedInteractionCapability,
+      navigation: '1', redirects: '1', completion: '1' });
     const reply = await fetch(sharedLookupUrl + '?' + query, {
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(requestTimeMs),
     });
@@ -52,7 +49,7 @@ function refresh(site: string): Promise<SharedExperience[] | undefined> {
 }
 
 export function prepareSharedLookups(site: string) {
-  return enabled().then(canShare => {
+  return sharedExperienceEnabled().then(canShare => {
     if (!canShare || !isExperienceSite(site)) return;
     void flush();
     return refresh(site);
@@ -60,7 +57,7 @@ export function prepareSharedLookups(site: string) {
 }
 
 export async function sharedExperienceFor(site: string, prefetched?: ReturnType<typeof prepareSharedLookups>) {
-  if (!isExperienceSite(site) || !await enabled()) return [];
+  if (!isExperienceSite(site) || !await sharedExperienceEnabled()) return [];
   const stored = (await readCache())[site];
   const valid = (entries: SharedExperience[]) => entries.filter(entry => entry.expiresAt > Date.now());
   const cached = stored && Date.now() - stored.checkedAt < cacheLifetimeMs ? valid(stored.entries) : [];
@@ -84,14 +81,15 @@ function updateOutbox(change: (entries: SharedExperienceInput[]) => SharedExperi
 function flush() {
   // 发送失败时保留队列，下次引导自动重试。
   sending = sending.then(async () => {
-    for (;;) {
-      await updates;
-      const [entry] = await readOutbox();
-      if (!entry || !await enabled()) return;
+    await updates;
+    for (const entry of await readOutbox()) {
+      if (!await sharedExperienceEnabled()) return;
       const response = await fetch(sharedLookupUrl, {
         method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entry), signal: AbortSignal.timeout(requestTimeMs),
       });
+      // 服务尚未升级时会从旧接口返回 400。保留已在本机校验的新路线，其他类型仍可提交。
+      if (response.status === 400 && (isSharedInteraction(entry) || isSharedNavigation(entry))) continue;
       if (!response.ok && response.status !== 400) return;
       const sent = JSON.stringify(entry);
       await updateOutbox(entries => entries.filter(item => JSON.stringify(item) !== sent));
@@ -102,7 +100,7 @@ function flush() {
 
 export async function contributeSharedExperience(candidate: SharedExperienceInput) {
   const entry = parseSharedExperience(candidate);
-  if (!entry || !await enabled()) return;
+  if (!entry || !await sharedExperienceEnabled()) return;
   const contents = JSON.stringify(entry);
   await updateOutbox(entries => [...entries.filter(item => JSON.stringify(item) !== contents), entry].slice(-sharedLookupLimit));
   await flush();

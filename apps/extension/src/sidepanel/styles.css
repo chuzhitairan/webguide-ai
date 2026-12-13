@@ -36,13 +36,14 @@ button.quiet:enabled:hover { background: var(--wg-blue-pale); }
 button:disabled { opacity: .5; cursor: default; }
 :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--wg-focus); outline-offset: 2px; }
 .actions { flex-wrap: wrap; }
-.settings, .trial-record { border-top: 1px solid var(--wg-line); padding-top: 8px; }
+.settings, .sharing-settings { border-top: 1px solid var(--wg-line); padding-top: 8px; }
 summary { cursor: pointer; color: var(--wg-muted); font-weight: 600; }
 summary:hover, details[open] > summary { color: var(--wg-blue-deep); }
 details label { margin-top: 7px; }
 label.checkbox { display: flex; align-items: flex-start; }
 label.checkbox input { accent-color: var(--wg-blue); flex: none; margin: 3px 3px 0 0; }
 label.checkbox .setting-note { display: block; color: var(--wg-muted); font-weight: 400; }
+.search-note { margin: 0 0 8px 21px; color: var(--wg-muted); font-size: .88rem; }
 .guide-state { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 8px 10px;
   background: var(--wg-blue-pale); border: 1px solid var(--wg-line); border-radius: 9px; font-weight: 600; overflow-wrap: anywhere; }
 .guide-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--wg-blue); flex: none; margin-top: 7px; }
@@ -52,16 +53,12 @@ label.checkbox .setting-note { display: block; color: var(--wg-muted); font-weig
 .guide-state:is([data-kind="paused"], [data-kind="asking"], [data-kind="confirm"])::before { background: var(--wg-attention); }
 .guide-state[data-kind="complete"] { background: var(--wg-success-bg); border-color: var(--wg-success-line); }
 .guide-state[data-kind="complete"]::before { background: var(--wg-success); }
-.trial-record { margin-top: 12px; }
-.trial-record h2 { font-size: 1.08rem; margin: 0 0 8px; }
-.trial-record form p { margin: 0; color: var(--wg-muted); }
-.trial-record code { overflow-wrap: anywhere; }
-.trial-feedback { margin-top: 5px; }
-:is(.trial-consent, .quick-guide) { box-sizing: border-box; width: min(32rem, calc(100% - 24px)); color: var(--wg-ink); background: var(--wg-surface);
+.sharing-settings { margin-top: 12px; }
+:is(.sharing-dialog, .quick-guide) { box-sizing: border-box; width: min(32rem, calc(100% - 24px)); color: var(--wg-ink); background: var(--wg-surface);
   border: 1px solid var(--wg-line); border-radius: 13px; padding: 16px; box-shadow: 0 10px 40px var(--wg-shadow); }
-:is(.trial-consent, .quick-guide)::backdrop { background: #15213973; }
-:is(.trial-consent, .quick-guide) h2 { margin: 0; font-size: 1.15rem; }
-:is(.trial-consent, .quick-guide) .actions { margin-top: 12px; }
+:is(.sharing-dialog, .quick-guide)::backdrop { background: #15213973; }
+:is(.sharing-dialog, .quick-guide) h2 { margin: 0; font-size: 1.15rem; }
+:is(.sharing-dialog, .quick-guide) .actions { margin-top: 12px; }
 .quick-guide ol { margin: 12px 0 0; padding-inline-start: 1.55rem; }
 .quick-guide li + li { margin-top: 8px; }
 .quick-guide li::marker { color: var(--wg-blue); font-weight: 700; }
@@ -82,7 +79,7 @@ label.checkbox .setting-note { display: block; color: var(--wg-muted); font-weig
 .dock-window-menu .dock-close { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; color: var(--wg-danger); }
 .dock-window-menu .dock-close:hover { background: var(--wg-danger-bg); }
 .dock-panel .guide-state { margin: 7px 0; }
-.dock-panel .trial-record { margin-top: 8px; padding-top: 6px; }
+.dock-panel .sharing-settings { margin-top: 8px; padding-top: 6px; }
 .dock-panel .current-goal { font-size: 1rem; line-height: 1.45; margin: 0 0 5px; overflow-wrap: anywhere; }
 .dock-panel .task-actions { margin-top: 6px; }
 

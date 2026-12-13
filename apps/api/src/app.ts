@@ -6,9 +6,9 @@ import { experienceForSite } from './experience.js';
 import { isGuideRequest } from './guide-protocol.js';
 import { ModelRequestError, validateDecision } from './guide.js';
 import type { GuideService, ModelFailure } from './guide.js';
-import type { TrialStore } from './trial-store.js';
+import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
 import type { SharedLookupStore } from './shared-lookup-store.js';
-import { registerSharedExperienceRoutes, registerTrialRecordRoute } from './trial-routes.js';
+import { registerExperienceRoutes } from './experience-routes.js';
 
 const guidePath = '/api/v1/guide';
 // 比扩展的 15 秒多留一点时间。收到浏览器断开通知时会立即中止上游。
@@ -35,12 +35,11 @@ function hasToken(authorization: string | undefined, token: string): boolean {
 
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
-  trials?: TrialStore, sharedLookups?: SharedLookupStore): FastifyInstance {
+  evidence?: ExperienceEvidenceStore, sharedLookups?: SharedLookupStore): FastifyInstance {
   const app = Fastify();
   app.get('/health', async () => ({ status: 'ok' }));
 
-  if (sharedLookups) registerSharedExperienceRoutes(app, sharedLookups);
-  if (trials) registerTrialRecordRoute(app, trials);
+  registerExperienceRoutes(app, sharedLookups, evidence);
 
   app.options(guidePath, (request, reply) => {
     if (!service || !allowOrigin(request, reply, service)) {

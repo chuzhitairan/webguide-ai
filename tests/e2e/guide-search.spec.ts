@@ -44,6 +44,7 @@ test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对�
   const goal = '联网打开 MDN 的 :has() 参考文档';
   let searches = 0;
   let separateSearchRequests = 0;
+  let formatChecks = 0;
   const closeMock = await mockModel(panel, token, async (input, _signal, destinations) => {
     if (input.page.site === 'workspace.example') {
       const found = destinations.find(entry => entry.url === destination);
@@ -52,6 +53,7 @@ test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对�
       return { kind: 'openPage', destinationId: found.id,
         requirements: [{ quote: goal, result: '打开 MDN 参考文档', source: 'arrival' }] };
     }
+    expect(destinations).toEqual([]);
     const checks = input.page.nodes.filter(node => node.role !== 'main').map(({ id, label }) => ({ id, field: 'label', equals: label }));
     return { kind: 'keep', proofs: [{ index: 0, checks }] };
   }, undefined, false, endpoint);
@@ -68,16 +70,25 @@ test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对�
       expect(await route.request().headerValue('authorization')).toBe('Bearer ' + token);
       await route.fulfill({ json: { choices: [{ message: { content: '已找到官方 MDN 参考文档。',
         server_tool_calls: [{ calls: [{ type: 'deepseek_web_search', status: 'completed',
-          sources: [{ title: 'MDN', url: destination, snippet: 'The CSS :has() selector reference.' }] }] }],
+          sources: [{ title: 'MDN', url: destination + '.md', snippet: 'The CSS :has() selector reference.' },
+            { title: 'MDN example', url: destination + '.md#examples' }] }] }],
       } }] } });
     });
     await context.route('https://api.deepseek.com/v1/tools/search', async route => {
       separateSearchRequests++;
       await route.abort();
     });
-    await context.route(destination, route => route.fulfill({ contentType: 'text/html', body:
-      '<main style="display:contents"><header><h1>:has() CSS pseudo-class</h1></header>'
-      + '<p>Reference for the functional pseudo-class.</p><button>See examples</button></main>' }));
+    await context.route(destination, async route => {
+      if (route.request().method() === 'HEAD') {
+        formatChecks++;
+        expect(await route.request().headerValue('authorization')).toBeNull();
+        expect(await route.request().headerValue('cookie')).toBeNull();
+        return route.fulfill({ contentType: 'text/html' });
+      }
+      return route.fulfill({ contentType: 'text/html', body:
+        '<main style="display:contents"><header><h1>:has() CSS pseudo-class</h1></header>'
+        + '<p>Reference for the functional pseudo-class.</p><button>See examples</button></main>' });
+    });
     const site = await context.newPage();
     await site.goto(initial);
     await site.bringToFront();
@@ -89,6 +100,7 @@ test('DeepSeek 仅在首条模型请求可联网，来源用于开页并核对�
     await expect(site).toHaveURL(destination);
     await expect(panel.getByRole('status')).toHaveText('已完成。打开 MDN 参考文档。');
     expect(searches).toBe(1);
+    expect(formatChecks).toBe(1);
     expect(separateSearchRequests).toBe(0);
     expect(context.pages()).toEqual([panel, site]);
   } finally {

@@ -2,11 +2,25 @@ import { expect, test } from 'vitest';
 import { appliesScopedEntrance, entranceIntent, headingSizesAt, isDirectHeadingSizeGoal, recordHeadingSize,
   recordScopedEntrance, scopedEntrancesAt } from '../experience-map.js';
 import type { ExperienceMap, ScopedEntrance } from '../experience-map.js';
+import { rankInteractionRoutes } from '../interaction-experience.js';
+import type { InteractionStep } from '../interaction-experience.js';
 
 const empty: ExperienceMap = { version: 2, steps: [] };
 const step = { site: 'reader.example', caption: 'Font size', option: 'Large', direction: 'increased', beforePx: 36 } as const;
 const day = 86_400_000;
 const now = 200 * day;
+
+test('共用入口的路线按完整标签和少见短词排序，同分保留目录顺序', () => {
+  const base: InteractionStep = { control: { role: 'radio', label: 'CyclOSM' }, field: 'checked', before: false, after: true };
+  const route = (label: string) => ({ steps: [base, { ...base, control: { role: 'checkbox', label } }] });
+  const notes = route('Map Notes');
+  const data = route('Map Data');
+  const gps = route('Public GPS Traces');
+  const routes = [notes, data, gps];
+  expect(rankInteractionRoutes(routes, '切换到 CyclOSM 并打开 Map Data')).toEqual([data, notes, gps]);
+  expect(rankInteractionRoutes(routes, '切换到 CyclOSM 再显示 ＧＰＳ 轨迹')).toEqual([gps, notes, data]);
+  expect(rankInteractionRoutes(routes, '切换自行车底图')).toEqual(routes);
+});
 
 test('同一操作合并重复验证，分开保留不同结果和字号起点', () => {
   let map = recordHeadingSize(empty, step, now);

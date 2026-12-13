@@ -22,6 +22,22 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	@arrivalHint {
+		path /api/v1/experience/arrival-hint
+		method GET
+	}
+	handle @arrivalHint {
+		reverse_proxy webguide-trials:43130
+	}
+
+	@experienceEvidence {
+		path /api/v1/experience/evidence
+		method POST
+	}
+	handle @experienceEvidence {
+		reverse_proxy webguide-trials:43130
+	}
+
 	handle /healthz {
 		respond "ok" 200
 	}

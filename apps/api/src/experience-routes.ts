@@ -1,0 +1,111 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { arrivalHintPath, isExperienceKey } from './arrival-hint.js';
+import { experienceEvidencePath, parseExperienceEvidence } from './experience-evidence.js';
+import {
+  isExperienceSite, isLegacyPythonLookup, isSharedInteraction, isSharedNavigation, legacySharedLookupSite, parseSharedExperience, sharedInteractionCapability, sharedLookupLegacyVersion,
+  sharedLookupPath, sharedLookupVersion,
+} from './shared-lookup.js';
+import type { SharedLookupStore } from './shared-lookup-store.js';
+import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
+import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
+
+// 各写入接口分别计数，每到下一分钟重新开始。
+function limitWritesPerMinute(limit: number, message: string) {
+  let minute = -1;
+  let writes = 0;
+  return async (_request: FastifyRequest, reply: FastifyReply) => {
+    const currentMinute = Math.floor(Date.now() / 60_000);
+    if (minute !== currentMinute) {
+      minute = currentMinute;
+      writes = 0;
+    }
+    writes += 1;
+    if (writes > limit) return reply.code(429).send({ error: message });
+  };
+}
+
+export function registerExperienceRoutes(app: FastifyInstance, catalog?: SharedLookupStore, evidence?: ExperienceEvidenceStore) {
+  if (catalog) registerCatalogRoutes(app, catalog, evidence);
+  if (evidence) {
+    app.addHook('onClose', async () => evidence.close());
+    registerEvidenceRoutes(app, evidence);
+    registerLegacyTrialRoute(app, evidence);
+  }
+}
+
+function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore, evidence?: ExperienceEvidenceStore) {
+  app.addHook('onClose', async () => store.close());
+  app.get(sharedLookupPath, async (request, reply) => {
+    const { site, version, include, navigation, redirects, completion } = request.query as {
+      site?: string; version?: string; include?: string; navigation?: string; redirects?: string; completion?: string;
+    };
+    const legacy = version === String(sharedLookupLegacyVersion) && site === legacySharedLookupSite;
+    if (!isExperienceSite(site) || (!legacy && version !== String(sharedLookupVersion))) {
+      return reply.code(400).send({ error: '站点或经验目录版本不受支持。' });
+    }
+
+    const entries = store.list(site);
+    if (legacy) return { version: sharedLookupLegacyVersion, site, entries: entries.filter(isLegacyPythonLookup) };
+    // 较早的扩展不认识新类型，继续提供它原来支持的目录内容。
+    const other = entries.filter(entry => !isSharedInteraction(entry) && !isSharedNavigation(entry));
+    const routes = entries.filter(entry => isSharedInteraction(entry) && include === sharedInteractionCapability
+      || isSharedNavigation(entry) && navigation === '1' && (redirects === '1' || entry.navigation.every(hop => !hop.linkKey)))
+      .map(entry => isSharedNavigation(entry) && completion !== '1' && entry.completion ? { ...entry, completion: undefined } : entry);
+    if (!routes.length || !evidence) return { version: sharedLookupVersion, site, entries: [...other, ...routes] };
+    const observations = evidence.experienceOutcomes(site);
+    const score = (id: string) => {
+      const { matched, mismatch } = observations.get(id) ?? { matched: 0, mismatch: 0 };
+      const count = matched + mismatch;
+      // 两次明确观察后才调整顺序。各加一次成功和失配，给少量样本留出余地。
+      return count < 2 ? 0.5 : (matched + 1) / (count + 2);
+    };
+    return { version: sharedLookupVersion, site, entries: [...other, ...routes.sort((a, b) => score(b.id) - score(a.id))] };
+  });
+
+  app.post(sharedLookupPath, {
+    bodyLimit: 8_192,
+    onRequest: limitWritesPerMinute(120, '经验提交过多。'),
+  }, async (request, reply) => {
+    const experience = parseSharedExperience(request.body);
+    if (!experience) return reply.code(400).send({ error: '经验格式不正确。' });
+    return { id: store.save(experience) };
+  });
+}
+
+function registerEvidenceRoutes(app: FastifyInstance, store: ExperienceEvidenceStore) {
+  app.get(arrivalHintPath, async (request, reply) => {
+    const { site, key } = request.query as { site?: unknown; key?: unknown };
+    if (!isExperienceSite(site) || !isExperienceKey(key)) return reply.code(400).send({ error: '经验查找条件不正确。' });
+    return { hint: store.arrivalHint(site, key) ?? null };
+  });
+  app.post(experienceEvidencePath, {
+    bodyLimit: 1024,
+    onRequest: limitWritesPerMinute(120, '经验核验结果提交过多。'),
+  }, async (request, reply) => {
+    const evidence = parseExperienceEvidence(request.body);
+    if (!evidence) return reply.code(400).send({ error: '经验核验结果格式不正确。' });
+    store.saveEvidence(evidence);
+    return reply.code(204).send();
+  });
+}
+
+// 已发布的旧扩展仍可上传原格式的记录。开发版只走上面的核验接口。
+function registerLegacyTrialRoute(app: FastifyInstance, store: ExperienceEvidenceStore) {
+  app.post(trialRecordPath, {
+    bodyLimit: trialTraceLimits.bytes,
+    onRequest: limitWritesPerMinute(600, '试用记录请求过多。'),
+  }, async (request, reply) => {
+    // 自动进度与用户补填的反馈可以共用编号，在数据库中分别保存。
+    const snapshot = parseTrialSnapshot(request.body);
+    if (snapshot) {
+      store.saveLegacyTrialProgress(snapshot);
+      return { id: snapshot.id };
+    }
+
+    const record = parseTrialRecord(request.body);
+    if (!record) return reply.code(400).send({ error: '试用记录格式不正确。' });
+    const saved = store.saveLegacyTrialRecord(record);
+    if (saved === 'conflict') return reply.code(409).send({ error: '试用记录编号已被使用。' });
+    return reply.code(saved === 'created' ? 201 : 200).send({ id: record.id });
+  });
+}

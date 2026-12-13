@@ -9,6 +9,8 @@ import { controlLabel, insidePageScope, isEnabledTarget, isVisibleTarget, pagePa
 import { definitionsOf, describeElement, describesTerm, entryRoles, objectRoles, regionRoles, semanticRole, standaloneText,
   tableHeaders } from './page-semantics.js';
 import type { Candidate } from './page-semantics.js';
+import { linkedPanel, panelExpanded } from './panel-disclosure.js';
+import type { LinkedPanel, PanelForControl } from './panel-disclosure.js';
 
 const pageLimit = 40;
 const readLimit = 20;
@@ -20,6 +22,10 @@ const subjectRoles = new Set(['treeitem', 'row', 'option', 'listitem', 'gridcell
 const subjectPanels = new Set(['region', 'complementary', 'group', 'tabpanel', 'form', 'dialog', 'article']);
 const lookupPanels = new Set(['region', 'tabpanel', 'table']);
 const lookupPanelSelector = '[role~="region"], [role~="tabpanel"], section[aria-label], section[aria-labelledby], table';
+const primaryHeadingSelector = 'h1, [role~="heading"][aria-level="1"]';
+const contentScope = 'main, article, [role~="main"], [role~="article"]';
+const paragraphScope = contentScope + ', aside, nav, header, footer, form, dialog, [role~="complementary"], [role~="navigation"], '
+  + '[role~="banner"], [role~="contentinfo"], [role~="form"], [role~="dialog"], [role~="alertdialog"]';
 
 interface Context {
   region?: number;
@@ -32,7 +38,11 @@ interface Binding extends Context {
   control: Element;
   role: string;
   label: string;
+  panel?: LinkedPanel;
 }
+
+type RetainedBindings = { bindings: Binding[]; nextId: number };
+export type ObservedTarget = { element: Element; control: Element; evidence: Evidence; panel?: Element };
 
 export type RecentChoice = {
   element: Element;
@@ -114,11 +124,16 @@ type RecalledEntrance = EntranceContext & { read: ReadResult; target: Evidence }
 
 // 实例归属一轮。首读与补看使用同一组编号，失效的编号不能指向后来复用的节点。
 export function createObservation(document: Document, focus?: Element, fontSizes?: ReturnType<typeof createFontSizeMeasurements>,
-  recentChoice?: RecentChoice): {
+  recentChoice?: RecentChoice, retained?: RetainedBindings,
+  sitePanels?: { forControl?: PanelForControl; byId: (id: number) => Element | undefined }): {
   page(): Observation & { contextKey: string };
   read(query: ReadQuery): ReadResult;
-  resolve(id: number): { element: Element; control: Element; evidence: Evidence } | undefined;
-  namedControls(label: string, roles: ReadonlySet<string>): { element: Element; id: number }[];
+  resolve(id: number): ObservedTarget | undefined;
+  readCurrentControl(element: Element): ObservedTarget | undefined;
+  retain(ids: number[]): RetainedBindings;
+  clicked(path: EventTarget[]): ObservedTarget | undefined;
+  matchingControls(label: string, roles: ReadonlySet<string>): { matches: { element: Element; id: number }[]; truncated: boolean };
+  namedControls(label: string, roles: ReadonlySet<string>, requireComplete?: boolean): { element: Element; id: number }[];
   optionGroup(element: Element): Pick<HeadingSizeExperience, 'caption' | 'option'> | undefined;
   primaryHeading(): Evidence | undefined;
   recallOption(entries: HeadingSizeExperience[]): { choice?: ReadResult; contradicted: Set<HeadingSizeExperience> };
@@ -129,9 +144,25 @@ export function createObservation(document: Document, focus?: Element, fontSizes
   scopedLookup(target: Evidence, suggestion: LookupSuggestion): ScopedLookup | undefined;
   recallLookups(entries: ScopedLookup[]): { read: ReadResult; entry: ScopedLookup } | undefined;
 } {
-  const bindings = new Map<number, Binding>();
-  const ids = new WeakMap<Element, number>();
-  let nextId = 1;
+  const bindings = new Map(retained?.bindings.map(binding => [binding.id, binding]));
+  const ids = new WeakMap(retained?.bindings.map(binding => [binding.element, binding.id]));
+  let nextId = retained?.nextId ?? 1;
+
+  function retain(references: number[]) {
+    const kept = new Map<number, Binding>();
+    for (const id of references) keep(id);
+    // 原控件消失时也不能把它的号码交给新控件。
+    return { bindings: [...kept.values()], nextId };
+
+    function keep(id: number | undefined) {
+      if (id === undefined || kept.has(id)) return;
+      const binding = bindings.get(id);
+      if (!binding?.element.isConnected) return;
+      kept.set(id, binding);
+      keep(binding.region);
+      keep(binding.object);
+    }
+  }
 
   function forget(id: number, element: Element) {
     bindings.delete(id);
@@ -157,24 +188,38 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     return context;
   }
 
-  function evidence(candidate: Candidate, id: number, { region, object }: Context): Evidence {
+  function disclosure(candidate: Candidate) {
+    const { details: { role, expanded, checked, selected }, control } = candidate;
+    if ((role === 'button' || role === 'link') && expanded === undefined && checked === undefined && selected === undefined) {
+      return linkedPanel(control, sitePanels?.forControl);
+    }
+  }
+
+  function samePanel(first?: LinkedPanel, second?: LinkedPanel) {
+    return first?.element === second?.element && first?.label === second?.label;
+  }
+
+  function evidence(candidate: Candidate, id: number, { region, object }: Context, panel?: LinkedPanel): Evidence {
     const fontSize = fontSizes?.evidence(candidate.element, candidate.details);
     return { id, ...candidate.details, ...(region === undefined ? {} : { region }),
-      ...(object === undefined ? {} : { object }), ...(fontSize ? { fontSize } : {}) };
+      ...(object === undefined ? {} : { object }), ...(fontSize ? { fontSize } : {}),
+      ...(panel ? { panel: panel.label, expanded: panelExpanded(panel, document) } : {}) };
   }
 
   function remember(candidate: Candidate, { region, object } = contextFor(candidate.element)): Evidence {
     const { element, control, details: { role, label } } = candidate;
+    const panel = disclosure(candidate);
     const priorId = ids.get(element);
     const prior = priorId === undefined ? undefined : bindings.get(priorId);
-    if (prior?.control === control && prior.role === role && prior.label === label && prior.region === region && prior.object === object) {
-      return evidence(candidate, prior.id, { region, object });
+    if (prior?.control === control && prior.role === role && prior.label === label && samePanel(prior.panel, panel)
+      && (candidate.details.stateOnly || prior.region === region && prior.object === object)) {
+      return evidence(candidate, prior.id, { region, object }, panel);
     }
     if (prior) forget(prior.id, element);
     const id = nextId++;
-    bindings.set(id, { id, element, control, role, label, region, object });
+    bindings.set(id, { id, element, control, role, label, region, object, panel });
     ids.set(element, id);
-    return evidence(candidate, id, { region, object });
+    return evidence(candidate, id, { region, object }, panel);
   }
 
   function readHiddenChoice(element: Element): Candidate | undefined {
@@ -193,14 +238,23 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     const previous = bindings.get(id);
     if (!previous) return;
     const { element } = previous;
-    const candidate = describeElement(element, document, previous.role === 'text') ?? readHiddenChoice(element);
+    const candidate = describeElement(element, document, previous.role === 'text') ?? readHiddenChoice(element)
+      ?? readHiddenDisclosure(previous);
     const { region, object } = candidate ? contextFor(element) : {};
+    const panel = candidate && disclosure(candidate);
     if (!candidate || previous.control !== candidate.control || previous.role !== candidate.details.role || previous.label !== candidate.details.label
-      || previous.region !== region || previous.object !== object) {
+      || !samePanel(previous.panel, panel) || (!candidate.details.stateOnly && (previous.region !== region || previous.object !== object))) {
       forget(id, element);
       return;
     }
-    return { element, control: candidate.control, evidence: evidence(candidate, id, { region, object }) };
+    return { element, control: candidate.control, evidence: evidence(candidate, id, { region, object }, panel), panel: panel?.element };
+  }
+
+  function readHiddenDisclosure({ element, control, role, label, panel }: Binding): Candidate | undefined {
+    // 关闭面板后，按钮也可能一起隐藏。只保留原控件，关联和实际状态仍由 resolve 重新读取。
+    if (!panel || control !== element || !element.isConnected || element.ownerDocument !== document
+      || semanticRole(control) !== role || controlLabel(control, { includeHiddenLabel: true }) !== label) return;
+    return { element, control, isRegion: false, details: { role, label, viewport: false, available: false, stateOnly: true } };
   }
 
   function nearbyScopes(target: Evidence): Evidence[] {
@@ -291,19 +345,24 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     }
   }
 
-  function namedControls(label: string, roles: ReadonlySet<string>, requireComplete = false) {
-    if (!label) return [];
+  function matchingControls(label: string, roles: ReadonlySet<string>) {
+    if (!label) return { matches: [], truncated: false };
     const name = label.toLowerCase();
     const matches: { element: Element; id: number }[] = [];
     let scanned = 0;
     for (const element of descendants(document.body ?? document)) {
-      if (scanned++ >= scanLimit) return requireComplete ? [] : matches;
+      if (scanned++ >= scanLimit) return { matches, truncated: true };
       // 和观察器用同一套控件名称，保留滚动区域外已经渲染的可用控件。
       const candidate = describeElement(element, document);
       if (candidate?.details.available && roles.has(candidate.details.role)
         && candidate.details.label.toLowerCase() === name) matches.push({ element, id: remember(candidate).id });
     }
-    return matches;
+    return { matches, truncated: false };
+  }
+
+  function namedControls(label: string, roles: ReadonlySet<string>, requireComplete = false) {
+    const { matches, truncated } = matchingControls(label, roles);
+    return requireComplete && truncated ? [] : matches;
   }
 
   function entranceIdentity(target: Evidence, goal: string): string | undefined {
@@ -378,6 +437,28 @@ export function createObservation(document: Document, focus?: Element, fontSizes
     }
   }
 
+  function headedContent(target: ObservedTarget): Evidence[] {
+    const { element, evidence } = target;
+    // 有名称的页头可以指向主标题。先确认确实有一个可见且同名的一级标题。
+    const heading = evidence.role === 'banner' ? element.querySelector(primaryHeadingSelector) : element;
+    const scope = heading?.closest(contentScope);
+    if (!heading?.matches(primaryHeadingSelector) || !scope || evidence.object !== undefined) return [];
+    const title = describeElement(heading, document);
+    if (title?.details.role !== 'heading' || !title.details.viewport || title.details.label !== evidence.label
+      || scope.querySelectorAll(primaryHeadingSelector).length !== 1) return [];
+
+    const paragraphs: Candidate[] = [];
+    for (const paragraph of Array.from(scope.querySelectorAll('p')).slice(0, 24)) {
+      // 跳过菜单、表单、页脚和另一个主题的正文。只补看这个标题后面能看见的段落。
+      if (paragraph.closest(paragraphScope) !== scope || !(heading.compareDocumentPosition(paragraph) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      const text = describeElement(paragraph, document, true);
+      if (text?.details.role !== 'text' || !text.details.viewport || !text.details.label || text.details.label === title.details.label) continue;
+      paragraphs.push(text);
+      if (paragraphs.length === 2) break;
+    }
+    return paragraphs.length ? [remember(title), ...paragraphs.map(paragraph => remember(paragraph))] : [];
+  }
+
   function collect(root: Element | Document, limit: number, includeOffscreen: boolean, keyword = '', trackContext = false) {
     const matches: Candidate[] = [];
     const context: Candidate[] = [];
@@ -441,6 +522,22 @@ export function createObservation(document: Document, focus?: Element, fontSizes
 
   const observation = {
     resolve,
+    retain,
+    readCurrentControl(element: Element) {
+      // 只用于复查刚操作的原节点。无需沿用可能已经受布局影响的观察编号。
+      if (!element.isConnected) return;
+      const candidate = describeElement(element, document);
+      if (candidate) return resolve(remember(candidate).id);
+    },
+    clicked(path: EventTarget[]) {
+      for (const element of path) {
+        if (!(element instanceof Element)) continue;
+        const alias = element instanceof HTMLLabelElement ? element.control : undefined;
+        const id = ids.get(element) ?? (alias ? ids.get(alias) : undefined);
+        const target = id === undefined ? undefined : resolve(id);
+        if (target && pointRoles.has(target.evidence.role)) return target;
+      }
+    },
     namedSubject,
     subjectEntrance,
     scopedLookup(target, suggestion) {
@@ -556,13 +653,18 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       return { contradicted, choice: { query: { type: 'inspect', id: caption.id },
         nodes: [caption, remember(match.option)], status: 'ok', truncated: false } };
     },
+    matchingControls,
     namedControls,
     page() {
       const { heading, nodes, context, truncated } = collect(document.body ?? document, pageLimit, false, '', true);
-      const focused = focusId === undefined ? undefined : resolve(focusId)?.evidence;
+      const focused = focusId === undefined ? undefined : resolve(focusId);
       // 把上一步高亮的控件放到首读前面。仍使用本轮编号，并保持原有观察上限。
       const first = new Map<number, Evidence>();
-      if (focused?.viewport) first.set(focused.id, focused);
+      if (focused?.evidence.viewport) first.set(focused.evidence.id, focused.evidence);
+      if (focused?.evidence.expanded && focused.panel) {
+        // 用户刚打开的面板优先读几项。加载晚一点的选项也会在后续观察进入这组候选。
+        for (const node of collect(focused.panel, 10, false).nodes) first.set(node.id, node);
+      }
       if (recentChoice && !isVisibleTarget(recentChoice.element, document, { asControlLabel: recentChoice.element !== recentChoice.control })) {
         const hidden = readHiddenChoice(recentChoice.element);
         if (hidden) {
@@ -591,6 +693,10 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       if (query.type === 'inspect') {
         const target = resolve(query.id);
         if (!target) return unavailable;
+        if (query.property === 'content') {
+          const nodes = headedContent(target);
+          return { query, nodes, truncated: false, status: nodes.length ? 'ok' : 'empty' };
+        }
         if (query.property === 'scope') {
           const { element, evidence: node } = target;
           const empty: ReadResult = { query, nodes: [], truncated: false, status: 'empty' };
@@ -627,16 +733,18 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       }
       const regionId = query.type === 'region' ? query.id : query.region;
       const region = regionId === undefined ? undefined : resolve(regionId);
+      const panel = regionId === undefined ? undefined : region?.panel ?? sitePanels?.byId(regionId);
       const keyword = query.type === 'search' ? compact(query.query, 120).toLowerCase() : '';
       if (region && keyword && region.evidence.expanded === false) {
         const nodes = foldedMatches(keyword, region.control);
         if (nodes.length) return { query, nodes, status: 'ok', truncated: false, expandFirst: nodes.map(node => node.id) };
       }
-      if (regionId !== undefined && (!region
-        || (!regionRoles.has(region.evidence.role) && !verticalScrollRange(region.element)))) return unavailable;
+      const root = panel && isVisibleTarget(panel, document) ? panel
+        : region && (regionRoles.has(region.evidence.role) || verticalScrollRange(region.element)) ? region.element : undefined;
+      if (regionId !== undefined && !root) return unavailable;
 
       if (query.type === 'search' && !keyword) return { query, nodes: [], truncated: false, status: 'empty' };
-      const { nodes, truncated } = collect(region?.element ?? document.body ?? document, readLimit,
+      const { nodes, truncated } = collect(root ?? document.body ?? document, readLimit,
         query.type === 'search' || query.includeOffscreen === true, keyword);
       if (query.type === 'search') {
         // 屏外控件的所属区域可能没出现在首读。把范围和候选一起返回，供模型引用核对。
@@ -652,7 +760,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
         }
         nodes.push(...scopes);
         if (!nodes.some(node => node.available && pointRoles.has(node.role))) {
-          const openers = foldedMatches(keyword, region?.element);
+          const openers = foldedMatches(keyword, root);
           if (openers.length) return { query, nodes: [...nodes, ...openers], truncated, status: 'ok',
             expandFirst: openers.map(node => node.id) };
         }

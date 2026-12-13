@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { dockClose, dockFallback, dockMessage, dockRestore } from '../src/guide/control-messages.js';
-import type { DockGrip } from '../src/guide/control-messages.js';
+import type { DockGrip, DockPageUpdate } from '../src/guide/control-messages.js';
 import { compactGuideTag, dockGuideTag } from '../src/guide/page-messages.js';
 import { clamp, defaultDockPosition, dockGutter, dockPositionKey, placeDock, readDockPosition, watchDockLayout } from '../src/page/dock-layout.js';
 import type { DockPosition } from '../src/page/dock-layout.js';
@@ -160,7 +160,7 @@ export default defineUnlistedScript(() => {
   open.addEventListener('click', event => {
     if (event.isTrusted) void browser.runtime.sendMessage({ type: dockFallback }).catch(() => {});
   });
-  browser.runtime.onMessage.addListener((message, sender, respond) => {
+  browser.runtime.onMessage.addListener((message: DockPageUpdate | undefined, sender, respond) => {
     if (sender.id !== browser.runtime.id || message?.type !== dockMessage) return;
     void ready.then(() => {
       if (message.kind === 'fold' || message.kind === 'task-status') {

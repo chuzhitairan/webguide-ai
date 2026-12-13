@@ -230,6 +230,46 @@ test('文字提示之后滚动面板，即使没有区域编号也会重新观�
   }
 });
 
+test('高亮控件重绘期间不询问模型，稍等后根据新控件指路', async ({ extension: { panel, activate } }) => {
+  const url = 'https://workspace.example/redrawing';
+  const key = 'webguide-test-key-for-redraw';
+  const calls: string[][] = [];
+  const closeMock = await mockModel(panel, key, async input => {
+    calls.push(input.page.nodes.map(node => node.label));
+    const target = input.page.nodes.find(node => node.label === 'Layer options' || node.label === 'Export options');
+    return target ? { kind: 'highlight', targetId: target.id, instruction: target.label, needsNewEvidence: true }
+      : { kind: 'blocked', instruction: '属性栏未就绪。' };
+  });
+  try {
+    const context = panel.context();
+    await context.route(url, route => route.fulfill({ contentType: 'text/html',
+      body: '<main id="inspector"><button>Layer options</button></main>' }));
+    const site = await context.newPage();
+    await site.goto(url);
+    await site.bringToFront();
+    await activate(site);
+    await panel.getByLabel('我想做什么').fill('导出选中的图层');
+    await panel.getByLabel('模型 API 密钥').fill(key);
+    await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+    await expect(site.getByRole('button', { name: 'Layer options' })).toHaveClass(/driver-active-element/);
+    await site.evaluate(() => {
+      const inspector = document.querySelector('#inspector')!;
+      const removed = new MutationObserver(() => {
+        if (document.querySelector('.webguide-popover')) return;
+        removed.disconnect();
+        // 模拟旧控件撤下后，右栏仍需一小段时间才能填充。
+        setTimeout(() => { inspector.innerHTML = '<button>Export options</button>'; }, 100);
+      });
+      removed.observe(document.body, { childList: true, subtree: true });
+      inspector.textContent = 'Loading…';
+    });
+    await expect(site.getByRole('button', { name: 'Export options' })).toHaveClass(/driver-active-element/);
+    expect(calls).toEqual([expect.arrayContaining(['Layer options']), expect.arrayContaining(['Export options'])]);
+  } finally {
+    await closeMock();
+  }
+});
+
 test('属性栏按钮没变时，选中对象变化也会使在途回复失效', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/design';
   const token = 'webguide-test-token-000000';

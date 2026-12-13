@@ -1,9 +1,9 @@
-import type { Evidence, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
-import type { PageDecision, PageProof } from './session.js';
+import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '../../../api/src/guide-protocol.js';
 import type { CompactState } from './control-messages.js';
-import type { HighlightDiagnostic, HighlightOutcome } from './diagnostics.js';
-import type { RecalledHeadingSize, SizeDirection } from './learned-experience.js';
+import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';
 import type { ScopedEntrance, ScopedLookup } from './experience-map.js';
+import type { InteractionExperience, NavigationClick, NavigationRecallStep } from './interaction-experience.js';
+import type { NavigationCompletion, SharedInteraction } from '../../../api/src/shared-lookup.js';
 
 export const guidePort = 'webguide-guide';
 export const compactGuideTag = 'webguide-compact';
@@ -12,33 +12,62 @@ export function isGuideUi(element: Element) {
   return element.localName === compactGuideTag || element.localName === dockGuideTag;
 }
 
+export type InteractionFinish = { address: string; titleKey: string; step: InteractionStep; completion: NavigationCompletion };
+export type PageDecision = { kind: 'highlight'; targetId: number; instruction: string; scopeIds?: number[]; reveal?: true; routeId?: number };
+export type PageProof = { source: 'page' | 'disclosure'; checks: EvidenceCheck[] }
+  | { source: 'arrival'; checks: EvidenceCheck[]; editor?: true }
+  | { source: 'point'; checks: EvidenceCheck[]; targetId: number };
+
+// 普通复查只检查证据。带 finish 的命令会收尾，并可从已核验的结果中学习。
+export type PageVerificationRequest = {
+  proofs: PageProof[];
+  reveal?: true;
+  finish?: {
+    text: string;
+    learnHeadingSize?: SizeDirection;
+    learnEntrance?: true;
+    learnLookup?: LookupSuggestion;
+    learnInteraction?: true | 'completion';
+  };
+};
+
+export type PageVerification = boolean | {
+  experience?: HeadingSizeExperience; source?: HeadingSizeSample; entrance?: ScopedEntrance; lookup?: ScopedLookup;
+  interaction?: InteractionExperience;
+  replayCompleted?: true;
+};
+
 // 后台通过浏览器端口发命令，页面脚本在当前文档读取控件和绘制指引。
 export type PageCommand =
-  | { kind: 'snapshot'; newRound: boolean; goal?: string }
+  | { kind: 'snapshot'; newRound: boolean; goal?: string; retained?: number[]; allowBaseline?: false; learnInteractions?: true }
   | { kind: 'read'; queries: ReadQuery[] }
   | { kind: 'recall'; entries: RecalledHeadingSize[]; show?: true }
   | { kind: 'recall-entrances'; entries: ScopedEntrance[]; lookups?: ScopedLookup[]; allowRepeat?: true }
+  | { kind: 'recall-interaction'; entries?: InteractionExperience[]; shared?: SharedInteraction[]; finish?: InteractionFinish }
+  | { kind: 'recall-navigation'; step: NavigationRecallStep }
   | { kind: 'apply'; decision: PageDecision }
-  | { kind: 'verify'; proofs: PageProof[]; finish?: string; reveal?: true; learnHeadingSize?: SizeDirection; learnEntrance?: true;
-    learnLookup?: LookupSuggestion }
+  | ({ kind: 'verify' } & PageVerificationRequest)
   | { kind: 'check-open-context'; targetId?: number }
   | { kind: 'track-scroll'; id?: number }
   | { kind: 'compact'; state?: CompactState }
   | { kind: 'clear'; invalidate?: boolean };
 
-export type PageSignal = 'action' | 'guided-action' | 'boundary' | 'hidden' | 'visible' | 'changed' | 'scroll' | 'lost'
+export type PageSignal = 'action' | 'guided-action' | 'route' | 'boundary' | 'hidden' | 'visible' | 'changed' | 'scroll' | 'lost'
   | 'alive' | 'pause-guide' | 'resume-guide' | 'stop-guide';
 
 export type PageRequest = { id: number; command: PageCommand };
-export type PageResponse = { id: number; value: unknown; highlight?: HighlightOutcome } | { event: PageSignal; click?: RecentClick };
+export type PageResponse = { id: number; value: unknown }
+  | { event: PageSignal; click?: RecentClick; navigation?: NavigationClick };
 export type ExperienceRecall = { reads: ReadResult[]; possible: RecalledHeadingSize[]; shown?: { instruction: string; target: Evidence } };
-export type EntranceRecall = { reads: ReadResult[]; completed?: { text: string; targetId: number }; refresh?: true;
+export type InteractionRecall = {
+  reads?: ReadResult[];
+  shown?: { instruction: string; target: Evidence };
+  sharedRoutes?: { routeId: number; sharedId: string }[];
+  replayCompleted?: true;
+  finished?: string;
+  replayMismatch?: true;
+  awaitingControl?: true;
+};
+export type NavigationRecall = NonNullable<InteractionRecall['shown']> | 'missing' | 'mismatch' | false;
+export type EntranceRecall = { reads: ReadResult[]; completed?: string; refresh?: true;
   sharedLookup?: { id: string; candidates: number[] } };
-
-export function highlightTarget(command: PageCommand): Omit<HighlightDiagnostic, 'outcome'> | undefined {
-  if (command.kind === 'apply') return { targetId: command.decision.targetId, phase: 'next' };
-  if (command.kind === 'verify' && command.finish) {
-    const point = command.proofs.find(proof => proof.source === 'point');
-    if (point) return { targetId: point.targetId, phase: 'finish' };
-  }
-}

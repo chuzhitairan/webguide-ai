@@ -1,15 +1,16 @@
 import { browser } from 'wxt/browser';
 import type { RecentClick } from '../../../api/src/guide-protocol.js';
-import { guidePort, highlightTarget } from './page-messages.js';
+import { guidePort } from './page-messages.js';
 import type { PageCommand, PageResponse, PageSignal } from './page-messages.js';
 import type { GuidePage, GuideStatus } from './session.js';
+import type { NavigationClick } from './interaction-experience.js';
 import type { CompactState } from './control-messages.js';
-import type { HighlightDiagnostic, HighlightOutcome, Interruption } from './diagnostics.js';
+import type { Interruption } from './diagnostics.js';
 
 type PagePort = ReturnType<typeof browser.tabs.connect>;
 type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>;
 type GuideControls = { stop(): void; pause(): void; resume(): void; refresh(tabId: number): void;
-  away(returnTabId?: number): void; call(): number; highlight(event: HighlightDiagnostic, site: string, call: number): void };
+  away(returnTabId?: number): void };
 
 export type Binding = { tabId: number };
 
@@ -23,31 +24,28 @@ export async function readActiveBinding(windowId: number): Promise<(Binding & { 
   return { tabId: tab.id, site: URL.parse(tab.url)?.hostname ?? '' };
 }
 
-function connectPage(port: PagePort, site: string, controls: GuideControls,
-  onSignal: (event: PageSignal, click?: RecentClick) => void, disconnected: () => void) {
+function connectPage(port: PagePort,
+  onSignal: (event: PageSignal, click?: RecentClick, navigation?: NavigationClick) => void, disconnected: () => void) {
   let lastId = 0;
-  const pending = new Map<number, (value: unknown, outcome?: HighlightOutcome) => void>();
+  const pending = new Map<number, (value: unknown) => void>();
   port.onMessage.addListener((response: PageResponse) => {
     if ('event' in response) {
-      onSignal(response.event, response.click);
+      onSignal(response.event, response.click, response.navigation);
       return;
     }
     const finish = pending.get(response.id);
     pending.delete(response.id);
-    finish?.(response.value, response.highlight);
+    finish?.(response.value);
   });
   port.onDisconnect.addListener(() => {
-    for (const finish of pending.values()) finish(null, 'page-disconnected');
+    for (const finish of pending.values()) finish(null);
     pending.clear();
     disconnected();
   });
   function send<Result>(command: PageCommand): Promise<Result> {
     return new Promise((resolve, reject) => {
       const id = ++lastId;
-      const target = highlightTarget(command);
-      const call = controls.call();
-      pending.set(id, (value, outcome) => {
-        if (target) controls.highlight({ ...target, outcome: outcome ?? 'page-error' }, site, call);
+      pending.set(id, value => {
         if (value === null) reject(new Error('页面已变化，正在重新连接。'));
         else resolve(value as Result);
       });
@@ -55,19 +53,20 @@ function connectPage(port: PagePort, site: string, controls: GuideControls,
         port.postMessage({ id, command });
       } catch (error) {
         pending.delete(id);
-        if (target) controls.highlight({ ...target, outcome: 'page-disconnected' }, site, call);
         reject(error);
       }
     });
   }
   const page: GuidePage = {
-    snapshot: (newRound, goal) => send({ kind: 'snapshot', newRound, goal }),
+    snapshot: (newRound, goal, retained, allowBaseline, learnInteractions) =>
+      send({ kind: 'snapshot', newRound, goal, retained, allowBaseline, learnInteractions }),
     read: queries => send({ kind: 'read', queries }),
     recall: (entries, show) => send({ kind: 'recall', entries, show }),
     recallEntrances: (entries, lookups, allowRepeat) => send({ kind: 'recall-entrances', entries, lookups, allowRepeat }),
+    recallInteraction: (entries, shared, finish) => send({ kind: 'recall-interaction', entries, shared, finish }),
+    recallNavigation: step => send({ kind: 'recall-navigation', step }),
     apply: decision => send({ kind: 'apply', decision }),
-    verify: (proofs, finish, reveal, learnHeadingSize, learnEntrance, learnLookup) =>
-      send({ kind: 'verify', proofs, finish, reveal, learnHeadingSize, learnEntrance, learnLookup }),
+    verify: request => send({ kind: 'verify', ...request }),
     trackScroll: id => { void send({ kind: 'track-scroll', id }).catch(() => {}); },
     clear: invalidate => { void send({ kind: 'clear', invalidate }).catch(() => {}); },
   };
@@ -88,6 +87,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let firstSignal = 0;
+  let navigatingTab: number | undefined;
+  let committed: { tabId: number; documentId: string; url: string; viaLink: boolean; serverRedirect: boolean } | undefined;
 
   function cancelRefresh() {
     clearTimeout(refresh);
@@ -95,19 +96,22 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     firstSignal = 0;
   }
 
-  function queueRefresh(wait: number) {
+  function queueRefresh(wait: number, reason: 'user' | 'lost' = 'user') {
     clearTimeout(refresh);
     const scheduled = setTimeout(async () => {
       const tab = await browser.tabs.get(binding.tabId).catch(() => undefined);
       // 等待期间可能已换页、切换标签或收到更新的操作，旧检查不能再推进引导。
       if (refresh !== scheduled) return;
-      if (tab?.active && tab.windowId === windowId && tab.pendingUrl && tab.pendingUrl !== tab.url) {
+      if (tab?.active && tab.windowId === windowId && (navigatingTab === binding.tabId
+        || tab.pendingUrl && tab.pendingUrl !== tab.url)) {
         // 浏览器已经开始换页。等新文档接手，若跳转取消，再回到原文档重新观察。
-        queueRefresh(200);
+        queueRefresh(200, reason);
         return;
       }
       cancelRefresh();
-      if (tab?.active && tab.windowId === windowId) void session.refresh('user');
+      // 提交新文档后等端口交接，别在旧文档重读。重定向期间 pendingUrl 可能暂时为空。
+      if (committed?.tabId === binding.tabId && committed.documentId !== lastStyled) return;
+      if (tab?.active && tab.windowId === windowId) void session.refresh(reason);
     }, wait);
     refresh = scheduled;
   }
@@ -122,7 +126,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     old?.disconnect();
   }
 
-  function onSignal(event: PageSignal, click?: RecentClick) {
+  function onSignal(event: PageSignal, click?: RecentClick, navigation?: NavigationClick) {
     if (event === 'alive') return;
     if (event === 'stop-guide') { controls.stop(); return; }
     if (event === 'pause-guide') { cancelRefresh(); controls.pause(); return; }
@@ -133,13 +137,22 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       cancelRefresh();
       return;
     }
-    if (event === 'action' || event === 'guided-action' || event === 'boundary' || event === 'visible' || event === 'scroll') {
-      if (event !== 'scroll') session.invalidate(event === 'guided-action', click,
-        event === 'boundary' ? 'navigation' : event === 'visible' ? 'new-round' : 'page-action');
+    if (event === 'action' || event === 'guided-action' || event === 'route' || event === 'boundary' || event === 'visible' || event === 'scroll') {
+      if (event !== 'scroll') {
+        const trigger = event === 'route' ? 'page-route'
+          : event === 'boundary' ? 'navigation' : event === 'visible' ? 'new-round' : 'page-action';
+        session.invalidate(event === 'guided-action', click, trigger, navigation);
+      }
       firstSignal ||= Date.now();
       queueRefresh(Math.min(200, Math.max(0, 650 - (Date.now() - firstSignal))));
     } else if (!opening && refresh === undefined) {
-      void session.refresh(event === 'lost' ? 'lost' : 'soft');
+      if (event === 'lost') {
+        // 旧位置立即失效。等页面变化和用户操作合流，再读新的位置。
+        session.invalidate(false, undefined, 'target-lost');
+        queueRefresh(240, 'lost');
+      } else {
+        void session.refresh('soft');
+      }
     }
   }
 
@@ -166,7 +179,7 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
         report({ kind: 'paused', text: '暂时读不到当前网页。切到可访问的网页后继续引导。' });
         return;
       }
-      const { origin, hostname } = new URL(tab.url);
+      const { origin } = new URL(tab.url);
       if (tab.pendingUrl && tab.pendingUrl !== tab.url) return;
       // 控件可能已经可用，浏览器的 document_idle 仍在等网站的脚本。
       const [injected] = await browser.scripting.executeScript({ target: { tabId }, files: ['guide-page.js'], injectImmediately: true });
@@ -185,8 +198,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       }
       const port = browser.tabs.connect(tabId, { name: guidePort, documentId: nextDocument });
       connection = port;
-      const { page, checkOpenContext } = connectPage(port, hostname, controls, (event, click) => {
-        if (connection === port) onSignal(event, click);
+      const { page, checkOpenContext } = connectPage(port, (event, click, navigation) => {
+        if (connection === port) onSignal(event, click, navigation);
       }, () => {
         if (connection === port) {
           disconnectPage('connection-lost');
@@ -228,7 +241,10 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           }
           return true;
         },
-      });
+      }, { id: nextDocument, tabId, address: tab.url!, viaLink: committed?.tabId === tabId
+        && committed.documentId === nextDocument && committed.url === tab.url && committed.viaLink,
+        serverRedirect: committed?.tabId === tabId && committed.documentId === nextDocument
+          && committed.url === tab.url && committed.serverRedirect });
     } catch {
       if (generation === attempt) report({ kind: 'paused', text: '当前网页暂时无法连接，可以选择继续引导。' });
     }
@@ -284,9 +300,33 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     void followRelatedTab(tabId);
   }
 
+  function onBeforeNavigate(details: { tabId: number; frameId: number }) {
+    if (details.tabId === binding.tabId && details.frameId === 0) navigatingTab = details.tabId;
+  }
+
+  function onCommitted(details: Parameters<Parameters<typeof browser.webNavigation.onCommitted.addListener>[0]>[0]) {
+    if (details.tabId !== binding.tabId || details.frameId !== 0) return;
+    navigatingTab = undefined;
+    // 和真实点击配对。服务端转址单独交给会话核对，手输地址、刷新和历史记录不参与。
+    const viaLink = details.transitionType === 'link';
+    const qualifiers = details.transitionQualifiers;
+    committed = details.documentId ? { tabId: details.tabId, documentId: details.documentId, url: details.url,
+      viaLink: viaLink && qualifiers.length === 0,
+      serverRedirect: viaLink && qualifiers.length === 1 && qualifiers[0] === 'server_redirect' } : undefined;
+  }
+
+  function onNavigationError(details: { tabId: number; frameId: number }) {
+    if (details.tabId !== navigatingTab || details.frameId !== 0) return;
+    navigatingTab = undefined;
+    if (connection) queueRefresh(200);
+  }
+
   browser.tabs.onUpdated.addListener(onUpdated);
   browser.tabs.onActivated.addListener(onActivated);
   browser.tabs.onRemoved.addListener(onRemoved);
+  browser.webNavigation.onBeforeNavigate.addListener(onBeforeNavigate);
+  browser.webNavigation.onCommitted.addListener(onCommitted);
+  browser.webNavigation.onErrorOccurred.addListener(onNavigationError);
   browser.webNavigation.onCreatedNavigationTarget.addListener(onCreatedNavigationTarget);
   void attach();
   return {
@@ -301,6 +341,9 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       browser.tabs.onUpdated.removeListener(onUpdated);
       browser.tabs.onActivated.removeListener(onActivated);
       browser.tabs.onRemoved.removeListener(onRemoved);
+      browser.webNavigation.onBeforeNavigate.removeListener(onBeforeNavigate);
+      browser.webNavigation.onCommitted.removeListener(onCommitted);
+      browser.webNavigation.onErrorOccurred.removeListener(onNavigationError);
       browser.webNavigation.onCreatedNavigationTarget.removeListener(onCreatedNavigationTarget);
     },
   };

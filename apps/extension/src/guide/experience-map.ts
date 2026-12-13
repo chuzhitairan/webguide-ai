@@ -1,6 +1,7 @@
 import type { ExperienceHint } from '../../../api/src/experience-catalog.js';
 import { isLookupQuery } from '../../../api/src/guide-protocol.js';
 import type { LookupSuggestion } from '../../../api/src/guide-protocol.js';
+import type { InteractionRecord } from './interaction-experience.js';
 
 export type SizeDirection = 'increased' | 'decreased';
 export type HeadingSizeExperience = { site: string; caption: string; option: string; direction: SizeDirection; beforePx: number };
@@ -20,7 +21,8 @@ type LookupRecord = ScopedLookup & { verifiedAt: number };
 type StartingSize = { beforePx: number; verifiedAt: number; observations: number; reviewedAt?: number };
 type SizeOutcome = { direction: SizeDirection; starts: StartingSize[] };
 type SizeStep = { site: string; start: { caption: string }; action: { option: string }; outcomes: SizeOutcome[] };
-export type ExperienceMap = { version: 2; steps: SizeStep[]; entrances?: EntranceRecord[]; lookups?: LookupRecord[] };
+export type ExperienceMap = { version: 2; steps: SizeStep[]; entrances?: EntranceRecord[]; lookups?: LookupRecord[];
+  interactions?: InteractionRecord[] };
 
 const day = 86_400_000;
 const siteLimit = 30;
@@ -117,8 +119,8 @@ function goalWithoutSubject(goal: string, subject: string): string {
   return scopedLabel(goal, subject).replaceAll('{object}', ' ').replace(/https?:\/\/\S+|\S+@\S+/gi, ' ');
 }
 
-function entranceWords(text: string): string[] {
-  const words = [...wordSegments.segment(text.replace(/入口|按钮|链接/g, ' ').toLowerCase())];
+export function experienceWords(text: string): string[] {
+  const words = [...wordSegments.segment(text.normalize('NFKC').replace(/入口|按钮|链接/g, ' ').toLowerCase())];
   return [...new Set(words.map(({ segment }) => segment).filter(word =>
     /^[\p{L}\p{N}]{2,24}$/u.test(word) && /\p{L}/u.test(word) && !genericEntranceWords.has(word)))];
 }
@@ -126,8 +128,8 @@ function entranceWords(text: string): string[] {
 // 从已经核对的目标提取短词。优先找控件名称中能和目标对上的词，跨语言时回到用户用词。
 export function entranceIntent(goal: string, controlLabel: string, subject: string): string[] {
   const text = goalWithoutSubject(goal, subject);
-  const controlWords = entranceWords(controlLabel.replaceAll('{object}', ' ')).filter(word => mentionsSubject(text, word));
-  return (controlWords.length ? controlWords : entranceWords(text)).slice(0, 4).sort();
+  const controlWords = experienceWords(controlLabel.replaceAll('{object}', ' ')).filter(word => mentionsSubject(text, word));
+  return (controlWords.length ? controlWords : experienceWords(text)).slice(0, 4).sort();
 }
 
 export function appliesScopedEntrance(entry: ScopedEntrance, goal: string, subject: string): boolean {

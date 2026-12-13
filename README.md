@@ -2,17 +2,21 @@
 
 WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协作时，组员可以直接说出想做的事。AI 根据眼前的页面给出高亮和提示，用户自己操作，扩展随后核对结果。
 
-**组内试用**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.10（Chrome／Edge）](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.10/webguide-ai-v0.0.10-chrome-edge.zip) · [安装与试用说明](#试用新引导)
+**下载扩展**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.11（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用)
 
-**当前进度**　实时引导原型已能试用，支持自然语言目标、局部补看、操作后复查和故障恢复。扩展用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md) · [试用新引导](#试用新引导)
+**当前进度**　扩展支持自然语言目标、局部补看、操作后复查和故障恢复，并用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md)
 
-## 试用新引导
+<a id="试用新引导"></a>
+
+## 安装与使用
 
 ### 安装扩展
 
-1. 下载 [v0.0.10 安装包](https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.10/webguide-ai-v0.0.10-chrome-edge.zip)并解压。
+1. 下载 [v0.0.11 安装包][preview-zip]并解压到一个固定文件夹。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
-3. 打开「开发者模式」，点「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。升级时把新版解压到原目录，再点扩展管理页的「重新加载」。
+3. 打开「开发者模式」，点「加载解压缩的扩展」。找到 `manifest.json`，选中直接包含它的文件夹。
+
+更新时，先解压新版，用新版文件替换原安装文件夹中的内容。保持原安装路径，再到扩展管理页点「重新加载」，已有配置可以沿用。
 
 ### 开始第一次引导
 
@@ -28,12 +32,12 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 - 点悬浮球可以暂停、继续或查看详情。球可以拖动，松开后贴边。键盘方向键也能移动卡片或悬浮球。
 - 想退出时，打开卡片右上角「⋯」并选择「关闭 WebGuide AI」。运行中可以在状态球里点「关闭并结束引导」。网页限制嵌入时，可以按提示打开 WebGuide 的小窗口。
 
-### 经验、试用记录与联网
+### 经验与联网
 
 | 设置 | 默认状态和用途 |
 | --- | --- |
-| 导航经验 | 本机和共享经验默认开启。扩展会按站点保存和共享已核对的入口、查找词和标题字号设置。 [共享经验说明](deploy/trials/README.md#怎么用共享搜索经验) |
-| 试用记录 | 首次使用时由组员选择是否开启。引导结束后可以补填实际结果和卡点。 [试用记录说明](deploy/trials/README.md) |
+| 导航经验 | 扩展默认会在本机学习和使用已核对的入口、查找词和操作步骤。 [共享经验说明](deploy/trials/README.md#怎么用共享经验) |
+| 经验共享 | 首次打开时可选择开启，之后在「经验共享」修改。开启后可贡献和复用路线、查找线索及核验结果。 [共享经验说明](deploy/trials/README.md#怎么用共享经验) |
 | 直接开页 | 默认开启。扩展可以打开相关网页，再继续原任务。 [开页与接续实测](docs/design/导航Harness-真实站点验证-2026-11-23.md#开页接入开发版后的复测) |
 | 联网搜索 | 默认关闭。需要查找网页之外的信息时，选支持搜索的模型服务再打开此项。 [各服务的联网支持](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#常见模型-api-的联网搜索) |
 
@@ -48,7 +52,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` 会检查类型和代码规范、运行单元测试，并构建扩展和服务。用浏览器的「加载解压缩的扩展」打开 `apps/extension/.output/chrome-mv3`，就能试用刚构建的版本。
+`npm run check` 会检查类型和代码规范、运行单元测试，并构建服务和扩展安装包。用浏览器的「加载解压缩的扩展」打开 `apps/extension/.output/chrome-mv3`，就能试用刚构建的版本。只打包扩展时，运行 `npm run package:extension`。[打包与交付说明](docs/design/WebGuideAI-工程配置与开发方式-v0.1.md#生成预览安装包)
 
 第一次执行浏览器回归时，先运行 `npx playwright install chromium`，再运行 `npm run test:e2e`。测试会启动独立的 Chromium 配置。想看某一类用例，先打开测试地图。 [浏览器回归地图](tests/e2e/README.md)
 
@@ -58,7 +62,7 @@ npm run check
 
 | 我想找 | 入口 |
 | --- | --- |
-| 实现和部署 | [浏览器扩展](apps/extension/) · [模型协议与试用服务](apps/api/) · [服务器部署](deploy/trials/README.md) |
+| 实现和部署 | [浏览器扩展](apps/extension/) · [模型协议与经验服务](apps/api/) · [服务器部署](deploy/trials/README.md) |
 | 自动化测试 | [浏览器回归地图](tests/e2e/README.md) · [GitHub Actions](https://github.com/chuzhitairan/webguide-ai/actions) |
 | 产品需求、设计与实施记录 | [项目文档](docs/README.md) |
 | 实验和开源借鉴 | [经验对照](experiments/experience-comparison/) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](research/README.md) |
@@ -111,6 +115,8 @@ npm run check
 改动通过 PR 合入 `main`。查看[贡献流程](CONTRIBUTING.md)了解验证、评审和合并方式。[仓库配置记录](docs/course/week10/仓库配置与提交清单.md)记录分支保护、看板和里程碑。
 
 本地的上游学习副本放在 `research/repos/`，教师原始资料放在 `软工设计课/`，临时输出放在 `tmp/`。研究结论、来源与可复用的实验脚本随仓库维护，访谈只提交获准的匿名摘要。
+
+[preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.11/webguide-ai-v0.0.11-chrome-edge.zip
 
 ## AI 使用
 

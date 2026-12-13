@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const production = 'apps/extension/.output/chrome-mv3';
+// 默认检查刚构建的扩展，也可给一个解压后的目录来验下载包。
+const target = process.argv[2];
+const checkingZip = target === '--zip';
+const output = fileURLToPath(new URL('../apps/extension/.output/', import.meta.url));
+const production = target && !checkingZip ? resolve(target) : join(output, 'chrome-mv3');
 const manifest = JSON.parse(await readFile(join(production, 'manifest.json'), 'utf8'));
+const { version } = JSON.parse(await readFile(new URL('../apps/extension/package.json', import.meta.url), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
+assert.equal(manifest.version, version, '扩展清单和 package.json 的版本应一致');
 assert.ok(manifest.side_panel?.default_path && manifest.background?.service_worker);
 assert.deepEqual(manifest.host_permissions, ['*://*/*']);
 assert.equal(manifest.optional_host_permissions?.length ?? 0, 0);
@@ -13,8 +20,21 @@ assert.deepEqual(new Set(manifest.permissions), new Set(['sidePanel', 'activeTab
 const scripts = (await readdir(production)).filter(name => name.endsWith('.js')).sort();
 assert.deepEqual(scripts, [manifest.background.service_worker, 'guide-page.js', 'dock-page.js'].sort());
 assert.deepEqual(manifest.web_accessible_resources?.flatMap(entry => entry.resources), ['dock.html']);
-for (const path of ['guide-page.js', 'dock-page.js', 'dock.html', 'assets/page-agent-style.css', manifest.side_panel.default_path, manifest.background.service_worker]) {
-  await readFile(join(production, path));
+const pages = ['dock.html', manifest.side_panel.default_path];
+const requiredFiles = new Set([
+  ...pages, ...scripts, 'assets/page-agent-style.css',
+  ...Object.values(manifest.icons ?? {}), ...Object.values(manifest.action?.default_icon ?? {}),
+]);
+for (const page of pages) {
+  // WXT 在入口 HTML 里用根路径引用产物。确认这些脚本、样式和图标也在包内。
+  const html = await readFile(join(production, page), 'utf8');
+  const assets = [...html.matchAll(/\b(?:src|href)="\/([^"/][^"]*)"/g)];
+  assert.ok(assets.some(([, path]) => path.endsWith('.js')), `${page} 缺少入口脚本`);
+  for (const [, path] of assets) requiredFiles.add(path);
+}
+for (const path of requiredFiles) {
+  const file = await stat(join(production, path));
+  assert.ok(file.isFile() && file.size > 0, `${path} 不是可用的文件`);
 }
 
 async function checkFolder(dir) {
@@ -29,3 +49,10 @@ async function checkFolder(dir) {
 }
 await checkFolder(production);
 console.log('生产包验证通过：网页卡片、原生侧栏、后台和高亮样式齐全。');
+
+if (checkingZip) {
+  const name = `webguide-ai-v${version}-chrome-edge.zip`;
+  const archive = await stat(join(output, name));
+  assert.ok(archive.isFile() && archive.size > 0, '安装包尚未生成');
+  console.log(`Chrome 和 Edge 安装包：apps/extension/.output/${name}`);
+}
