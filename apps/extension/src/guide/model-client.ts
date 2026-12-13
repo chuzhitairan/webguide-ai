@@ -10,6 +10,8 @@ import type { Decision, GuideRequest } from '@webguide/shared/guide-protocol';
 import { GuideInterrupted } from './diagnostics.js';
 import type { RequestDiagnostic, RequestResult } from './diagnostics.js';
 import { prepareSearchSources } from './search-sources.js';
+import { chooseHosted, HostedAuthenticationError } from './hosted-client.js';
+import type { HostedProgress } from '@webguide/shared/hosted';
 
 const requestTimeoutMs = 15_000;
 
@@ -20,6 +22,7 @@ type GuideRequestOptions = {
   webSearch?: WebSearchContext;
   onDiagnostic?: (info: RequestDiagnostic) => void;
   localHints?: readonly ExperienceHint[];
+  onHostedProgress?: (stage: HostedProgress) => void;
 };
 
 export class RejectedGuideDecision extends Error {
@@ -50,8 +53,8 @@ function userDestinations(input: GuideRequest): VerifiedDestination[] {
   return [...destinations].map(([url, title], index) => ({ id: 'user-url-' + (index + 1), url, title }));
 }
 
-export async function chooseGuide(input: GuideRequest, model: ModelConfig, signal: AbortSignal,
-  { useExperience = false, allowOpenPage = false, webSearch, onDiagnostic, localHints = [] }: GuideRequestOptions = {}) {
+export async function chooseGuide(input: GuideRequest, model: ModelConfig | 'hosted', signal: AbortSignal,
+  { useExperience = false, allowOpenPage = false, webSearch, onDiagnostic, localHints = [], onHostedProgress }: GuideRequestOptions = {}) {
   const started = performance.now();
   let headersMs: number | undefined;
   function report(result: RequestResult, routeChoice?: RequestDiagnostic['routeChoice']) {
@@ -65,10 +68,10 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     throw new Error('当前页面信息的格式无法用于引导，可以重新试一次。');
   }
   let value: unknown;
-  const timeout = AbortSignal.timeout(requestTimeoutMs);
+  const timeout = AbortSignal.timeout(model === 'hosted' ? 22_000 : requestTimeoutMs);
   const requestSignal = AbortSignal.any([signal, timeout]);
   const siteExperience = useExperience ? experienceForSite(catalog as ExperienceCatalog, input.page.site) : [];
-  const maySearch = webSearch?.available === true && !input.finishOnly;
+  const maySearch = model !== 'hosted' && webSearch?.available === true && !input.finishOnly;
   // 用户明确要求联网时，先提供搜索线索，等查过一次再提供目录里的捷径。
   const wantsWebSearch = requestsWebSearch(input.goal);
   const catalogDestinations = maySearch && wantsWebSearch ? [] : destinationsForSite(siteExperience, input.page.site);
@@ -85,13 +88,17 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
     : searched;
   let webSources: VerifiedDestination[] | undefined;
   try {
-    // 页面脚本只提供观察。模型密钥和网络请求都留在扩展后台。
-    const decide = createModelGuide(model, async (url, init) => {
-      const response = await fetch(url, init);
-      headersMs = Math.round(performance.now() - started);
-      return response;
-    }, maySearch ? sources => { webSources = sources; } : undefined);
-    value = await decide(input, requestSignal, [...siteExperience, ...localHints], destinations, allowOpenPage);
+    if (model === 'hosted') {
+      value = await chooseHosted(input, requestSignal, { useExperience, allowOpenPage, onProgress: onHostedProgress });
+    } else {
+      // 页面脚本只提供观察。模型密钥和网络请求都留在扩展后台。
+      const decide = createModelGuide(model, async (url, init) => {
+        const response = await fetch(url, init);
+        headersMs = Math.round(performance.now() - started);
+        return response;
+      }, maySearch ? sources => { webSources = sources; } : undefined);
+      value = await decide(input, requestSignal, [...siteExperience, ...localHints], destinations, allowOpenPage);
+    }
     requestSignal.throwIfAborted();
   } catch (error) {
     if (requestSignal.aborted) {
@@ -109,6 +116,7 @@ export async function chooseGuide(input: GuideRequest, model: ModelConfig, signa
       }
       requestSignal.throwIfAborted();
     }
+    if (error instanceof HostedAuthenticationError) throw new GuideModelAccessError(error.message);
     if (!(error instanceof ModelRequestError)) { report({ outcome: 'unexpected-error' }); throw error; }
     const failure = error.failure;
     report(failure);

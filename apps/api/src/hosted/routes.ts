@@ -1,0 +1,160 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { hostedAuthPath, hostedGuidePath, hostedOrigin, isHostedRequestId, isHostedSecret } from '@webguide/shared/hosted';
+import type { HostedEvent, HostedEventData } from '@webguide/shared/hosted';
+import { isGuideRequest } from '@webguide/shared/guide-protocol';
+import { isExtensionOrigin } from '../config.js';
+import { GovernanceError } from '../governance/catalog.js';
+import { HostedCallError } from './gateway.js';
+import { oauthCookie } from './identity.js';
+import { prepareHostedObservation } from './privacy.js';
+import type { createHostedService } from './service.js';
+
+const cookieOptions = '; Path=/; Secure; HttpOnly; SameSite=Lax';
+type HostedService = ReturnType<typeof createHostedService>;
+const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
+  ? value as Record<string, unknown> : {};
+
+function allowOrigin(request: FastifyRequest, reply: FastifyReply) {
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  if (origin !== hostedOrigin && !isExtensionOrigin(origin)) return false;
+  reply.header('access-control-allow-origin', origin).header('vary', 'origin');
+  return true;
+}
+
+function browserResult(reply: FastifyReply, success: boolean) {
+  // 回调页只显示结果，不从地址、GitHub 用户名或上游错误拼接 HTML。
+  const text = success ? '登录成功。回到 WebGuide AI 继续。' : '无法完成登录。请确认所选账号已获托管权限，再从扩展重试。';
+  return reply.header('set-cookie', oauthCookie + '=; Max-Age=0' + cookieOptions)
+    .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+    .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8')
+    .code(success ? 200 : 403).send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>WebGuide AI</title><h1>WebGuide AI</h1><p>${text}</p></html>`);
+}
+
+export function registerHostedRoutes(app: FastifyInstance, service: HostedService) {
+  void app.register(async routes => {
+    routes.addHook('onRequest', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!allowOrigin(request, reply)) return reply.code(403).send({ error: '来源无效。' });
+    });
+    routes.setErrorHandler((error, _request, reply) => {
+      if (error instanceof GovernanceError) {
+        if (error.retryAfter) reply.header('retry-after', error.retryAfter);
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      const status = (error as { statusCode?: number }).statusCode;
+      return reply.code(status && status < 500 ? status : 503).send({ error: '托管服务暂时无法处理请求。' });
+    });
+
+    for (const path of [hostedGuidePath, ...['begin', 'exchange', 'cancel', 'logout'].map(name => hostedAuthPath + '/' + name)]) {
+      routes.options(path, (_request, reply) => reply.header('access-control-allow-methods', 'POST')
+        .header('access-control-allow-headers', 'content-type, authorization').code(204).send());
+    }
+    routes.post(hostedAuthPath + '/begin', { bodyLimit: 512 }, async (request, reply) => {
+      await service.admitLogin(request.ip);
+      const { challenge } = object(request.body);
+      if (!isHostedSecret(challenge)) return reply.code(400).send({ error: '登录校验值无效。' });
+      return service.identity.begin(challenge);
+    });
+    routes.get(hostedAuthPath + '/authorize', async (request, reply) => {
+      await service.admitLogin(request.ip);
+      const { login } = object(request.query);
+      const authorization = isHostedSecret(login) && await service.identity.authorize(login);
+      if (!authorization) return browserResult(reply, false);
+      return reply.header('set-cookie', `${oauthCookie}=${authorization.state}; Max-Age=300${cookieOptions}`)
+        .header('referrer-policy', 'no-referrer').redirect(authorization.redirect);
+    });
+    routes.get(hostedAuthPath + '/callback', async (request, reply) => {
+      await service.admitLogin(request.ip);
+      const { state, code } = object(request.query);
+      const cookie = request.headers.cookie?.split(/;\s*/).find(value => value.startsWith(oauthCookie + '='))?.slice(oauthCookie.length + 1);
+      const authorization = typeof code === 'string' && /^[\w-]{1,256}$/.test(code) ? code : undefined;
+      return browserResult(reply, isHostedSecret(state) && isHostedSecret(cookie) && await service.identity.callback(state, cookie, authorization));
+    });
+    routes.post(hostedAuthPath + '/exchange', { bodyLimit: 512 }, async (request, reply) => {
+      await service.admitPoll(request.ip);
+      const { loginId, verifier } = object(request.body);
+      if (!isHostedSecret(loginId) || !isHostedSecret(verifier)) return reply.code(400).send({ error: '登录凭据无效。' });
+      const result = await service.identity.exchange(loginId, verifier);
+      if (result.status === 200) return { accessToken: result.accessToken, expiresAt: result.expiresAt };
+      if (result.status === 202) return reply.code(202).send({ status: 'pending' });
+      return reply.code(result.status).send({ error: result.status === 403 ? '此 GitHub 账号暂未开放托管。' : '登录已失效，请重新登录。' });
+    });
+    routes.post(hostedAuthPath + '/cancel', { bodyLimit: 512 }, async (request, reply) => {
+      await service.admitLogin(request.ip);
+      const { loginId, verifier } = object(request.body);
+      if (isHostedSecret(loginId) && isHostedSecret(verifier)) await service.identity.cancel(loginId, verifier);
+      return reply.code(204).send();
+    });
+    routes.post(hostedAuthPath + '/logout', async (request, reply) => {
+      await service.admitLogin(request.ip);
+      const user = await service.identity.authenticate(request.headers.authorization);
+      if (user) await service.identity.revoke(user.id);
+      return reply.code(204).send();
+    });
+
+    routes.post(hostedGuidePath, { bodyLimit: 96 * 1024 }, async (request, reply) => {
+      const user = await service.identity.authenticate(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: '请登录具备托管资格的 GitHub 账号。' });
+      await service.admitCall(user.githubId, request.ip);
+      const { guide, requestId, useExperience, allowOpenPage, ...extra } = object(request.body);
+      if (Object.keys(extra).length || !isHostedRequestId(requestId) || !isGuideRequest(guide)
+        || typeof useExperience !== 'boolean' || typeof allowOpenPage !== 'boolean') {
+        return reply.code(400).send({ error: '托管请求格式无效。' });
+      }
+      const sanitized = prepareHostedObservation(guide);
+      if (!sanitized) return reply.code(422).send({ error: '脱敏后无法核对目标，请使用简短描述。' });
+      if (!await service.meter.begin({ requestId, githubId: user.githubId, nodes: guide.page.nodes.length, reads: guide.reads.length,
+        redactions: sanitized.redactions })) return reply.code(409).send({ error: '这次判断已被接收，请重新观察页面。' });
+      const free = await service.slot(user.githubId, requestId, service.deadlineMs + 7_000).catch(async error => {
+        await service.meter.finish(requestId, 'unavailable', 0).catch(() => {});
+        throw error;
+      });
+      if (!free) {
+        await service.meter.finish(requestId, 'capacity', 0);
+        return reply.header('retry-after', 3).code(429).send({ error: '托管请求较多，请稍后重试。' });
+      }
+
+      const started = performance.now();
+      const disconnected = new AbortController();
+      const onClose = () => disconnected.abort();
+      const deadline = AbortSignal.timeout(service.deadlineMs);
+      const signal = AbortSignal.any([disconnected.signal, deadline]);
+      const socket = reply.raw;
+      socket.once('close', onClose);
+      let sequence = 0;
+      let result = 'cancelled';
+      const emit = (data: HostedEventData) => {
+        if (socket.destroyed || socket.writableEnded) return;
+        const event: HostedEvent = { ...data, requestId, sequence: ++sequence };
+        socket.write(`event: ${event.kind}\ndata: ${JSON.stringify(event)}\n\n`);
+      };
+      reply.hijack();
+      try {
+        if (socket.destroyed) disconnected.abort();
+        signal.throwIfAborted();
+        const origin = reply.getHeader('access-control-allow-origin');
+        socket.writeHead(200, { ...(typeof origin === 'string' ? { 'access-control-allow-origin': origin, vary: 'origin' } : {}),
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store, no-transform' });
+        emit({ kind: 'accepted' });
+        const decision = await service.guide({ requestId, githubId: user.githubId, request: sanitized.request,
+          signal, useExperience, allowOpenPage, report: stage => emit({ kind: 'progress', stage }) });
+        signal.throwIfAborted();
+        emit({ kind: 'decision', decision });
+        emit({ kind: 'done' });
+        result = 'ok';
+      } catch (error) {
+        if (!disconnected.signal.aborted) {
+          const code = deadline.aborted ? 'timeout' : error instanceof HostedCallError ? error.code : 'unavailable';
+          result = code;
+          emit({ kind: 'error', code });
+        }
+      } finally {
+        socket.off('close', onClose);
+        if (!socket.writableEnded && !socket.destroyed) socket.end();
+        await Promise.allSettled([free(), service.meter.finish(requestId, result, Math.round(performance.now() - started))]);
+      }
+    });
+  });
+}

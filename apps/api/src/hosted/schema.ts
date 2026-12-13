@@ -1,0 +1,62 @@
+export const hostedSchema = [
+  `CREATE TABLE IF NOT EXISTS hosted_accounts (
+    github_id BIGINT UNSIGNED PRIMARY KEY,
+    role ENUM('user', 'maintainer', 'admin') NOT NULL DEFAULT 'user',
+    created_at BIGINT UNSIGNED NOT NULL
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS hosted_signins (
+    id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    challenge CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    oauth_state CHAR(64) CHARACTER SET ascii COLLATE ascii_bin UNIQUE,
+    oauth_verifier CHAR(43) CHARACTER SET ascii COLLATE ascii_bin,
+    status ENUM('pending', 'authorizing', 'callback', 'approved', 'denied', 'redeemed', 'cancelled') NOT NULL DEFAULT 'pending',
+    github_id BIGINT UNSIGNED,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    INDEX expiring_signins (expires_at)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS hosted_sessions (
+    id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    github_id BIGINT UNSIGNED NOT NULL,
+    expires_at BIGINT UNSIGNED NOT NULL,
+    INDEX expiring_sessions (expires_at),
+    FOREIGN KEY (github_id) REFERENCES hosted_accounts(github_id)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS hosted_requests (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    github_id BIGINT UNSIGNED NOT NULL,
+    node_count SMALLINT UNSIGNED NOT NULL,
+    read_count TINYINT UNSIGNED NOT NULL,
+    redactions SMALLINT UNSIGNED NOT NULL,
+    result VARCHAR(32),
+    elapsed_ms INT UNSIGNED,
+    created_at BIGINT UNSIGNED NOT NULL,
+    INDEX trace_age (created_at),
+    FOREIGN KEY (github_id) REFERENCES hosted_accounts(github_id)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS hosted_token_budget (
+    utc_day INT UNSIGNED NOT NULL,
+    scope VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    allocated BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (utc_day, scope)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS hosted_attempts (
+    request_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    attempt TINYINT UNSIGNED NOT NULL,
+    github_id BIGINT UNSIGNED NOT NULL,
+    utc_day INT UNSIGNED NOT NULL,
+    route VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    model VARCHAR(120) NOT NULL,
+    price_version VARCHAR(32) NOT NULL,
+    status ENUM('reserved', 'measured', 'estimated') NOT NULL,
+    reserved_tokens INT UNSIGNED NOT NULL,
+    input_tokens INT UNSIGNED NOT NULL,
+    output_tokens INT UNSIGNED NOT NULL,
+    cost_microusd BIGINT UNSIGNED NOT NULL,
+    result VARCHAR(32),
+    headers_ms INT UNSIGNED,
+    elapsed_ms INT UNSIGNED,
+    PRIMARY KEY (request_id, attempt),
+    INDEX bill_day (utc_day, github_id),
+    FOREIGN KEY (github_id) REFERENCES hosted_accounts(github_id)
+  ) ENGINE=InnoDB`,
+];

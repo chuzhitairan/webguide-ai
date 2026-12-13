@@ -10,7 +10,7 @@ export function QuickGuide() {
       <h2 id="quick-guide-title">使用指南</h2>
       <ol>
         <li><strong>填入模型密钥</strong>
-          <p>选择「模型服务」，填入在该服务控制台创建的 API 密钥。默认选中 DeepSeek 官方。</p>
+          <p>选择「模型服务」，填入在该服务控制台创建的 API 密钥。默认选中 DeepSeek 官方。获邀账号也可以选择「WebGuide 托管」并用 GitHub 登录。</p>
         </li>
         <li><strong>说出你想做什么</strong>
           <p>在要操作的网页打开扩展，输入目标，例如「找到仓库的 Releases」，再点「开始引导」。</p>

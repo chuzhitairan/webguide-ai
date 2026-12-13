@@ -13,6 +13,7 @@ import type { SharedLookupStore } from './shared-lookup-store.js';
 import { registerExperienceRoutes } from './experience-routes.js';
 import { registerGovernanceRoutes } from './governance/routes.js';
 import type { GovernanceService } from './governance/routes.js';
+import { registerHostedRoutes } from './hosted/routes.js';
 
 export interface GuideService {
   token: string;
@@ -52,6 +53,7 @@ export function createApp(service?: GuideService, report?: (diagnostic: GuideDia
 
   registerExperienceRoutes(app, sharedLookups, evidence, governance?.catalog, governance?.admitWrite);
   if (governance) registerGovernanceRoutes(app, governance);
+  if (governance?.hosted) registerHostedRoutes(app, governance.hosted);
 
   app.options(guidePath, (request, reply) => {
     if (!service || !allowOrigin(request, reply, service)) {

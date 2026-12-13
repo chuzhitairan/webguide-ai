@@ -3,11 +3,13 @@ import type { FormEvent, ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { controlMessage, goalDraftKey, guideUpdate, initialGuideView, initialStatus, modelSessionKey, modelSettingsKey, nativePanelPort } from '../guide/control-messages.js';
 import type { DockGrip, GuideControl, GuideViewState, ModelSession, ModelSettings } from '../guide/control-messages.js';
-import { defaultSettings, modelProviderGroups, modelProviders, modelSearchNote, restoreModelSettings } from '../guide/model-providers.js';
+import { defaultSettings, hostedPreset, modelProviderGroups, modelProviders, modelSearchNote, restoreModelSettings } from '../guide/model-providers.js';
 import type { ProviderId } from '../guide/model-providers.js';
+import { hostedSessionKey, loadHostedSession } from '../guide/hosted-client.js';
 import { sharingPreferenceKeys, sharingPreference } from '../guide/sharing-preferences.js';
 import { QuickGuide } from './QuickGuide.js';
 import { SharingSettings } from './SharingSettings.js';
+import { HostedLogin } from './HostedLogin.js';
 
 export function App({ dock = false }: { dock?: boolean }) {
   const [goal, setGoal] = useState('');
@@ -21,6 +23,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [showWindowActions, setShowWindowActions] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [hostedExpiry, setHostedExpiry] = useState(0);
   const windowId = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLElement>(null);
   const windowActions = useRef<HTMLDivElement>(null);
@@ -37,6 +40,32 @@ export function App({ dock = false }: { dock?: boolean }) {
   const fixingModel = modelAccessProblem && editing;
   const resumeAfterModelChange = fixingModel && goal.trim() === view.goal;
   const searchNote = settings.useWebSearch ? modelSearchNote(settings.address) : undefined;
+  const hosted = settings.provider === 'hosted';
+  const signedIn = hostedExpiry > Date.now();
+
+  useEffect(() => {
+    if (!hosted) return;
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function readSession() {
+      void loadHostedSession().then(session => {
+        if (!mounted) return;
+        clearTimeout(timer);
+        setHostedExpiry(session?.expiresAt ?? 0);
+        if (session) timer = setTimeout(readSession, Math.max(1, session.expiresAt - Date.now()));
+      }).catch(() => {});
+    }
+    function onChange(changes: Record<string, unknown>, area: string) {
+      if (area === 'session' && hostedSessionKey in changes) readSession();
+    }
+    browser.storage.onChanged.addListener(onChange);
+    readSession();
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+      browser.storage.onChanged.removeListener(onChange);
+    };
+  }, [hosted]);
 
   useEffect(() => {
     if (!fixingModel) return;
@@ -200,8 +229,10 @@ export function App({ dock = false }: { dock?: boolean }) {
     if (provider === settings.provider) return;
     setModelKey('');
     setHasSavedKey(false);
-    const preset = provider === 'custom' ? { address: settings.address, name: settings.name } : modelProviders[provider];
-    setSettings({ ...settings, provider, address: preset.address, name: preset.name });
+    const preset = provider === 'hosted' ? hostedPreset : provider === 'custom'
+      ? { address: settings.address, name: settings.name } : modelProviders[provider];
+    setSettings({ ...settings, provider, address: preset.address, name: preset.name,
+      useWebSearch: provider === 'hosted' ? false : settings.useWebSearch });
   }
 
   function changeModelAddress(address: string) {
@@ -282,20 +313,22 @@ export function App({ dock = false }: { dock?: boolean }) {
             {group.providers.map(id => <option key={id} value={id}>{modelProviders[id].label}</option>)}
           </optgroup>)}
           <option value="custom">自定义接口</option>
+          <option value="hosted">WebGuide 托管（邀请制）</option>
         </select>
       </label>
-      {(!dock || !hasSavedKey) && <label>模型 API 密钥
+      {hosted && <HostedLogin signedIn={signedIn} onLogout={() => { if (active) void control({ kind: 'pause' }); }} />}
+      {!hosted && (!dock || !hasSavedKey) && <label>模型 API 密钥
         <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
       </label>}
       <details className="settings" ref={modelDetails}>
         <summary>模型设置</summary>
-        {dock && hasSavedKey && <label>模型 API 密钥
+        {!hosted && dock && hasSavedKey && <label>模型 API 密钥
           <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
         </label>}
         {settings.provider === 'custom' && <label>模型 API 地址
           <input value={settings.address} onChange={event => changeModelAddress(event.target.value)} />
         </label>}
-        <label>模型名称
+        {!hosted && <><label>模型名称
           <input value={settings.name} onChange={event => setSettings({ ...settings, name: event.target.value })} />
         </label>
         <label className="checkbox">
@@ -304,7 +337,7 @@ export function App({ dock = false }: { dock?: boolean }) {
             onChange={event => setSettings({ ...settings, useWebSearch: event.target.checked })} />
           联网搜索
         </label>
-        {searchNote && <p id="model-search-note" className="search-note">{searchNote}</p>}
+        {searchNote && <p id="model-search-note" className="search-note">{searchNote}</p>}</>}
         <label className="checkbox">
           <input type="checkbox" checked={settings.useExperience}
             onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
@@ -316,7 +349,7 @@ export function App({ dock = false }: { dock?: boolean }) {
         </label>
       </details>
       <div className="actions">
-        <button type="submit" disabled={!goal.trim() || !modelKey.trim()}>{resumeAfterModelChange ? '保存并继续' : '开始引导'}</button>
+        <button type="submit" disabled={!goal.trim() || (hosted ? !signedIn : !modelKey.trim())}>{resumeAfterModelChange ? '保存并继续' : '开始引导'}</button>
         {pauseOrContinue}
         {active && !taskOnAnotherTab && <button className="quiet" type="button" onClick={() => void control({ kind: 'stop' })}>停止</button>}
       </div>

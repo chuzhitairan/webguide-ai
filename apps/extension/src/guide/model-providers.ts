@@ -1,6 +1,7 @@
 import { modelEndpoint, parseModelAddress } from '@webguide/model-client/model-endpoint';
 import { configureModel } from '@webguide/model-client/model-transport';
 import type { ModelConfig } from '@webguide/model-client/model-transport';
+import { hostedOrigin } from '@webguide/shared/hosted';
 
 export const modelProviders = {
   deepseek: { label: 'DeepSeek 官方', address: 'https://api.deepseek.com', name: 'deepseek-flash' },
@@ -22,7 +23,8 @@ export const modelProviders = {
   groq: { label: 'Groq', address: 'https://api.groq.com/openai/v1', name: 'openai/gpt-oss-20b' },
 } as const;
 
-export type ProviderId = keyof typeof modelProviders | 'custom';
+export type ProviderId = keyof typeof modelProviders | 'custom' | 'hosted';
+export const hostedPreset = { address: hostedOrigin, name: 'WebGuide AI 托管' };
 export const modelProviderGroups = [
   { label: '国内与校内服务', providers: ['deepseek', 'tongji', 'qwen', 'kimi', 'glm', 'doubao', 'minimax', 'ernie', 'hunyuan'] },
   { label: '国际模型服务', providers: ['openai', 'anthropic', 'gemini', 'grok', 'mistral'] },
@@ -36,13 +38,15 @@ export const defaultSettings: ModelSettings = { provider: 'deepseek', address: m
 
 export function restoreModelSettings(saved?: SavedSettings): ModelSettings {
   if (!saved) return defaultSettings;
+  if (saved.provider === 'hosted') return { ...defaultSettings, ...hostedPreset, provider: 'hosted',
+    useExperience: saved.useExperience ?? true, useWebSearch: false };
   const selected = saved.provider && (saved.provider === 'custom' || Object.hasOwn(modelProviders, saved.provider))
     ? saved.provider : undefined;
   const preset = selected && selected !== 'custom' ? modelProviders[selected] : defaultSettings;
   const { address = preset.address, name = preset.name, useExperience = defaultSettings.useExperience } = saved;
   const endpoint = address.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
   // 旧版本保存的是地址，没有服务商编号。只识别原样的预设，其他配置照原值保留。
-  const known = (Object.keys(modelProviders) as Exclude<ProviderId, 'custom'>[]).find(id => {
+  const known = (Object.keys(modelProviders) as (keyof typeof modelProviders)[]).find(id => {
     const preset = modelProviders[id];
     return (endpoint === preset.address || id === 'deepseek' && endpoint === preset.address + '/v1')
       && name.toLowerCase() === preset.name.toLowerCase();
