@@ -1,3 +1,12 @@
+/**
+ * 经验优先召回管线（在每次调用大模型前运行）。
+ * 按优先级依次尝试 4 层本地/共享经验，只要前一层能直接给出经过现场 DOM 核对的下一步或完成结果，
+ * 就跳过后续层级与大模型请求；否则把可辅助判断的补看结果（`reads`）和线索（`hints`）交回主循环：
+ * 1. `resumeNavigation`：接续跨页多跳导航路线（等待目的页标题就绪，衔接下一跳或终页操作）；
+ * 2. `recallInteraction`：复现本机/共享的跨页与同页多步状态操作（精确命中直接高亮，改述候选交模型挑 `routeId`）；
+ * 3. `headingExperience`：主标题字号调整经验（按 `text`/`map`/`fast`/`adaptive` 模式预读或直接高亮）；
+ * 4. `entranceExperience`：具名对象同站入口与查找词经验（满足重复命中可直接定位收尾，否则提供预读候选）。
+ */
 import type { Observation, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import type { NavigationCompletion, SharedNavigation } from '@webguide/shared/shared-lookup';
@@ -128,9 +137,18 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
       if (reason !== 'user' || !tryingInteraction || !page.recallInteraction || !interactionExperience) return;
       const entries = recalledInteraction ? undefined : await interactionExperience.recall(snapshot.site).catch(() => []);
       if (!current()) return cancelled;
+      let cachedKeys: Awaited<ReturnType<typeof interactionKeys>> | undefined;
+      let keysLoaded = false;
+      async function getKeys() {
+        if (!keysLoaded && document) {
+          keysLoaded = true;
+          cachedKeys = await interactionKeys(document.address, goal);
+        }
+        return cachedKeys;
+      }
       let hasLocalNavigation = false;
       if (entries?.some(entry => entry.navigation?.length) && document && page.recallNavigation) {
-        const keys = await interactionKeys(document.address, goal);
+        const keys = await getKeys();
         if (!current()) return cancelled;
         const matching = entries.filter(entry => keys && (entry.key === keys.key || entry.aliases?.includes(keys.key)));
         hasLocalNavigation = matching.some(entry => entry.navigation?.length);
@@ -141,8 +159,12 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
         }
         if (!current()) return cancelled;
       }
-      let recalled: InteractionRecall = entries?.length === 0 ? {} : await (sharedInteraction?.finish && entries === undefined && !usedModel
-        ? page.recallInteraction(undefined, undefined, sharedInteraction.finish) : page.recallInteraction(entries)).catch(() => ({}));
+      let recalled: InteractionRecall = {};
+      if (entries === undefined && sharedInteraction?.finish && !usedModel) {
+        recalled = await page.recallInteraction(undefined, undefined, sharedInteraction.finish).catch(() => ({}));
+      } else if (entries?.length !== 0) {
+        recalled = await page.recallInteraction(entries).catch(() => ({}));
+      }
       if (!current()) return cancelled;
       if (recalled.finished && sharedInteraction) {
         options.reportExperienceOutcome?.(sharedInteraction.id, 'matched');
@@ -153,12 +175,12 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
         && interactionExperience.recallSharedNavigation) {
         const shared = await interactionExperience.recallSharedNavigation(snapshot.site).catch(() => []);
         if (!current()) return cancelled;
-        const keys = shared.length ? await interactionKeys(document.address, goal) : undefined;
+        const keys = shared.length ? await getKeys() : undefined;
         if (!current()) return cancelled;
-        const matching = shared.filter(route => route.key === keys?.key);
+        const matching = shared.filter(candidate => candidate.key === keys?.key);
         if (matching.length === 1) {
-          const [route] = matching;
-          const started = await startNavigation(route.navigation, route.steps, route);
+          const [matchedRoute] = matching;
+          const started = await startNavigation(matchedRoute.navigation, matchedRoute.steps, matchedRoute);
           if (!current()) return cancelled;
           if (started) return started;
         }
@@ -240,7 +262,7 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
       if (!current()) return result(cancelled);
       lookups = searchClues;
       if (entries.length || lookups.length) {
-        const recalled = await page.recallEntrances(entries, lookups, allowRepeat && !entranceExperience.recallLocal || undefined);
+        const recalled = await page.recallEntrances(entries, lookups, (allowRepeat && !entranceExperience.recallLocal) || undefined);
         const outcome = await finishOrRefresh(recalled);
         if (outcome) return result(outcome);
         reads.push(...recalled.reads);

@@ -14,12 +14,23 @@ import { consoleLoginResult } from '../console/routes.js';
 import type { ConsoleService } from '../console/service.js';
 import { isTraceBatch, traceAuthPath, traceBatchPath } from '@webguide/shared/navigation-trace';
 import { TraceConflict } from '../trace/store.js';
+import { asRecord, replyGovernanceError } from '../http-utils.js';
+
+/**
+ * 托管网关、扩展诊断上传与统一 GitHub OAuth 回调路由。
+ *
+ * 两大架构重点：
+ * 1. **单回调复用三条 OAuth 流程**：GitHub OAuth App 仅允许绑定一个固定回调地址，
+ *    因此 Web 控制台、扩展托管登录、扩展诊断上传各自在跳转前下发独立的 `__Host-` 前缀短效 Cookie；
+ *    回调时以恒定时间比对 `state` 与对应 Cookie，防止登录 CSRF / 串号并精准分流。
+ * 2. **托管引导 SSE 流生命周期**：通过 `reply.hijack()` 接管底层 socket 逐帧输出 `text/event-stream`
+ *    （同时手动透传 CORS 响应头），监听 `socket.once('close')` 将浏览器取消信号立刻传导给上游模型
+ *    `AbortController`，最后用 `Promise.allSettled` 同时释放并发槽位与写回请求结果，避免一方失败阻塞另一方清理。
+ */
 
 type HostedService = ReturnType<typeof createHostedService>;
 type ExtensionLogin = Pick<HostedService, 'identity' | 'admitLogin' | 'admitPoll'>;
 const traceCookie = '__Host-wg-trace-oauth';
-const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
-  ? value as Record<string, unknown> : {};
 
 function allowOrigin(request: FastifyRequest, reply: FastifyReply) {
   const origin = request.headers.origin;
@@ -38,27 +49,30 @@ function browserResult(reply: FastifyReply, success: boolean, cookie = oauthCook
     .code(success ? 200 : 403).send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>WebGuide AI</title><h1>WebGuide AI</h1><p>${text}</p></html>`);
 }
 
-// GitHub 只有一个回调地址。靠各自的短效 Cookie 和一次性 state 识别原登录流程。
+// GitHub 只有一个回调地址。靠 3 个独立 `__Host-` 短效 Cookie 和一次性 state 识别并隔离原登录流程。
 export function registerGitHubCallback(app: FastifyInstance, hosted?: HostedService, console?: ConsoleService) {
   if (!hosted && !console) return;
   app.get(hostedAuthPath + '/callback', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!allowOrigin(request, reply)) return reply.code(403).send({ error: '来源无效。' });
-    const { state, code } = object(request.query);
+    const { state, code } = asRecord(request.query);
     const web = readCookie(request.headers.cookie, webOAuthCookie);
     const extension = readCookie(request.headers.cookie, oauthCookie);
     const trace = readCookie(request.headers.cookie, traceCookie);
     const authorization = typeof code === 'string' && /^[\w-]{1,256}$/.test(code) ? code : undefined;
     try {
+      // 流程 1：Web 控制台登录（恒定时间比对 state 与 __Host-wg-web-oauth）。
       if (console && isHostedSecret(state) && isHostedSecret(web) && sameSecret(state, web)) {
         await console.admitLogin(request.ip);
         const session = await console.identity.callback(state, authorization);
         return consoleLoginResult(reply, session, webSessionMs / 1000);
       }
+      // 流程 2：扩展诊断 Trace 上传登录（比对 __Host-wg-trace-oauth）。
       if (console && isHostedSecret(state) && isHostedSecret(trace) && sameSecret(state, trace)) {
         await console.trace.admitLogin(request.ip);
         return browserResult(reply, await console.trace.identity.callback(state, trace, authorization), traceCookie);
       }
+      // 流程 3：扩展托管引导登录（在 identity.callback 内部比对 __Host-wg-oauth）。
       if (hosted) {
         await hosted.admitLogin(request.ip);
         const allowed = isHostedSecret(state) && isHostedSecret(extension) && await hosted.identity.callback(state, extension, authorization);
@@ -66,7 +80,8 @@ export function registerGitHubCallback(app: FastifyInstance, hosted?: HostedServ
       }
       return reply.code(403).send({ error: '登录已失效，请重新开始。' });
     } catch (error) {
-      return reply.code(error instanceof GovernanceError ? error.statusCode : 503).send({ error: '暂时无法完成登录。' });
+      if (error instanceof GovernanceError) return replyGovernanceError(reply, error, '暂时无法完成登录。');
+      return reply.code(503).send({ error: '暂时无法完成登录。' });
     }
   });
 }
@@ -78,10 +93,7 @@ function extensionRoutes(app: FastifyInstance, register: (routes: FastifyInstanc
       if (!allowOrigin(request, reply)) return reply.code(403).send({ error: '来源无效。' });
     });
     routes.setErrorHandler((error, _request, reply) => {
-      if (error instanceof GovernanceError) {
-        if (error.retryAfter) reply.header('retry-after', error.retryAfter);
-        return reply.code(error.statusCode).send({ error: error.message });
-      }
+      if (error instanceof GovernanceError) return replyGovernanceError(reply, error);
       const status = (error as { statusCode?: number }).statusCode;
       return reply.code(status && status < 500 ? status : 503).send({ error: '托管服务暂时无法处理请求。' });
     });
@@ -99,13 +111,13 @@ function registerExtensionLogin(routes: FastifyInstance, service: ExtensionLogin
   for (const name of ['begin', 'exchange', 'cancel', 'logout']) extensionPreflight(routes, path + '/' + name);
   routes.post(path + '/begin', { bodyLimit: 512 }, async (request, reply) => {
     await service.admitLogin(request.ip);
-    const { challenge } = object(request.body);
+    const { challenge } = asRecord(request.body);
     if (!isHostedSecret(challenge)) return reply.code(400).send({ error: '登录校验值无效。' });
     return service.identity.begin(challenge);
   });
   routes.get(path + '/authorize', async (request, reply) => {
     await service.admitLogin(request.ip);
-    const { login } = object(request.query);
+    const { login } = asRecord(request.query);
     const authorization = isHostedSecret(login) && await service.identity.authorize(login);
     if (!authorization) return browserResult(reply, false, cookie);
     return reply.header('set-cookie', `${cookie}=${authorization.state}; Max-Age=300${cookieOptions}`)
@@ -113,7 +125,7 @@ function registerExtensionLogin(routes: FastifyInstance, service: ExtensionLogin
   });
   routes.post(path + '/exchange', { bodyLimit: 512 }, async (request, reply) => {
     await service.admitPoll(request.ip);
-    const { loginId, verifier } = object(request.body);
+    const { loginId, verifier } = asRecord(request.body);
     if (!isHostedSecret(loginId) || !isHostedSecret(verifier)) return reply.code(400).send({ error: '登录凭据无效。' });
     const result = await service.identity.exchange(loginId, verifier);
     if (result.status === 200) return { accessToken: result.accessToken, expiresAt: result.expiresAt };
@@ -122,7 +134,7 @@ function registerExtensionLogin(routes: FastifyInstance, service: ExtensionLogin
   });
   routes.post(path + '/cancel', { bodyLimit: 512 }, async (request, reply) => {
     await service.admitLogin(request.ip);
-    const { loginId, verifier } = object(request.body);
+    const { loginId, verifier } = asRecord(request.body);
     if (isHostedSecret(loginId) && isHostedSecret(verifier)) await service.identity.cancel(loginId, verifier);
     return reply.code(204).send();
   });
@@ -163,7 +175,7 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
       const user = await service.identity.authenticate(request.headers.authorization);
       if (!user) return reply.code(401).send({ error: '请登录具备托管资格的 GitHub 账号。' });
       await service.admitCall(user.githubId, request.ip);
-      const { guide, requestId, useExperience, allowOpenPage, ...extra } = object(request.body);
+      const { guide, requestId, useExperience, allowOpenPage, ...extra } = asRecord(request.body);
       if (Object.keys(extra).length || !isHostedRequestId(requestId) || !isGuideRequest(guide)
         || typeof useExperience !== 'boolean' || typeof allowOpenPage !== 'boolean') {
         return reply.code(400).send({ error: '托管请求格式无效。' });
@@ -187,6 +199,7 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
       const deadline = AbortSignal.timeout(service.deadlineMs);
       const signal = AbortSignal.any([disconnected.signal, deadline]);
       const socket = reply.raw;
+      // 监听底层连接关闭：用户点击“停止”或关闭侧边栏时，立即中断上游模型调用，避免空烧 Token。
       socket.once('close', onClose);
       let sequence = 0;
       let result = 'cancelled';
@@ -195,10 +208,12 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
         const event: HostedEvent = { ...data, requestId, sequence: ++sequence };
         socket.write(`event: ${event.kind}\ndata: ${JSON.stringify(event)}\n\n`);
       };
+      // 切换为原生长连接 SSE 流，脱离 Fastify 默认 JSON 序列化管线。
       reply.hijack();
       try {
         if (socket.destroyed) disconnected.abort();
         signal.throwIfAborted();
+        // hijack 后 Fastify 不会自动刷出 onRequest 阶段写入的响应头，需手动把 CORS 头带入 writeHead。
         const origin = reply.getHeader('access-control-allow-origin');
         socket.writeHead(200, { ...(typeof origin === 'string' ? { 'access-control-allow-origin': origin, vary: 'origin' } : {}),
           'content-type': 'text/event-stream; charset=utf-8',
@@ -219,6 +234,7 @@ export function registerHostedRoutes(app: FastifyInstance, service: HostedServic
       } finally {
         socket.off('close', onClose);
         if (!socket.writableEnded && !socket.destroyed) socket.end();
+        // 用 allSettled 并行收尾：即使 Redis 释槽偶发失败，也绝不耽误把请求终态写入 MySQL 账本。
         await Promise.allSettled([free(), service.meter.finish(requestId, result, Math.round(performance.now() - started))]);
       }
     });

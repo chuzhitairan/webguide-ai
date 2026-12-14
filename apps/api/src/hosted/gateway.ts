@@ -9,6 +9,18 @@ import type { HostedConfig, HostedModel } from './config.js';
 import { HostedBudgetError } from './metering.js';
 import type { createHostedMeter, TokenCount } from './metering.js';
 
+/**
+ * 托管模型调度网关：负责复杂度路由、三态熔断降级、精确字节预留与确定性账本结算。
+ *
+ * 调度与容错流程：
+ * 1. **复杂度路由**：当页面节点较多（≥120）、已有多次局部补看（≥2）或带纠错反馈时，
+ *    若配置了备用/强模型（`models[1]`），优先路由到备用模型，主模型退居兜底。
+ * 2. **三态半开熔断器**：每个模型维护独立状态（关闭 → 连续 3 次上游故障后打开冷却 30 秒 →
+ *    冷却到期进入半开，且仅放行 1 个 `probing` 请求探活，避免惊群压垮刚恢复的上游）。
+ * 3. **拦截自定义 fetch 精确预留 + `finally` 必结算**：在真正发 HTTP 前根据序列化后的请求体字节数
+ *    调用 `meter.reserve()`，确保未超预算才出网；无论成功、超时、被拒还是用户取消，都在 `finally` 中结算。
+ */
+
 export class HostedCallError extends Error {
   constructor(readonly code: HostedError) { super(code); }
 }
@@ -41,12 +53,13 @@ function failureOf(error: unknown, timedOut: boolean): { code: HostedError; retr
 }
 
 export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?: ExperienceCatalog, fetchModel = fetch) {
-  // 单 API 实例各模型独立熔断。冷却结束后只允许一个请求探测恢复。
+  // 单 API 实例各模型独立熔断。冷却结束后只允许一个请求（probing）进入半开状态探测恢复。
   const [primary, fallback] = config.models;
   const models = fallback ? [primary, fallback] : [primary];
   const circuits = new Map<string, Circuit>(models.map(model => [model.id, { failures: 0, reopenAt: 0, probing: false }]));
   function acquireCircuit(model: HostedModel) {
     const circuit = circuits.get(model.id)!;
+    // 打开冷却期内直接跳过；已有探测请求在途时也跳过，防止并发请求同时击中半开上游。
     if (circuit.reopenAt > Date.now() || circuit.probing) return;
     if (circuit.reopenAt) circuit.probing = true;
     return circuit;
@@ -54,6 +67,7 @@ export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?
 
   return async function guide(call: Call): Promise<Decision> {
     const { request, signal, report } = call;
+    // 复杂轮次优先尝试备用/更强模型（models[1]），简单轮次默认走低延迟主模型（models[0]）。
     const complex = request.page.nodes.length >= 120 || request.reads.length >= 2 || Boolean(request.feedback);
     const ordered = complex && fallback ? [fallback, primary] : models;
     let failed: HostedError = 'capacity';
@@ -76,12 +90,13 @@ export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?
       report(index > 1 || model !== ordered[0] ? 'fallback' : 'model');
       try {
         const modelGuide = createModelGuide(model.config, async (address, init) => {
-          // 用实际发送的字节数为输入预留上界，输出按同一个客户端的生成上限预留。
+          // 拦截序列化后的真实 HTTP Body：按精确字节数作为输入 Token 上界预留额度，超限直接拦截不出网。
           const input = Buffer.byteLength(String(init?.body ?? ''));
           try {
             reservation = await meter.reserve({ requestId: call.requestId, githubId: call.githubId, index, model },
               { input, output: modelOutputTokens });
           } catch (error) { reserveError = error; throw error; }
+          // 若预留期间客户端已断开，把用量清零并立刻中止，不再真正发起上游请求。
           if (upstream.aborted) { usage = { input: 0, output: 0 }; upstream.throwIfAborted(); }
           const response = await fetchModel(address, init);
           headers = Math.round(performance.now() - started);
@@ -106,11 +121,13 @@ export function createHostedGateway(config: HostedConfig, meter: Meter, catalog?
         const failure = failureOf(error, deadline.aborted);
         failed = failure.code;
         result = failure.code;
+        // 连续 3 次上游故障或半开探测再次失败时进入 30 秒冷却；非上游故障（如格式被拒）清零故障计数。
         if (failure.fault && (++circuit.failures >= 3 || circuit.reopenAt)) circuit.reopenAt = Date.now() + 30_000;
         if (!failure.fault) { circuit.failures = 0; circuit.reopenAt = 0; }
         if (!failure.retry) throw new HostedCallError(failed);
       } finally {
         circuit.probing = false;
+        // 只要完成了预留，无论成功、取消还是异常都必须在 finally 结算，保证多扣额度及时退还。
         if (reservation) {
           await meter.settle(reservation, usage, result, Math.round(performance.now() - started), headers).catch(() => {
             // 已预留的用量仍在账上，留待对账。这里不再向上游重发。

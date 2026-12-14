@@ -9,7 +9,7 @@ import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/exper
 import { sharedLookupUrl } from '@webguide/shared/shared-lookup';
 import { arrivalHintUrl } from '@webguide/shared/arrival-hint';
 import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
-import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
+import { trialRecordUrl } from '../../apps/api/src/legacy/trial-record.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';

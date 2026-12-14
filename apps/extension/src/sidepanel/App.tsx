@@ -1,3 +1,11 @@
+/**
+ * 扩展交互主界面组件，被 3 种窗口外壳复用：
+ * 1. 原生浏览器侧栏（`dock = false`，运行在 `sidepanel.html`，通过 `nativePanelPort` 通知后台）；
+ * 2. 网页内嵌浮窗卡片（`dock = true` 且 `window.parent !== window`，嵌入 `dock-page.ts` 创建的 iframe，
+ *    通过 `ResizeObserver` 实时同步卡片高度与标题栏拖拽区域 `grip`）；
+ * 3. 独立小窗口降级模式（`dock = true` 且 `window.parent === window`，当网页 CSP 禁止嵌入 iframe 时弹出）。
+ * 组件本身不持有任务推理逻辑，所有操作都以 `controlMessage` 发给后台对应窗口的 `controller.ts`。
+ */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { browser } from 'wxt/browser';
@@ -30,8 +38,13 @@ export function App({ dock = false }: { dock?: boolean }) {
   const windowActions = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const modelDetails = useRef<HTMLDetailsElement>(null);
+  // 浮窗自动收起状态机（仅 dock 模式生效）：
+  // null（空闲）→ 点击「开始引导」置为 'waiting' → 收到后台 'reading' 置为 'running' 并关闭编辑态
+  // → 首次出现可执行的 'guiding'/'waiting' 指引时自动调用 minimize 折叠成悬浮球并归零；
+  // 若结果是 'asking'（需回答）、'confirm'（需确认）或暂停出错，则留在展开卡片内等待用户交互。
   const condense = useRef<'waiting' | 'running' | null>(null);
   const { status, active } = view;
+  // 派生视图状态：区分内嵌卡片/独立小窗、任务是否停留在别的标签页、是否显示输入表单与异常修复入口。
   const embeddedDock = dock && window.parent !== window;
   const taskOnAnotherTab = view.returnTabId !== undefined;
   const allowOpenPage = taskOnAnotherTab ? newTaskAllowOpenPage : view.allowOpenPage;
@@ -43,6 +56,7 @@ export function App({ dock = false }: { dock?: boolean }) {
   const searchNote = settings.useWebSearch ? modelSearchNote(settings.address) : undefined;
   const hosted = settings.provider === 'hosted';
   const signedIn = hostedExpiry > Date.now();
+  const showStatusBanner = !dock || (status.text !== initialStatus.text && (active || !editing));
 
   useEffect(() => {
     if (!hosted) return;
@@ -287,6 +301,50 @@ export function App({ dock = false }: { dock?: boolean }) {
     </div>
   </header>;
 
+  const apiKeyField = <label>模型 API 密钥
+    <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
+  </label>;
+
+  const modelSettingsSection = <details className="settings" ref={modelDetails}>
+    <summary>模型设置</summary>
+    {!hosted && dock && hasSavedKey && apiKeyField}
+    {settings.provider === 'custom' && <label>模型 API 地址
+      <input value={settings.address} onChange={event => changeModelAddress(event.target.value)} />
+    </label>}
+    {!hosted && <><label>模型名称
+      <input value={settings.name} onChange={event => setSettings({ ...settings, name: event.target.value })} />
+    </label>
+    <label className="checkbox">
+      <input type="checkbox" checked={settings.useWebSearch}
+        aria-describedby={searchNote ? 'model-search-note' : undefined}
+        onChange={event => setSettings({ ...settings, useWebSearch: event.target.checked })} />
+      联网搜索
+    </label>
+    {searchNote && <p id="model-search-note" className="search-note">{searchNote}</p>}</>}
+    <label className="checkbox">
+      <input type="checkbox" checked={settings.useExperience}
+        onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
+      <span>使用导航经验<small className="setting-note">引导时在本机学习和复用经验。开启经验共享后，也会查询共享经验库。</small></span>
+    </label>
+    <label className="checkbox">
+      <input type="checkbox" checked={allowOpenPage} onChange={event => changeAllowOpenPage(event.target.checked)} />
+      允许引导直接打开网页
+    </label>
+  </details>;
+
+  const statusBanner = taskOnAnotherTab ? <>
+    {!editing && <p className="guide-state" data-kind="paused" role="status">原任务已暂停。</p>}
+    {editing && status.kind === 'waiting' && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
+    <div className="actions task-actions">
+      <button type="button" onClick={() => { setEditing(false); setGoal(view.goal); void control({ kind: 'return-to-task' }); }}>回到原页继续</button>
+      {!editing && <button className="quiet" type="button" onClick={() => {
+        setGoal('');
+        setNewTaskAllowOpenPage(view.allowOpenPage);
+        setEditing(true);
+      }}>在此页开始新任务</button>}
+    </div>
+  </> : showStatusBanner && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>;
+
   if (!ready) return <main className="panel" aria-busy="true"><p>正在打开 WebGuide AI…</p></main>;
 
   if (!dock && view.compact) return <main className="panel">
@@ -318,37 +376,8 @@ export function App({ dock = false }: { dock?: boolean }) {
         </select>
       </label>
       {hosted && <HostedLogin signedIn={signedIn} onLogout={() => { if (active) void control({ kind: 'pause' }); }} />}
-      {!hosted && (!dock || !hasSavedKey) && <label>模型 API 密钥
-        <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
-      </label>}
-      <details className="settings" ref={modelDetails}>
-        <summary>模型设置</summary>
-        {!hosted && dock && hasSavedKey && <label>模型 API 密钥
-          <input type="password" value={modelKey} onChange={event => setModelKey(event.target.value)} autoComplete="off" />
-        </label>}
-        {settings.provider === 'custom' && <label>模型 API 地址
-          <input value={settings.address} onChange={event => changeModelAddress(event.target.value)} />
-        </label>}
-        {!hosted && <><label>模型名称
-          <input value={settings.name} onChange={event => setSettings({ ...settings, name: event.target.value })} />
-        </label>
-        <label className="checkbox">
-          <input type="checkbox" checked={settings.useWebSearch}
-            aria-describedby={searchNote ? 'model-search-note' : undefined}
-            onChange={event => setSettings({ ...settings, useWebSearch: event.target.checked })} />
-          联网搜索
-        </label>
-        {searchNote && <p id="model-search-note" className="search-note">{searchNote}</p>}</>}
-        <label className="checkbox">
-          <input type="checkbox" checked={settings.useExperience}
-            onChange={event => setSettings({ ...settings, useExperience: event.target.checked })} />
-          <span>使用导航经验<small className="setting-note">引导时在本机学习和复用经验。开启经验共享后，也会查询共享经验库。</small></span>
-        </label>
-        <label className="checkbox">
-          <input type="checkbox" checked={allowOpenPage} onChange={event => changeAllowOpenPage(event.target.checked)} />
-          允许引导直接打开网页
-        </label>
-      </details>
+      {!hosted && (!dock || !hasSavedKey) && apiKeyField}
+      {modelSettingsSection}
       <div className="actions">
         <button type="submit" disabled={!goal.trim() || (hosted ? !signedIn : !modelKey.trim())}>{resumeAfterModelChange ? '保存并继续' : '开始引导'}</button>
         {pauseOrContinue}
@@ -357,18 +386,7 @@ export function App({ dock = false }: { dock?: boolean }) {
     </form>
     </>}
     {(dock || taskOnAnotherTab) && !showForm && view.goal && <h2 className="current-goal">{view.goal}</h2>}
-    {taskOnAnotherTab ? <>
-      {!editing && <p className="guide-state" data-kind="paused" role="status">原任务已暂停。</p>}
-      {editing && status.kind === 'waiting' && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
-      <div className="actions task-actions">
-        <button type="button" onClick={() => { setEditing(false); setGoal(view.goal); void control({ kind: 'return-to-task' }); }}>回到原页继续</button>
-        {!editing && <button className="quiet" type="button" onClick={() => {
-          setGoal('');
-          setNewTaskAllowOpenPage(view.allowOpenPage);
-          setEditing(true);
-        }}>在此页开始新任务</button>}
-      </div>
-    </> : (!dock || status.text !== initialStatus.text && (active || !editing)) && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>}
+    {statusBanner}
     {!taskOnAnotherTab && status.kind === 'asking' && <form onSubmit={reply}>
       <label>补充说明<input value={answer} onChange={event => setAnswer(event.target.value)} maxLength={500} /></label>
       <button type="submit" disabled={!answer.trim()}>回答并继续</button>

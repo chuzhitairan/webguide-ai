@@ -9,6 +9,12 @@ import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
 import { sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import type { TrialRecord, TrialSnapshot } from './trial-record.js';
 
+/**
+ * 旧版 v1 SQLite 经验核验与到达线索存储。
+ * 即便服务端已启用 Phase 2/3 的 MySQL 经验目录，本库仍继续承载 `/api/v1/experience/arrival-hint`、
+ * `/api/v1/experience/evidence` 以及旧扩展的 `/api/v1/trial-records` 历史表。
+ */
+
 type ExperienceOutcome = 'used' | 'matched' | 'mismatch';
 type ExperienceTally = { matched: number; mismatch: number };
 const outcomeCleanupIntervalMs = 86_400_000;

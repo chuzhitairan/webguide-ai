@@ -8,6 +8,16 @@ import { Trace } from './Trace.js';
 import { Eval } from './Eval.js';
 import './styles.css';
 
+/**
+ * WebGuide AI Phase 3 控制台前端入口。
+ *
+ * 双模式架构：
+ * - **公开演示模式（`?mode=demo` 或未登录）**：只读取随前端一起构建的静态快照
+ *   `demo/{directory,trace,eval}.json`，不向在线 API 发请求，便于脱敏公开展示与离线答辩演示。
+ * - **实时鉴权模式**：请求 `/api/v2/console/session` 验证 HttpOnly 会话 Cookie，按角色
+ *   （`user / maintainer / admin`）解锁个人诊断 Trace、经验审核与目录发布界面。
+ */
+
 const pages = [{ path: '', title: '经验治理' }, { path: 'trace', title: 'Agent Trace' }, { path: 'eval', title: 'Harness Eval' }] as const;
 const roles = { user: '用户', maintainer: '经验维护者', admin: '发布管理员' };
 type Usage = { day: number; dailyTokens: number | null; summaries: { status: string; calls: number; tokens: number; micros: number }[] };
@@ -17,7 +27,7 @@ function DemoDirectory() {
   const [status, setStatus] = useState('正在读取公开目录…');
   useEffect(() => {
     const controller = new AbortController();
-    void request<unknown>(consolePath + 'demo/directory.json', controller).then(value => {
+    void request<unknown>(consolePath + 'demo/directory.json', { signal: controller.signal }).then(value => {
       if (!isPublicDirectory(value)) { setStatus('快照格式无效。'); return; }
       setSnapshot(value);
     }).catch(() => { if (!controller.signal.aborted) setStatus('暂无公开目录快照。'); });
@@ -38,7 +48,7 @@ function UsagePanel() {
   const [notice, setNotice] = useState('正在读取…');
   useEffect(() => {
     const controller = new AbortController();
-    void request<Usage>(consoleApi + '/usage', controller).then(setUsage).catch(error => {
+    void request<Usage>(consoleApi + '/usage', { signal: controller.signal }).then(setUsage).catch(error => {
       if (!controller.signal.aborted) setNotice(messageOf(error));
     });
     return () => controller.abort();
@@ -52,6 +62,7 @@ function UsagePanel() {
 
 function App() {
   const page = pages.find(item => (consolePath + item.path).replace(/\/$/, '') === location.pathname.replace(/\/$/, '')) ?? pages[0];
+  // 显式 `?mode=demo` 跳过 `/session` 探活，确保纯静态演示不会触发任何在线 API 请求。
   const demo = new URLSearchParams(location.search).get('mode') === 'demo';
   const [session, setSession] = useState<ConsoleSession>();
   const [notice, setNotice] = useState(new URLSearchParams(location.search).has('login') ? '该 GitHub 账号暂未开通控制台。' : '');
@@ -59,7 +70,7 @@ function App() {
   useEffect(() => {
     if (demo) return;
     const controller = new AbortController();
-    void request<ConsoleSession>(consoleApi + '/session', controller).then(setSession).catch(error => {
+    void request<ConsoleSession>(consoleApi + '/session', { signal: controller.signal }).then(setSession).catch(error => {
       if (!controller.signal.aborted && !(error instanceof ApiError && [401, 404].includes(error.status))) setNotice(messageOf(error));
     });
     return () => controller.abort();
@@ -70,6 +81,7 @@ function App() {
     try {
       const { authorize } = await request<{ authorize: string }>(consoleApi + '/login', { data: {} });
       const destination = URL.parse(authorize);
+      // 防开放重定向：前端二次核验跳转目标严格指向 GitHub 官方 OAuth 授权端点。
       if (destination?.origin !== 'https://github.com' || destination.pathname !== '/login/oauth/authorize') {
         throw new ApiError(502, '暂时无法开启 GitHub 登录。');
       }

@@ -6,6 +6,18 @@ import { openGovernanceRedis } from './redis.js';
 import { pruneHostedRecords } from '../hosted/metering.js';
 import { pruneNavigationTraces } from '../trace/store.js';
 
+/**
+ * 独立运行的后台消费者容器入口（低连接数、低 CPU 占用的常驻循环）。
+ *
+ * 与在线 HTTP API 拆分为独立进程的原因：
+ * 1. **故障隔离与自愈**：任意存储闪断或 Redis 重启丢失消费者组后，循环将 `ready` 复位为 `false`，
+ *    下次迭代自动重新创建 Stream 消费者组，无需人工重启容器。
+ * 2. **主动让出宿主机 CPU**：即使存在积压，每批处理后仍 `setTimeout(100)` 让出时间片，
+ *    避免单机部署时后台任务抢占在线目录读写和托管 SSE 的响应延迟。
+ * 3. **旁路 TTL 清理**：每 60 秒以小批次清理过期的托管会话、账本与 30 天前的诊断 Trace，
+ *    把大表扫描移出用户请求的热路径。
+ */
+
 const address = process.env.WG_GOVERNANCE_DB_URL?.trim();
 const redisAddress = process.env.WG_GOVERNANCE_REDIS_URL?.trim();
 if (!address || !redisAddress) throw new Error('经验消费者需要 MySQL 和 Redis 地址。');
@@ -38,6 +50,7 @@ try {
     } catch (error) {
       if (!failed) console.warn('[experience-outbox] 暂停消费，等待存储恢复', { code: (error as { code?: string }).code });
       failed = true;
+      // 置空 ready，确保 Redis 重启或 FLUSHDB 后能自动重建消费者组。
       ready = false;
       await setTimeout(1_000);
     }

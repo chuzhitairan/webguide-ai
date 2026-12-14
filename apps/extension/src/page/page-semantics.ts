@@ -1,8 +1,14 @@
+/**
+ * 单节点语义解析器：负责把单个 DOM 元素翻译成引导协议所需的 `Candidate`（不负责编号和遍历预算，由 snapshot.ts 管理）。
+ * 解析管线依次执行：
+ * 1. 控件代理（处理隐藏原生 `<input>` + 可见 `<label>` 的视觉封装）；
+ * 2. 角色推导（显式 ARIA role → 原生标签语义 → 可编辑区 → 定义列表 → 滚动容器 → 独立正文）；
+ * 3. 可见性与视口裁剪检查（兼容 `display: contents`）；
+ * 4. 按优先级提取脱敏名称，并采集 `available`/`expanded`/`selected`/`checked`/`editable`/可滚动状态。
+ */
 import type { Evidence, RecentClick } from '@webguide/shared/guide-protocol';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';
 
-// 将单个 DOM 元素解释成引导所需的角色、名称和可操作状态。
-// 本文件处理浏览器页面的实际结构，观察编号和取样范围由 snapshot.ts 管理。
 export const regionRoles = new Set([
   'alertdialog', 'application', 'article', 'banner', 'complementary', 'contentinfo', 'dialog', 'form', 'grid', 'group',
   'listbox', 'main', 'menu', 'menubar', 'navigation', 'region', 'search', 'table', 'tablist', 'tabpanel', 'toolbar', 'tree', 'treegrid',
@@ -155,8 +161,47 @@ export function standaloneText(element: Element): boolean {
   return true;
 }
 
+function resolveElementRole(control: Element, element: Element, editor: boolean,
+  descriptionRole: string | undefined, scrollRange: number, includeText: boolean): string | undefined {
+  const explicit = semanticRole(control);
+  if (explicit) return explicit;
+  if (editor) return 'textbox';
+  if (descriptionRole) return descriptionRole;
+  if (scrollRange) return 'region';
+  if (includeText && standaloneText(element)) return 'text';
+}
+
+/**
+ * 按精确度从高到低提取元素对外展示的名称：
+ * 1. 列表项/表格行专用短标签（自动剥离行内操作按钮和嵌套条目，避免把整行杂项拼进名字）；
+ * 2. 标准可访问名称（`aria-labelledby` → `aria-label` → 关联 `<label>` → 可见文本 → `title`）；
+ * 3. 表格 `<caption>`；4. 区域直接子标题（`h1`–`h3`/`legend`）；5. 表格表头签名；6. 区域角色名兜底。
+ */
+function resolveElementName(element: Element, control: Element, role: string, isRegion: boolean, document: Document): string {
+  if (role === 'listitem' || control.localName === 'tr') {
+    const entryLabel = listEntryLabel(control);
+    if (entryLabel) return entryLabel;
+  }
+  const accessibleName = controlLabel(control, { useContents: !isRegion, excludeRowActions: objectRoles.has(role) });
+  if (accessibleName) return accessibleName;
+  const tableCaption = element.localName === 'table' ? (element as HTMLTableElement).caption : null;
+  if (tableCaption) {
+    const captionLabel = controlLabel(tableCaption);
+    if (captionLabel) return captionLabel;
+  }
+  const regionHeading = isRegion ? element.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > legend') : null;
+  if (regionHeading && isVisibleTarget(regionHeading, document)) {
+    const headingLabel = controlLabel(regionHeading);
+    if (headingLabel) return headingLabel;
+  }
+  const headerSignature = tableHeaders(element);
+  if (headerSignature) return headerSignature;
+  return isRegion ? role : '';
+}
+
 export function describeElement(element: Element, document: Document, includeText = false): Candidate | undefined {
-  // 一些网站只画出 label，真正的单选框或开关是透明的。用 label 的位置和输入控件的状态。
+  // 隐藏 <input> + 可见 <label> 置换模式：很多自定义开关/单选框会把原生 input 藏起来只画 label。
+  // 这里保留 element 指向可见 <label>（供视口判定和高亮框绘制），把 control 换成隐藏 <input>（读取真实角色、禁用与 checked 状态）。
   const associated = element.localName === 'label' ? (element as HTMLLabelElement).control : null;
   const control = associated?.matches('input[type="radio"], input[type="checkbox"]')
     && !associated.closest('[aria-hidden="true"]') && !isVisibleTarget(associated, document) ? associated : element;
@@ -167,8 +212,7 @@ export function describeElement(element: Element, document: Document, includeTex
   const editor = (control.localName === 'textarea' || control.hasAttribute('contenteditable')
     && (control as HTMLElement).isContentEditable)
     && !control.matches('[readonly], [aria-readonly="true"]') && isEnabledTarget(control);
-  const role = semanticRole(control) ?? (editor ? 'textbox' : undefined) ?? descriptionRole ?? (scrollRange ? 'region' : undefined)
-    ?? (includeText && standaloneText(element) ? 'text' : undefined);
+  const role = resolveElementRole(control, element, editor, descriptionRole, scrollRange, includeText);
   const view = document.defaultView;
   if (!role || !view) return;
   const isRegion = regionRoles.has(role) || scrollRange > 0;
@@ -177,15 +221,7 @@ export function describeElement(element: Element, document: Document, includeTex
     : isVisibleTarget(element, document, { asControlLabel: control !== element }) ? inViewport(element, view) : undefined;
   if (viewport === undefined) return;
 
-  const regionHeading = isRegion ? element.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > legend') : null;
-  // 行内操作可能仅在悬停时出现。它们各有自己的编号，不参与对象名称。
-  const entryLabel = role === 'listitem' || control.localName === 'tr' ? listEntryLabel(control) : '';
-  const tableCaption = element.localName === 'table' ? (element as HTMLTableElement).caption : null;
-  const name = entryLabel || controlLabel(control, { useContents: !isRegion, excludeRowActions: objectRoles.has(role) })
-    || (tableCaption ? controlLabel(tableCaption) : '')
-    || (regionHeading && isVisibleTarget(regionHeading, document) ? controlLabel(regionHeading) : '')
-    || tableHeaders(element)
-    || (isRegion ? role : '');
+  const name = resolveElementName(element, control, role, isRegion, document);
   // 签名的对象名、标点和参数可能分别由内联标签组成。保留可直接搜索的标识符。
   const label = role === 'term' ? name.replace(/\s*([.(])\s*/g, '$1').replace(/\s+([,)])/g, '$1') : name;
   if ((role === 'text' || role === 'term') && !label) return;
@@ -221,7 +257,11 @@ export function describeElement(element: Element, document: Document, includeTex
   };
 }
 
-// 从真实点击路径找最近的控件。跨页保留名称，不保留地址、表单输入或旧编号。
+/**
+ * 从真实点击路径提取可跨页保留的最近点击摘要，并在这里做隐私脱敏：
+ * 只取最近的可见可用控件，将网址替换为 `[地址]`、邮箱替换为 `[邮箱]` 并限制 120 字符，
+ * 不带页面完整路径、表单输入内容或旧观察编号。
+ */
 export function describeClick(path: EventTarget[], document: Document, highlighted?: Evidence): RecentClick | undefined {
   function namedClick(role: string, name: string): RecentClick | undefined {
     const label = name.replace(/https?:\/\/\S+/gi, '[地址]')

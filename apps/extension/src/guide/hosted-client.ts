@@ -5,7 +5,7 @@ import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import { traceAuthPath } from '@webguide/shared/navigation-trace';
 
 export const hostedSessionKey = 'webguide-hosted-session';
-export const traceSessionKey = 'webguide-trace-session';
+const traceSessionKey = 'webguide-trace-session';
 type HostedSession = { accessToken: string; expiresAt: number };
 const errorText: Record<HostedError, string> = {
   capacity: '托管服务暂时繁忙，可以稍后继续。', budget: '已达到今天的托管模型额度。',
@@ -107,7 +107,7 @@ async function signOutExtension(path: string, key: string) {
   if (current?.accessToken === session.accessToken) await browser.storage.session.remove(key);
 }
 
-export async function readHostedEvents(stream: ReadableStream<Uint8Array>, requestId: string,
+async function readHostedEvents(stream: ReadableStream<Uint8Array>, requestId: string,
   progress?: (stage: HostedProgress) => void): Promise<unknown> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();

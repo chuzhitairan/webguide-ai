@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import type { Browser } from 'wxt/browser';
+import { isWebAddress } from './browser-link.js';
 import { dockMessage, goalDraftKey } from './control-messages.js';
 import type { DockPageUpdate } from './control-messages.js';
 
@@ -116,7 +117,7 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     const dock = await getDock(windowId);
     if (!dock || dock.popup) return;
     const tab = await browser.tabs.get(tabId);
-    if (docks.get(windowId) !== dock || !tab.active || tab.windowId !== windowId || !/^https?:\/\//.test(tab.url ?? '')) return;
+    if (docks.get(windowId) !== dock || !tab.active || tab.windowId !== windowId || !isWebAddress(tab.url)) return;
     void events.checkTaskTab(windowId).catch(() => {});
     if (dock.tabId !== tabId) {
       hideDockPage(dock.tabId);

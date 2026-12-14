@@ -6,6 +6,19 @@ import type { createDirectoryCache } from './directory-cache.js';
 import { memoryGate, memoryHigh, memoryLow, pressureKey, redisPrefix, runScript } from './redis.js';
 import type { GovernanceRedis } from './redis.js';
 
+/**
+ * Transactional Outbox 搬运与消费引擎（MySQL `experience_outbox` → Redis Stream）。
+ *
+ * 端到端可靠性闭环：
+ * 1. **滞回背压入队（`publish` Lua）**：同一段 Lua 既用于预询可用配额（仅传 5 个容量参数），
+ *    也用于真正执行 `XADD`；队列长度触及上限或 Redis 内存高水位时拉起暂停标志，降到恢复水位才重启投递。
+ * 2. **无锁争抢认领（`dispatch`）**：MySQL 侧用 `FOR UPDATE SKIP LOCKED` 批量认领到期行并写 `lease_until`，
+ *    若只成功入队了前 `sent` 条，在 `finally` 中立即释放未入队行的租约；已入队行若遇 Redis 丢数据，会在租约到期后重新投递。
+ * 3. **崩溃接管与幂等清理（`consume`）**：先 `XAUTOCLAIM` 接管挂死消费者超时的待确认消息，再 `XREADGROUP` 读新消息；
+ *    每条事件在 MySQL 行锁下幂等执行，完成后以 Lua 原子执行 `XACK + XDEL` 及时回收 Stream 内存。
+ * 4. **指数退避与死信上限**：处理失败时按 `2^attempts` 秒持久化下次重试时间，连续失败达到 `maxAttempts` 次标记 `failed_at` 停止无限重试。
+ */
+
 const stream = redisPrefix + 'outbox';
 const backpressure = stream + ':paused';
 const group = 'webguide';
@@ -25,10 +38,12 @@ end
 if redis.call('EXISTS', KEYS[2]) == 1 and length > resume then return 0 end
 redis.call('DEL', KEYS[2])
 local count = math.min(maximum - length, #ARGV - 5)
+-- 仅传入 5 个容量参数时为“预查询模式”，直接返回本批允许从 MySQL 认领的条数。
 if #ARGV == 5 then return math.min(50, maximum - length) end
 for i = 1, count do redis.call('XADD', KEYS[1], '*', 'event', ARGV[5 + i]) end
 if length + count >= maximum then redis.call('SET', KEYS[2], '1') end
 return count`;
+// 仅当 XACK 确认成功后才执行 XDEL，避免消息未被确认就被提前删掉。
 const finish = `
 if redis.call('XACK', KEYS[1], ARGV[1], ARGV[2]) == 1 then
   return redis.call('XDEL', KEYS[1], ARGV[2])
@@ -52,6 +67,7 @@ export function createOutboxWorker(database: Pool, redis: GovernanceRedis, cache
     const time = Date.now();
     const leaseUntil = time + limits.leaseMs;
     const ids = await inTransaction(database, async connection => {
+      // SKIP LOCKED 跳过正被其他事务锁定的行，让多消费者并发轮询不互相阻塞。
       const pending = await rows<{ id: string }>(connection, `SELECT CAST(id AS CHAR) AS id FROM experience_outbox
         WHERE finished_at IS NULL AND failed_at IS NULL AND ready_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
         ORDER BY ready_at, experience_outbox.id LIMIT ? FOR UPDATE SKIP LOCKED`, [time, time, available]);

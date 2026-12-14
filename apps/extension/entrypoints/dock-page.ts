@@ -120,7 +120,7 @@ export default defineUnlistedScript(() => {
 
   function layout() {
     if (host.hidden || ballDrag.dragging || cardDrag.dragging || !visible || visible.shape === 'status') return;
-    placeDock(host, position, visible?.shape === 'card');
+    placeDock(host, position, visible.shape === 'card');
   }
 
   function updateGrip() {
@@ -135,15 +135,22 @@ export default defineUnlistedScript(() => {
       width: `${width}px`, height: `${bottom - top}px` });
   }
 
+  function resolveSurface(status: HTMLElement | null, before: DockSurface | undefined,
+    loading: boolean, waitingOnBall: boolean): DockSurface | undefined {
+    if (host.hidden) return undefined;
+    if (status) return { element: status, shape: 'status' };
+    if (folded) return { element: ball, shape: 'ball' };
+    if (waitingOnBall) return before;
+    if (loading) return undefined;
+    return { element: frameState === 'failed' ? fallback : frame, shape: 'card' };
+  }
+
   function render() {
     const status = folded ? document.querySelector<HTMLElement>(compactGuideTag) : null;
     const before = visible;
     const loading = !host.hidden && !folded && Boolean(previousUrl) && frameState === 'loading';
     const waitingOnBall = loading && before?.shape === 'ball';
-    const next: DockSurface | undefined = host.hidden ? undefined : status ? { element: status, shape: 'status' }
-      : folded ? { element: ball, shape: 'ball' }
-        : waitingOnBall ? before
-          : !loading ? { element: frameState === 'failed' ? fallback : frame, shape: 'card' } : undefined;
+    const next = resolveSurface(status, before, loading, waitingOnBall);
     const changed = before?.element !== next?.element;
     const from = changed && before?.element.getBoundingClientRect();
     const start = from && from.width ? from : lastBounds;

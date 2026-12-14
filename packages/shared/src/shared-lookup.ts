@@ -1,9 +1,10 @@
 import { isExperienceKey } from './arrival-hint.js';
+import { hostedOrigin } from './hosted.js';
 import { interactionFields, interactionStepLimit, isLookupQuery, pointRoles } from './guide-protocol.js';
 import type { InteractionStep } from './guide-protocol.js';
 
 export const sharedLookupPath = '/api/v1/experience/lookups';
-export const sharedLookupUrl = 'https://webguide.chuzhitairan.com' + sharedLookupPath;
+export const sharedLookupUrl = hostedOrigin + sharedLookupPath;
 export const legacySharedLookupSite = 'www.python.org';
 export const sharedLookupLegacyVersion = 1;
 export const sharedLookupVersion = 2;
@@ -160,7 +161,7 @@ export function parseSharedExperienceCatalog(value: unknown, expectedSite: strin
     if (!item || typeof item !== 'object') return;
     const { id, expiresAt, ...payload } = item as Partial<SharedExperience>;
     const entry = parseSharedExperience(payload);
-    if (entry?.site !== site || typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)
+    if (entry?.site !== site || !isExperienceKey(id)
       || typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) return;
     catalog.push({ ...entry, id, expiresAt });
   }

@@ -5,6 +5,18 @@ import type { SharedExperience, SharedExperienceInput } from '@webguide/shared/s
 import { experienceHash, sharedExperienceId } from '../experience-identity.js';
 import { inTransaction, rows } from './database.js';
 
+/**
+ * Phase 2 MySQL 经验治理目录核心实现。
+ *
+ * 架构职责：
+ * 1. **读写路径分离**：用户提交的经验进入候选表（`experience_candidates`），绝不直接改写线上目录；
+ *    维护者审核（`review`）与管理员发布（`release`）解耦，发布生成不可变快照（`catalog_releases`）。
+ * 2. **站点级串行化 + 乐观锁**：所有写操作通过 `lockSite()` 对 `experience_sites` 加行级 `FOR UPDATE` 锁，
+ *    发布/回滚同时核对 `expectedGeneration`，防止两名管理员并发覆盖彼此的变更。
+ * 3. **Transactional Outbox**：`writeRelease()` 在同一数据库事务内写入快照、递增世代、记录审计并投递
+ *    `catalog-refresh` 事件到 `experience_outbox`，保证缓存最终与主库一致。
+ */
+
 export const candidateLimit = 100;
 type Site = { generation: number; current_release: string | null };
 type SnapshotEntry = { experience_id: string; version_id: string; expires_at: number };
@@ -17,6 +29,10 @@ export class GovernanceError extends Error {
   constructor(public statusCode: 400 | 404 | 409 | 410 | 429, message: string, public retryAfter?: number) { super(message); }
 }
 
+/**
+ * 按站点对 `experience_sites` 行加 InnoDB 行级排他锁（`FOR UPDATE`），
+ * 把同一站点的候选入库、审核、发布、停用和回滚串行化，避免并发事务互相踩踏世代号。
+ */
 export async function lockSite(transaction: PoolConnection, site: string, create = false): Promise<Site> {
   if (create) {
     await transaction.execute(`INSERT INTO experience_sites (site) VALUES (?)
@@ -26,6 +42,11 @@ export async function lockSite(transaction: PoolConnection, site: string, create
     'SELECT generation, current_release FROM experience_sites WHERE site = ? FOR UPDATE', [site]);
   if (!entry) throw new GovernanceError(404, '找不到该站点。');
   return entry;
+}
+
+/** 校验待发布目录条目数不超过单站上限（sharedLookupLimit），在预览与实际落库两处统一复用。 */
+function assertCatalogCapacity(entries: SnapshotEntry[]) {
+  if (entries.length > sharedLookupLimit) throw new GovernanceError(409, '活跃目录已满。请先审核并停用一个现有条目。');
 }
 
 async function ensureVersion(transaction: PoolConnection, entry: SharedExperienceInput, id: string, time: number) {
@@ -54,9 +75,14 @@ async function audit(transaction: PoolConnection, site: string, actor: string, a
     VALUES (?, ?, ?, ?, ?, ?)`, [site, actor, action, target, reason, time]);
 }
 
+/**
+ * 原子写入新一版目录快照：
+ * 在当前事务内依次完成“创建不可变发布清单 → 推进站点 generation → 写入审计日志 → 写入 Outbox 刷新事件”，
+ * 只要任一步骤失败全部回滚，确保主库状态、审计追踪与异步缓存刷新严格一致。
+ */
 async function writeRelease(transaction: PoolConnection, site: string, previous: Site, entries: SnapshotEntry[],
   action: ReleaseAction['action'] | 'import', basedOn: string | null, actor: string, reason: string, time: number) {
-  if (entries.length > sharedLookupLimit) throw new GovernanceError(409, '活跃目录已满。请先审核并停用一个现有条目。');
+  assertCatalogCapacity(entries);
   const releaseId = randomUUID();
   const generation = previous.generation + 1;
   await transaction.execute(`INSERT INTO catalog_releases (id, site, generation, action, based_on, created_at)
@@ -76,11 +102,16 @@ async function writeRelease(transaction: PoolConnection, site: string, previous:
   return { site, releaseId, generation };
 }
 
-async function prepareRelease(transaction: PoolConnection, site: string, siteRow: Site, request: ReleaseAction, time: number) {
-  let basedOn = siteRow.current_release;
-  const before = await snapshotEntries(transaction, basedOn, time);
-  const entries = await (async () => {
-    if (request.action === 'publish') {
+/** 根据发布指令类型（发布/回滚/停用/恢复）推算目标快照条目清单，不修改任何持久化状态。 */
+async function resolveReleaseEntries(
+  transaction: PoolConnection,
+  site: string,
+  before: SnapshotEntry[],
+  request: ReleaseAction,
+  time: number,
+): Promise<{ entries: SnapshotEntry[]; basedOn?: string }> {
+  switch (request.action) {
+    case 'publish': {
       const [candidate] = await rows<SnapshotEntry & { paused_reason: string | null }>(transaction,
         `SELECT v.experience_id, c.version_id, e.paused_reason FROM experience_candidates c
          JOIN governed_versions v ON v.id = c.version_id JOIN governed_experiences e ON e.id = v.experience_id
@@ -88,33 +119,49 @@ async function prepareRelease(transaction: PoolConnection, site: string, siteRow
       if (!candidate) throw new GovernanceError(404, '找不到已批准的候选经验。');
       if (candidate.paused_reason !== null) throw new GovernanceError(409, '该条目已停用，请先复核并解除停用。');
       const { experience_id, version_id } = candidate;
-      return [{ experience_id, version_id, expires_at: time + sharedLookupLifetimeMs }, ...before.filter(entry => entry.experience_id !== experience_id)];
+      return {
+        entries: [
+          { experience_id, version_id, expires_at: time + sharedLookupLifetimeMs },
+          ...before.filter(entry => entry.experience_id !== experience_id),
+        ],
+      };
     }
-    if (request.action === 'rollback') {
+    case 'rollback': {
       const [previous] = await rows<{ id: string }>(transaction,
         'SELECT id FROM catalog_releases WHERE id = ? AND site = ?', [request.releaseId, site]);
       if (!previous) throw new GovernanceError(404, '找不到该站点的发布记录。');
-      basedOn = previous.id;
-      return snapshotEntries(transaction, previous.id, time);
+      return {
+        basedOn: previous.id,
+        // snapshotEntries 会自动过滤已停用和已过期条目，因此回滚也不会把停用条目重新放回线上。
+        entries: await snapshotEntries(transaction, previous.id, time),
+      };
     }
-    const [experience] = await rows<{ id: string }>(transaction,
-      'SELECT id FROM governed_experiences WHERE site = ? AND id = ?', [site, request.experienceId]);
-    if (!experience) throw new GovernanceError(404, '找不到该经验。');
-    const others = before.filter(entry => entry.experience_id !== request.experienceId);
-    if (request.action === 'pause') return others;
-    const [previous] = await rows<SnapshotEntry>(transaction, `SELECT c.experience_id, c.version_id, c.expires_at
-      FROM catalog_release_entries c JOIN catalog_releases r ON r.id = c.release_id
-      WHERE r.site = ? AND c.experience_id = ? AND c.expires_at > ?
-      ORDER BY r.generation DESC LIMIT 1`, [site, request.experienceId, time]);
-    // 导入前停用的条目可能没有发布记录，仍可使用有效的导入版本恢复。
-    const restored = previous ?? (await rows<SnapshotEntry>(transaction, `SELECT experience_id, id AS version_id,
-      imported_expires_at AS expires_at FROM governed_versions
-      WHERE experience_id = ? AND imported_expires_at > ? ORDER BY created_at DESC, id LIMIT 1`, [request.experienceId, time]))[0];
-    if (!restored) throw new GovernanceError(409, '此前发布的版本已过期，请重新提交候选。');
-    return [restored, ...others];
-  })();
-  if (entries.length > sharedLookupLimit) throw new GovernanceError(409, '活跃目录已满。请先审核并停用一个现有条目。');
-  return { before, entries, basedOn };
+    case 'pause':
+    case 'restore': {
+      const [experience] = await rows<{ id: string }>(transaction,
+        'SELECT id FROM governed_experiences WHERE site = ? AND id = ?', [site, request.experienceId]);
+      if (!experience) throw new GovernanceError(404, '找不到该经验。');
+      const others = before.filter(entry => entry.experience_id !== request.experienceId);
+      if (request.action === 'pause') return { entries: others };
+      const [previous] = await rows<SnapshotEntry>(transaction, `SELECT c.experience_id, c.version_id, c.expires_at
+        FROM catalog_release_entries c JOIN catalog_releases r ON r.id = c.release_id
+        WHERE r.site = ? AND c.experience_id = ? AND c.expires_at > ?
+        ORDER BY r.generation DESC LIMIT 1`, [site, request.experienceId, time]);
+      // 导入前停用的条目可能没有发布记录，仍可使用有效的导入版本恢复。
+      const restored = previous ?? (await rows<SnapshotEntry>(transaction, `SELECT experience_id, id AS version_id,
+        imported_expires_at AS expires_at FROM governed_versions
+        WHERE experience_id = ? AND imported_expires_at > ? ORDER BY created_at DESC, id LIMIT 1`, [request.experienceId, time]))[0];
+      if (!restored) throw new GovernanceError(409, '此前发布的版本已过期，请重新提交候选。');
+      return { entries: [restored, ...others] };
+    }
+  }
+}
+
+async function prepareRelease(transaction: PoolConnection, site: string, siteRow: Site, request: ReleaseAction, time: number) {
+  const before = await snapshotEntries(transaction, siteRow.current_release, time);
+  const resolved = await resolveReleaseEntries(transaction, site, before, request, time);
+  assertCatalogCapacity(resolved.entries);
+  return { before, entries: resolved.entries, basedOn: resolved.basedOn ?? siteRow.current_release };
 }
 
 export type CatalogSnapshot = { site: string; generation: number; releaseId: string | null;
@@ -125,6 +172,7 @@ type PublishedCatalog = { site: string; releaseId: string; generation: number; s
 export function createGovernedCatalog(database: Pool, now = Date.now) {
   return {
     async read(site: string): Promise<CatalogSnapshot> {
+      // 单条 LEFT JOIN 一次取回站点世代号与当前发布清单，避免先查站点再查条目产生两次往返或跨版本读裂。
       const found = await rows<Site & Partial<SnapshotEntry> & { payload: string | null }>(database,
         `SELECT s.current_release, s.generation, c.experience_id, c.version_id, c.expires_at, v.payload
         FROM experience_sites s
@@ -204,6 +252,7 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
     preview(site: string, expectedGeneration: number, request: ReleaseAction) {
       return inTransaction(database, async transaction => {
         const siteRow = await lockSite(transaction, site);
+        // 乐观锁：前端展示的世代必须与数据库一致，否则提示刷新后再预览。
         if (siteRow.generation !== expectedGeneration) throw new GovernanceError(409, '目录已有新版本，请刷新后重试。');
         const { before, entries } = await prepareRelease(transaction, site, siteRow, request, now());
         const old = new Map(before.map(entry => [entry.experience_id, entry]));
@@ -221,6 +270,7 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
     release(site: string, expectedGeneration: number, request: ReleaseAction, actor: string, reason: string): Promise<PublishedCatalog> {
       return inTransaction(database, async transaction => {
         const siteRow = await lockSite(transaction, site);
+        // 与 preview 共享同一乐观锁校验，避免预览到确认期间被他人插入发布。
         if (siteRow.generation !== expectedGeneration) throw new GovernanceError(409, '目录已有新版本，请刷新后重试。');
         const time = now();
         const { entries, basedOn } = await prepareRelease(transaction, site, siteRow, request, time);

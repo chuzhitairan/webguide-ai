@@ -9,22 +9,27 @@ import type { SharedExperience } from '@webguide/shared/shared-lookup';
 import type { SharedLookupStore } from './shared-lookup-store.js';
 import { parseTrialRecord, parseTrialSnapshot, trialRecordPath, trialTraceLimits } from './trial-record.js';
 import type { ExperienceEvidenceStore } from './experience-evidence-store.js';
-import type { GovernedCatalog } from './governance/catalog.js';
-import { GovernanceError } from './governance/catalog.js';
-import type { AdmitWrite } from './governance/rate-limit.js';
+import type { GovernedCatalog } from '../governance/catalog.js';
+import { GovernanceError } from '../governance/catalog.js';
+import type { AdmitWrite } from '../governance/rate-limit.js';
+import { createMemoryRateLimit, replyGovernanceError } from '../http-utils.js';
 
-// 各写入接口分别计数，每到下一分钟重新开始。
+/**
+ * 旧版 v1 经验目录、到达线索与试用记录 HTTP 兼容路由。
+ * 当部署启用了 Phase 2 治理目录（governed）时，v1 目录读请求自动改从治理目录读取、
+ * 写请求自动落入候选池等待审核；未启用治理时则回退到本地 SQLite 存储。
+ */
+
+/** 将单机进程内限流器包装为 Fastify onRequest 钩子，在解析请求体之前拦截超限写入。 */
 function limitWritesPerMinute(limit: number, message: string) {
-  let minute = -1;
-  let writes = 0;
+  const check = createMemoryRateLimit(limit, message);
   return async (_request: FastifyRequest, reply: FastifyReply) => {
-    const currentMinute = Math.floor(Date.now() / 60_000);
-    if (minute !== currentMinute) {
-      minute = currentMinute;
-      writes = 0;
+    try {
+      check();
+    } catch (error) {
+      if (error instanceof GovernanceError) return replyGovernanceError(reply, error);
+      throw error;
     }
-    writes += 1;
-    if (writes > limit) return reply.code(429).send({ error: message });
   };
 }
 
@@ -53,9 +58,9 @@ function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore | 
     let entries: SharedExperience[];
     try {
       entries = governed ? (await governed.read(site)).entries.map(entry => {
-        const legacy: SharedExperience & { versionId?: string } = { ...entry };
-        delete legacy.versionId;
-        return legacy;
+        const legacyEntry: SharedExperience & { versionId?: string } = { ...entry };
+        delete legacyEntry.versionId;
+        return legacyEntry;
       }) : store!.list(site);
     } catch (error) {
       if (governed) return reply.code(503).send({ error: '经验目录暂时无法读取。' });
@@ -91,10 +96,7 @@ function registerCatalogRoutes(app: FastifyInstance, store: SharedLookupStore | 
       const { id } = await governed.submit(experience, 'legacy');
       return { id };
     } catch (error) {
-      if (error instanceof GovernanceError) {
-        if (error.retryAfter) reply.header('retry-after', error.retryAfter);
-        return reply.code(error.statusCode).send({ error: error.message });
-      }
+      if (error instanceof GovernanceError) return replyGovernanceError(reply, error);
       return reply.code(503).send({ error: '经验目录暂时无法接收提交。' });
     }
   });

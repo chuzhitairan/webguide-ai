@@ -6,9 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import { arrivalHintPath } from '@webguide/shared/arrival-hint';
 import { createApp } from '../src/app.js';
-import { openExperienceEvidenceStore } from '../src/experience-evidence-store.js';
+import { openExperienceEvidenceStore } from '../src/legacy/experience-evidence-store.js';
 import { sharedLookupLifetimeMs, sharedLookupLimit, sharedLookupPath } from '@webguide/shared/shared-lookup';
-import { openSharedLookupStore } from '../src/shared-lookup-store.js';
+import { openSharedLookupStore } from '../src/legacy/shared-lookup-store.js';
 
 it('停用的经验从新旧目录移除，重复贡献或过期清理都不会撤销停用', async () => {
   const catalog = openSharedLookupStore(':memory:');

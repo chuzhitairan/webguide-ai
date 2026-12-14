@@ -4,6 +4,10 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evalSummary, isEvalReport, isEvalTrial, pairedEval } from '@webguide/shared/harness-eval';
 
+// benchmark-v1 的 6 条 @harness-eval 用例每轮稳定产出 10 条 eval-trial 记录：
+// task-matrix.spec.ts 8 条（含 design-export 的 learn/off/reuse 及 2 条阻断反例）+ guide-targets 1 条 + guide-arrival 1 条。
+const expectedTrialsPerRepeat = 10;
+
 const { values } = parseArgs({ options: {
   suite: { type: 'string', default: 'benchmark' }, output: { type: 'string', default: 'tmp/eval/report.json' },
   repeat: { type: 'string', default: '1' },
@@ -47,8 +51,8 @@ try {
     version: 1, suite: 'benchmark-v1', source: 'simulation', date,
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     browser: `chromium-${chrome.browserVersion}`, model: 'fixed-response-fixture', environment: `${process.platform}-${process.arch}`,
-    seed: 1, passed: result.status === 0 && expected && summary.falseCompletions === 0 && trials.length === 10 * repeat
-      && paired.length === repeat, trials,
+    seed: 1, passed: result.status === 0 && expected && summary.falseCompletions === 0
+      && trials.length === expectedTrialsPerRepeat * repeat && paired.length === repeat, trials,
   };
   if (!isEvalReport(report)) throw new Error('评测结果不完整，无法生成有效报告。');
   await mkdir(dirname(resolve(values.output)), { recursive: true });

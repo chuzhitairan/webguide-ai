@@ -18,7 +18,7 @@ export const qwenTransport: ModelTransport = {
       body: {
         model: config.name,
         input: { messages },
-        // DashScope uses an HTTP header to enable streaming. This request uses the default single JSON response.
+        // DashScope 通过 HTTP 请求头开启流式输出；这里使用默认的单次 JSON 响应。
         parameters: {
           result_format: 'message',
           max_tokens: modelOutputTokens,
@@ -39,7 +39,7 @@ export const qwenTransport: ModelTransport = {
     if (typeof response?.code === 'string' && response.code) return { ...reply, searchError: true };
     if (!Array.isArray(searchResults)) return reply;
 
-    // The search metadata carries the provider's URLs. The assistant's text may contain unverified URLs.
+    // 搜索元数据里携带的是服务商返回的真实来源网址；模型正文里的网址可能未经核验，不能直接使用。
     const sources: SearchSource[] = [];
     for (const source of searchResults) {
       if (source && typeof source === 'object' && 'url' in source && 'title' in source) {

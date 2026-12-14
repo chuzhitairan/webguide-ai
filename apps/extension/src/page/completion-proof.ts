@@ -1,3 +1,14 @@
+/**
+ * 内容脚本侧的终点真值核验器（对抗模型幻觉的最后一道防线）。
+ * 与后台完成规划器（`apps/extension/src/guide/completion.ts`）成对工作：
+ * 模型只能声称某个条件已完成并给出 `checks`，本模块会在真实网页里逐条重读实时 DOM 属性，
+ * 并按 4 类条件分别校验语义充分性，防止“只看到按钮/导航链接就谎称已完成”：
+ * - `point`：目标控件必须可用、具备可操作角色、匹配 `label`，且通过同名消歧 `provesScope`；
+ * - `arrival`：编辑器到达需核对同内容区标题 + `editable:true`；定义到达需核对同组 `term` + `text`；
+ *   普通界面到达需核对标题/区域 + 同内容区的正文/非链接控件或同页头当前页自指标签；
+ * - `page`：核对真实的 `checked`/`selected`/字号变化/`unchanged`、收起态摘要控件或状态提示/正文声明；
+ * - `disclosure`：核对折叠控件或受控面板的 `expanded` 状态。
+ */
 import { matchesEvidenceCheck, pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';
 import { pointScopeIds } from '../guide/completion.js';
@@ -104,6 +115,12 @@ function verifyState(page: ProofPage, matches: Match[], labels: Evidence[]): boo
     target => target.evidence.role === 'text' && target.element.localName === 'p');
 }
 
+/**
+ * 逐条重读 `proof.checks` 的实时 DOM 值并校验可见性。
+ * `stateOnly` 例外规则：当用户刚操作过的选项或面板被收起后，节点不再位于视口内（`viewport: false`），
+ * 仅允许在严格限定的只读状态场景下放行（`page` 的 `checked`/`unchanged`/`label`、
+ * `disclosure` 的面板 `expanded`/`label`、或 `point` 关联受控面板的 `label`），绝不允许伪装成可见控件。
+ */
 function matchesProof(page: ProofPage, proof: PageProof, mayBeOffscreen: boolean): Match[] | undefined {
   const pointPanel = proof.source === 'point' ? page.resolve(proof.targetId)?.panel : undefined;
   const siteStates = page.readSiteState();

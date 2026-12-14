@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { consoleApi, consolePath } from '@webguide/shared/console';
 import { evalSummary, isEvalReport, isPublicEval, pairedEval } from '@webguide/shared/harness-eval';
 import type { EvalReport, EvalRun, EvalStrategy, EvalTrial } from '@webguide/shared/harness-eval';
 import { messageOf, request } from './api.js';
+
+/**
+ * Harness Eval 可复现评测对比面板。
+ * 支持公开快照内策略对比（如“关闭经验” vs “复用经验”），以及治理角色登录后的跨报告档案对比；
+ * 通过 `sameConditions` 门禁防止把不同来源、套件、浏览器或随机种子的报告强行混做配对检验。
+ */
 
 const sources = { replay: '离线回放', simulation: '模拟页面', 'real-site': '真实站点抽样' };
 const strategies = { off: '关闭经验', learn: '首次学习', reuse: '复用经验' };
@@ -50,13 +56,14 @@ export function Eval({ internal }: { internal: boolean }) {
   const [selected, setSelected] = useState('');
   const [compare, setCompare] = useState('');
   const [loaded, setLoaded] = useState<Record<string, EvalReport>>({});
+  const loadedRef = useRef<Record<string, EvalReport>>({});
   const [left, setLeft] = useState<EvalStrategy>('off');
   const [right, setRight] = useState<EvalStrategy>('reuse');
   const [notice, setNotice] = useState('正在读取公开评测…');
   const [serverNotice, setServerNotice] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    void request<unknown>(consolePath + 'demo/eval.json', controller).then(value => {
+    void request<unknown>(consolePath + 'demo/eval.json', { signal: controller.signal }).then(value => {
       if (isPublicEval(value)) setSnapshot(value.report);
       else setNotice('公开评测快照格式无效。');
     }).catch(() => { if (!controller.signal.aborted) setNotice('暂无公开评测快照。'); });
@@ -65,20 +72,24 @@ export function Eval({ internal }: { internal: boolean }) {
   useEffect(() => {
     if (!internal) return;
     const controller = new AbortController();
-    void request<EvalRun[]>(consoleApi + '/evaluations', controller).then(setRuns).catch(error => {
+    void request<EvalRun[]>(consoleApi + '/evaluations', { signal: controller.signal }).then(setRuns).catch(error => {
       if (!controller.signal.aborted) setServerNotice(messageOf(error));
     });
     return () => controller.abort();
   }, [internal]);
   useEffect(() => {
     if (!internal) return;
-    const controller = new AbortController();
-    const ids = [...new Set([selected, compare])].filter(Boolean);
+    // 只拉取尚未缓存在 loaded 中的报告，避免反复切换下拉选项时重复请求同一份不可变评测档案。
+    const ids = [...new Set([selected, compare])].filter(id => id && !loadedRef.current[id]);
     setServerNotice('');
+    if (!ids.length) return;
+    const controller = new AbortController();
     for (const id of ids) {
-      void request<unknown>(consoleApi + '/evaluation?id=' + id, controller).then(report => {
-        if (isEvalReport(report)) setLoaded(previous => ({ ...previous, [id]: report }));
-        else setServerNotice('评测报告格式无效。');
+      void request<unknown>(consoleApi + '/evaluation?id=' + id, { signal: controller.signal }).then(report => {
+        if (isEvalReport(report)) {
+          loadedRef.current[id] = report;
+          setLoaded(previous => ({ ...previous, [id]: report }));
+        } else setServerNotice('评测报告格式无效。');
       }).catch(error => { if (!controller.signal.aborted) setServerNotice(messageOf(error)); });
     }
     return () => controller.abort();
@@ -86,6 +97,7 @@ export function Eval({ internal }: { internal: boolean }) {
 
   const report = internal && selected ? loaded[selected] : snapshot;
   const other = internal && compare ? loaded[compare] : report;
+  // 配对检验前提门禁：仅当两份报告的评测来源、套件、浏览器、系统环境与随机种子完全一致时才做配对统计与 Token 节省率计算。
   const sameConditions = report && other && report.source === other.source && report.suite === other.suite
     && report.browser === other.browser && report.environment === other.environment && report.seed === other.seed;
   const baseline = report?.trials.filter(trial => trial.strategy === left) ?? [];

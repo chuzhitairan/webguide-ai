@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import type { ExperienceCatalog, ExperienceEntry } from '@webguide/shared/experience-catalog';
 
-export { experienceForSite } from '@webguide/shared/experience-catalog';
-export type { ExperienceCatalog, ExperienceEntry } from '@webguide/shared/experience-catalog';
+/**
+ * 读取并校验仓库内置的静态导航经验目录（experience-catalog.json）。
+ * 该目录面向本机直连引导与托管网关提供已人工验证的站点操作提示。
+ */
 
 function isEntry(value: unknown): value is ExperienceEntry {
   if (!value || typeof value !== 'object') return false;

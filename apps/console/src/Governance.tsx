@@ -4,6 +4,18 @@ import type { ConsoleSession, DirectoryStatus, OutcomeDay } from '@webguide/shar
 import type { SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { ApiError, messageOf, request } from './api.js';
 
+/**
+ * 经验目录治理工作台（仅对 `maintainer` 审核者与 `admin` 发布管理员开放）。
+ *
+ * 交互与安全机制：
+ * 1. **为何调用 `/api/v2/admin/experience/`**：生产环境中 Caddy 网关将浏览器发往该前缀的公网请求
+ *    透明重写到后端的 `/api/v2/console/experience/`（仅认 Web 会话 Cookie + CSRF），
+ *    从而把后端原生的 CLI Bearer 令牌入口完全封锁在内网容器里。
+ * 2. **两段式变更预览 + 409 乐观锁自动刷新**：发布、停用、恢复、回滚均先调用 `POST preview`
+ *    展示目录条目增删改差异，再由管理员填写审计原因提交 `POST releases`；若期间世代已被他人推进，
+ *    后端返回 409，`recover()` 会自动清空当前草稿并刷新最新站点快照。
+ */
+
 const endpoint = '/api/v2/admin/experience/';
 type Sites = { sites: DirectoryStatus[]; next?: string };
 type Candidate = { id: string; entry?: SharedExperienceInput; source: string; status: string; receivedAt: number };
@@ -59,7 +71,7 @@ export function Governance({ session }: { session: ConsoleSession }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void request<Sites>(endpoint + 'sites', controller).then(result => {
+    void request<Sites>(endpoint + 'sites', { signal: controller.signal }).then(result => {
       setSites(result);
       setSelected(current => current || result.sites[0]?.site || '');
     }).catch(error => { if (!controller.signal.aborted) setNotice(messageOf(error)); });
@@ -94,6 +106,7 @@ export function Governance({ session }: { session: ConsoleSession }) {
 
   function recover(error: unknown) {
     setNotice(messageOf(error));
+    // 409 代表目录世代已变更（乐观锁冲突）：丢弃基于旧世代的预览表单并立刻重新拉取最新数据。
     if (error instanceof ApiError && error.status === 409) {
       setJob(undefined);
       setReload(value => value + 1);
@@ -128,6 +141,14 @@ export function Governance({ session }: { session: ConsoleSession }) {
     finally { setBusy(false); }
   }
 
+  /** 为发布预览列表解析条目的可读名称：优先从线上条目找，新增发布时回退到当前待发布候选。 */
+  function previewEntryLabel(id: string) {
+    const published = detail?.entries.find(entry => entry.id === id);
+    const candidateId = job && 'change' in job && 'candidateId' in job.change ? job.change.candidateId : undefined;
+    const pending = candidateId ? candidates.find(entry => entry.entry && entry.id === candidateId)?.entry : undefined;
+    return name(published ?? pending);
+  }
+
   const hits = detail?.days.reduce((sum, day) => sum + day.matched, 0) ?? 0;
   const misses = detail?.days.reduce((sum, day) => sum + day.mismatch, 0) ?? 0;
   return <div className="governance">
@@ -154,7 +175,7 @@ export function Governance({ session }: { session: ConsoleSession }) {
           {'preview' in job && <p>世代 {job.preview.generation} · 条目 {job.preview.previousCount} → {job.preview.nextCount} ·
             新增 {job.preview.added.length} · 停止分发 {job.preview.removed.length} · 更新 {job.preview.updated.length}</p>}
           {'preview' in job && <ul>{[...job.preview.added, ...job.preview.removed, ...job.preview.updated].map(id =>
-            <li key={id}>{name(detail.entries.find(entry => entry.id === id) ?? candidates.find(entry => entry.entry && 'candidateId' in job.change && entry.id === job.change.candidateId)?.entry)} · {id.slice(0, 10)}</li>)}</ul>}
+            <li key={id}>{previewEntryLabel(id)} · {id.slice(0, 10)}</li>)}</ul>}
           <label>原因<input autoFocus maxLength={200} required value={reason} onChange={event => setReason(event.target.value)} /></label>
           <div className="actions"><button disabled={busy || !reason.trim()}>确认</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => setJob(undefined)}>取消</button></div>

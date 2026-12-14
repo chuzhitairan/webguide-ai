@@ -1,20 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { GovernanceError } from './catalog.js';
-import { redisPrefix, runScript } from './redis.js';
+import { redisClock, redisPrefix, runScript } from './redis.js';
 import type { GovernanceRedis } from './redis.js';
+
+/**
+ * 基于 Redis ZSET 的双维度原子滑动窗口限流器（全局总量 + 单来源配额）。
+ *
+ * 设计要点：
+ * 1. **先校验后写入（Reject-Before-Insert）**：脚本先清理滑出窗口的旧成员并同时检查总配额与单来源配额；
+ *    只有全部放行时才执行 `ZADD`，避免恶意刷流量时被拒请求反向撑爆 Redis 内存。
+ * 2. **来源哈希隔离**：IP 或账号标识经 SHA-256 摘要后拼接为键名，既防特殊字符注入，也不在 Redis 中留存明文 IP。
+ * 3. **精确 Retry-After**：超限时取出窗口内最早一条记录的时间戳，算出还需等待多少秒才能腾出首个配额。
+ */
 
 export type WriteScope = 'candidate' | 'distribution' | 'outcome';
 export type AdmitWrite = (scope: WriteScope, source: string) => Promise<void>;
 const windowMs = 60_000;
 
 const slidingWindow = `
-local time = redis.call('TIME')
-local now = time[1] * 1000 + math.floor(time[2] / 1000)
+${redisClock}
 local window = tonumber(ARGV[2])
 for i, key in ipairs(KEYS) do
   redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
   if redis.call('ZCARD', key) >= tonumber(ARGV[i + 2]) then
     local first = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    -- 最早记录滑出窗口的时刻为 first + window，向上取整得到客户端应等待的秒数。
     return math.ceil((tonumber(first[2]) + window - now) / 1000)
   end
 end
