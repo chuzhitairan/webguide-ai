@@ -11,6 +11,33 @@ async function dismissFirstUse(card: FrameLocator | Page) {
 
 test.use({ launchInDock: true });
 
+test('浏览器内部页禁用工具栏，进入普通网页后恢复浮窗', async ({ extension: { panel, activate } }) => {
+  const context = panel.context();
+  const worker = context.serviceWorkers()[0];
+  const site = await context.newPage();
+  const url = 'https://workspace.example/dock-allowed';
+  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<main>Workspace</main>' }));
+
+  const actionEnabled = () => worker.evaluate(async () => {
+    const { action, tabs } = Reflect.get(globalThis, 'chrome');
+    const [tab] = await tabs.query({ active: true, lastFocusedWindow: true });
+    return action.isEnabled(tab.id);
+  });
+  await site.goto('chrome://extensions/');
+  await site.bringToFront();
+  await expect.poll(actionEnabled).toBe(false);
+
+  await site.goto(url);
+  await expect.poll(actionEnabled).toBe(true);
+  await activate(site);
+  const card = site.frameLocator('webguide-dock iframe');
+  await dismissFirstUse(card);
+  await expect(card.getByLabel('我想做什么')).toBeVisible();
+
+  await site.goto('chrome://newtab/');
+  await expect.poll(actionEnabled).toBe(false);
+});
+
 test('浮窗的公开地址不带授权信息，复制该地址的新框架不会启动控制界面', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/dock-document';
   const page = await panel.context().newPage();

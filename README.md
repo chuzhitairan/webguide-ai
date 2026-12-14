@@ -2,7 +2,7 @@
 
 WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协作时，组员可以直接说出想做的事。AI 根据眼前的页面给出高亮和提示，用户自己操作，扩展随后核对结果。
 
-**下载扩展**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.11（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用)
+**下载扩展**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.12（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
 
 **当前进度**　扩展支持自然语言目标、局部补看、操作后复查和故障恢复，并用个人 API 密钥直连模型。GitHub、Figma 和维基百科已有实测记录。[工程进度](docs/README.md) · [真实站点验证](docs/design/导航Harness-真实站点验证-2026-11-23.md)
 
@@ -12,7 +12,7 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 
 ### 安装扩展
 
-1. 下载 [v0.0.11 安装包][preview-zip]并解压到一个固定文件夹。
+1. 下载 [v0.0.12 安装包][preview-zip]并解压到一个固定文件夹。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
 3. 打开「开发者模式」，点「加载解压缩的扩展」。找到 `manifest.json`，选中直接包含它的文件夹。
 
@@ -25,6 +25,8 @@ WebGuide AI 是一款网页操作引导扩展。第一次用 GitHub 等工具协
 3. 输入一个具体目标，例如 `在这个 GitHub 仓库中找到 Releases 入口`，点「开始引导」。蓝框会指向当前建议的控件。屏外控件可能随自动滚动进入视口，由你点击并继续操作。
 
 密钥保存在当前浏览器会话中。退出浏览器后需要再次填写。如果扩展询问细节，可以补充目标再继续。
+
+收到托管邀请的用户，可以从「模型服务」选择「WebGuide 托管（邀请制）」并用 GitHub 登录，由 WebGuide 服务调用模型。
 
 ### 使用卡片和悬浮球
 
@@ -116,7 +118,7 @@ npm run check
 
 本地的上游学习副本放在 `research/repos/`，教师原始资料放在 `软工设计课/`，临时输出放在 `tmp/`。研究结论、来源与可复用的实验脚本随仓库维护，访谈只提交获准的匿名摘要。
 
-[preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.11/webguide-ai-v0.0.11-chrome-edge.zip
+[preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.12/webguide-ai-v0.0.12-chrome-edge.zip
 
 ## AI 使用
 
