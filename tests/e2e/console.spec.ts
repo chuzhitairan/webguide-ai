@@ -89,6 +89,6 @@ test('维护者能切换报告，真实站点抽样和模拟页分别展示统�
   await page.getByLabel('对比报告').selectOption(id);
   await expect(page.getByText('评测来源或环境不同，分别展示统计。')).toBeVisible();
   await expect(page.getByRole('heading', { name: '对比报告逐项结果' })).toBeVisible();
-  await expect(page.getByText(/真实站点抽样 ·/)).toBeVisible();
+  await expect(page.getByRole('paragraph').filter({ hasText: /真实站点抽样 ·/ })).toBeVisible();
   await expect(page.getByText(/Token 节省率/)).toHaveCount(0);
 });
