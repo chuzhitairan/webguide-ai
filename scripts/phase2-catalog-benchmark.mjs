@@ -4,7 +4,7 @@ import { openGovernanceDatabase } from '../apps/api/dist/governance/database.js'
 import { createGovernedCatalog } from '../apps/api/dist/governance/catalog.js';
 import { createDirectoryCache, withDirectoryCache } from '../apps/api/dist/governance/directory-cache.js';
 import { openGovernanceRedis } from '../apps/api/dist/governance/redis.js';
-import { openSharedLookupStore } from '../apps/api/dist/shared-lookup-store.js';
+import { openSharedLookupStore } from '../apps/api/dist/legacy/shared-lookup-store.js';
 
 for (const [variable, databaseName] of [['WG_GOVERNANCE_DB_URL', '/webguide_test'], ['WG_GOVERNANCE_REDIS_URL', '/13']]) {
   const url = URL.parse(process.env[variable] ?? '');
@@ -29,13 +29,13 @@ async function concurrent(list, workers, execute) {
   }));
 }
 
-async function measure(workload, fetch) {
+async function measure(workload, runRead) {
   const times = [];
   queries = 0;
   const started = performance.now();
   await concurrent(workload, 16, async site => {
     const start = performance.now();
-    await fetch(site);
+    await runRead(site);
     times.push(performance.now() - start);
   });
   const duration = performance.now() - started;

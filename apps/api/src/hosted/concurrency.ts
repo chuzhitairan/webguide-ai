@@ -1,9 +1,14 @@
 import type { GovernanceRedis } from '../governance/redis.js';
-import { redisPrefix, runScript } from '../governance/redis.js';
+import { redisClock, redisPrefix, runScript } from '../governance/redis.js';
+
+/**
+ * 托管 SSE 流并发闸门（全局最多 8 路并发、单账号最多 2 路并发）。
+ * 用 ZSET 成员的 score 保存每条流的租期到期时间：正常结束时显式 `ZREM` 释放，
+ * 若进程异常崩溃，租约到期后会被后续请求的 `ZREMRANGEBYSCORE` 自动回收。
+ */
 
 const acquire = `
-local time = redis.call('TIME')
-local now = time[1] * 1000 + math.floor(time[2] / 1000)
+${redisClock}
 for i, key in ipairs(KEYS) do
   redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
   if redis.call('ZCARD', key) >= tonumber(ARGV[2 + i]) then return 0 end

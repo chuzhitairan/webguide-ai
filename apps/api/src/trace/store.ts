@@ -1,6 +1,17 @@
 import type { Pool } from 'mysql2/promise';
 import type { TraceAttempt, TraceBatch, TraceDetail, TraceEvent, TraceMode } from '@webguide/shared/navigation-trace';
+import { consolePageSize } from '../console/read-model.js';
 import { inTransaction, rows } from '../governance/database.js';
+
+/**
+ * 导航诊断 Trace 持久化存储与跨账号防冒领校验。
+ *
+ * 安全与一致性约束：
+ * 1. **归属权核验（防跨用户伪造/关联他人数据）**：
+ *    - 写入批次时锁定 `navigation_traces` 行并核对 `(id, github_id, mode)`，阻止另一账号向既有 `runId` 追加事件；
+ *    - 事件若携带托管 `requestId`，必须全部存在于当前用户的 `hosted_requests` 表中，防止借由 Trace 详情窥探他人的模型用量。
+ * 2. **乱序幂等**：每条 Span 以 `(run_id, sequence)` 为主键去重写入，终态仅在 `result_sequence` 严格更大时才推进。
+ */
 
 const retentionMs = 30 * 86_400_000;
 export class TraceConflict extends Error {}
@@ -11,11 +22,13 @@ export function createTraceStore(database: Pool, now = Date.now) {
       return inTransaction(database, async transaction => {
         await transaction.execute(`INSERT INTO navigation_traces (id, github_id, mode, created_at) VALUES (?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE id = navigation_traces.id`, [batch.runId, githubId, batch.mode, now()]);
+        // 核对 runId 归属当前 githubId 且运行模式一致；若 runId 属于他人，查询为空并立即抛 TraceConflict(409)。
         const [owner] = await rows<{ mode: TraceMode }>(transaction,
           'SELECT mode FROM navigation_traces WHERE id = ? AND github_id = ? FOR UPDATE', [batch.runId, githubId]);
         if (owner?.mode !== batch.mode) throw new TraceConflict();
         const references = [...new Set(batch.events.flatMap(event => event.requestId ?? []))];
         if (references.length) {
+          // 逐一核验引用的托管请求编号归属本人，防止伪造他人 requestId 在 Trace 详情里拼接出他人的 Token 账单。
           const known = await rows(transaction, `SELECT id FROM hosted_requests WHERE github_id = ? AND id IN (${references.map(() => '?').join(',')})`,
             [githubId, ...references]);
           if (known.length !== references.length) throw new TraceConflict();
@@ -37,8 +50,8 @@ export function createTraceStore(database: Pool, now = Date.now) {
     },
     async list(githubId: string, offset: number) {
       return rows<{ id: string; createdAt: number; mode: TraceMode; result: string | null }>(database, `SELECT id, created_at AS createdAt, mode, result
-        FROM navigation_traces WHERE github_id = ? AND created_at >= ? ORDER BY created_at DESC, id LIMIT 25 OFFSET ?`,
-      [githubId, now() - retentionMs, offset]);
+        FROM navigation_traces WHERE github_id = ? AND created_at >= ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
+      [githubId, now() - retentionMs, consolePageSize, offset]);
     },
     async detail(githubId: string, id: string): Promise<TraceDetail | undefined> {
       const [run] = await rows<Pick<TraceDetail, 'mode' | 'createdAt'>>(database, `SELECT mode, created_at AS createdAt

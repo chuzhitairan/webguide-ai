@@ -1,9 +1,10 @@
 import { isExperienceKey, parseArrivalEvidence, verifiedArrivalKind } from './arrival-hint.js';
 import type { ArrivalEvidence } from './arrival-hint.js';
+import { hostedOrigin } from './hosted.js';
 import { isExperienceSite } from './shared-lookup.js';
 
 export const experienceEvidencePath = '/api/v1/experience/evidence';
-export const experienceEvidenceUrl = 'https://webguide.chuzhitairan.com' + experienceEvidencePath;
+export const experienceEvidenceUrl = hostedOrigin + experienceEvidencePath;
 
 type EvidenceSource = { site: string; runId: string };
 export type ExperienceEvidence = EvidenceSource & (

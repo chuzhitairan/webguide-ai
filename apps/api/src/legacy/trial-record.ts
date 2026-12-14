@@ -1,15 +1,20 @@
+/**
+ * 旧版 v1 试用记录（`/api/v1/trial-records`）的协议常量与严格字段校验。
+ * 供旧版扩展上报试用进度快照与用户反馈时保持向后兼容，拒绝未知字段以防隐私泄露。
+ */
+
 export const trialRecordPath = '/api/v1/trial-records';
 export const trialRecordUrl = 'https://webguide.chuzhitairan.com' + trialRecordPath;
-export const trialTextLimits = { goal: 500, site: 253, feedback: 800 };
+const trialTextLimits = { goal: 500, site: 253, feedback: 800 };
 export const trialTraceLimits = { events: 48, detail: 9000, bytes: 512 * 1024 };
 
-export const trialOutcomes = { completed: '完成了', blocked: '卡住了', stopped: '我提前结束了' };
-export const trialStages = {
+const trialOutcomes = { completed: '完成了', blocked: '卡住了', stopped: '我提前结束了' };
+const trialStages = {
   reading: '正在观察或判断', guiding: '已给出指引', asking: '等待补充说明', waiting: '等待页面或用户操作',
   paused: '引导已暂停', complete: '扩展报告完成', confirm: '等待确认', stopped: '引导已停止',
 };
 
-export type TrialSummary = {
+type TrialSummary = {
   goal: string;
   site: string;
   guideStage: keyof typeof trialStages;
@@ -20,7 +25,7 @@ export type TrialSummary = {
 export type TrialRecord = TrialSummary & { id: string; outcome: keyof typeof trialOutcomes; feedback: string };
 
 type TrialFacts = Omit<TrialSummary, 'goal'>;
-export type TrialEvent = { kind: 'stage' | 'model' | 'click' | 'highlight' | 'experience'; atMs: number; detail: string };
+type TrialEvent = { kind: 'stage' | 'model' | 'click' | 'highlight' | 'experience'; atMs: number; detail: string };
 export type TrialSnapshot = TrialFacts & { kind: 'snapshot'; id: string; revision: number; goal?: string; events?: TrialEvent[] };
 
 function isTrialEvent(input: unknown): input is TrialEvent {

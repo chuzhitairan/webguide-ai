@@ -1,3 +1,10 @@
+/**
+ * 模型调用的双层预算与纠错重试控制器。
+ * 采用“任务级 + 回合级”双预算约束，防止单任务失控消耗费用或卡死页面：
+ * - 任务级预算：`guideRequestLimit = 12` 次模型请求，贯穿暂停、换页与续跑，由调用方持久化；
+ * - 回合级预算：每轮最多 `maxJudgments = 3` 次判断、总耗时不超过 `roundTimeMs = 45_000` ms
+ *   （仅计模型等待与本地核对耗时，不计用户阅读与操作的时间）。
+ */
 import { guideFeedbackLimit } from '@webguide/shared/guide-protocol';
 import type { Decision, GuideRequest } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
@@ -78,6 +85,11 @@ export function createModelBudget(options: { choose: ChooseGuide; useNativeSearc
         signal.throwIfAborted();
         const fallback = error instanceof RejectedGuideDecision && error.fallback
           ? { result: error.fallback, finishOnly: false } : undefined;
+        // 错误重试分层：
+        // - 不可重试（直接抛出或采用 fallback）：联网检索失败、密钥/权限访问错误、单次请求超时，
+        //   或已处于只用现有证据收尾阶段、本轮已用完唯一一次自动重试、任务总额度耗尽；
+        // - 可重试一次：临时网络/格式波动直接原样重试；协议校验拒绝（RejectedGuideDecision）则把
+        //   拒绝原因翻译成纠错提示，并在仍有额度时顺带执行本地只读补看再发纠错请求。
         if (error instanceof GuideSearchError || error instanceof GuideModelAccessError
           || error instanceof GuideResponseTimeout || finishWithKnownEvidence || retried || used >= guideRequestLimit) {
           if (fallback) return fallback;

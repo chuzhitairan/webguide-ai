@@ -435,6 +435,18 @@ thead th {
     flex-wrap: wrap;
   }
 }
-.eval-controls { display: flex; flex-wrap: wrap; gap: .85rem; }
-.eval-controls label { flex: 1 1 13rem; min-width: 0; }
-.muted { color: var(--wg-muted); overflow-wrap: anywhere; }
+.eval-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .85rem;
+}
+
+.eval-controls label {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
+
+.muted {
+  color: var(--wg-muted);
+  overflow-wrap: anywhere;
+}

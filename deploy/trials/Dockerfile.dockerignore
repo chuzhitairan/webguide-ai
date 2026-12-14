@@ -1,24 +1,26 @@
+# 默认忽略全部文件，只允许构建后端 API 镜像所需的清单与源码进入上下文。
 **
 !package.json
 !package-lock.json
 !tsconfig.base.json
-!apps/
-!apps/api/
 !apps/api/package.json
 !apps/api/tsconfig.json
-!apps/api/src/
 !apps/api/src/**
-!apps/extension/
 !apps/extension/package.json
-!packages/
-!packages/shared/
+!apps/console/package.json
 !packages/shared/package.json
 !packages/shared/tsconfig.json
 !packages/shared/experience-catalog.json
-!packages/shared/src/
 !packages/shared/src/**
-!packages/model-client/
 !packages/model-client/package.json
 !packages/model-client/tsconfig.json
-!packages/model-client/src/
 !packages/model-client/src/**
+
+# 兜底排除敏感环境文件、依赖与本地构建产物。
+**/.env
+**/.env.*
+**/node_modules/**
+**/dist/**
+**/.output/**
+**/.wxt/**
+**/*.tsbuildinfo

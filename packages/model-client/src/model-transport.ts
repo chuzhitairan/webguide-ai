@@ -1,3 +1,10 @@
+/**
+ * 多厂商模型传输层的统一适配与分发入口：
+ * 1. 先按接口 URL 路径后缀（经由 `modelEndpoint`）分派到各厂商原生协议
+ *    （OpenAI Responses、Anthropic Messages、Gemini Interactions / GenerateContent、DashScope）；
+ * 2. 其余地址统一走 OpenAI 兼容的 Chat Completions 传输层，并按域名覆写差异化的
+ *    推理参数、JSON 模式开关与联网搜索协议（如禁用 OpenRouter 账户级旧搜索插件）。
+ */
 import { anthropicTransport, geminiGenerateTransport, geminiTransport } from './model-native-transports.js';
 import { openAIChatSearchBody, openAIResponsesTransport, readOpenAIChatSources } from './model-openai-transport.js';
 import { qwenTransport } from './model-qwen-transport.js';
@@ -90,7 +97,7 @@ const chatSearchTools: Record<ChatSearchProtocol, ChatSearch> = {
   openrouter: citationSearch({ tools: [{ type: 'openrouter:web_search', parameters: { max_total_results: 6 } }] }),
 };
 
-// Chat Completions 兼容服务可以有自己的推理参数和支持的 JSON 模式。
+// OpenAI 兼容服务在 Chat Completions 下仍有厂商差异：这里按主机名覆写推理参数和 JSON 输出模式。
 function ordinaryChatOptions(config: ModelConfig, hostname: string): Record<string, unknown> {
   const json = { response_format: { type: 'json_object' }, reasoning_effort: config.reasoningEffort };
   switch (hostname) {
@@ -118,7 +125,8 @@ function chatTransport(url: URL, searchTool?: ChatSearch): ModelTransport {
       const body = { model: config.name, messages, stream: false,
         ...(hostname === 'api.openai.com' || hostname === 'api.groq.com'
           ? { max_completion_tokens: modelOutputTokens } : { max_tokens: modelOutputTokens }),
-        // 保持联网状态由扩展开关控制。禁用 OpenRouter 账户可预设的旧搜索插件。
+        // 保持联网能力完全受扩展开关控制：显式关闭 OpenRouter 账户可能预设的旧 web 搜索插件，
+        // 避免普通导航请求在未经授权时被上游悄悄联网。
         ...(hostname === 'openrouter.ai' ? { plugins: [{ id: 'web', enabled: false }] } : {}) };
       const options = search && searchTool ? searchTool.body : ordinaryChatOptions(config, hostname);
       return { headers: { authorization: 'Bearer ' + config.key }, body: { ...body, ...options } };

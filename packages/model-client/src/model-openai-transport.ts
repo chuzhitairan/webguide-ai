@@ -9,13 +9,24 @@ export const openAIResponsesTransport: ModelTransport = {
   prepare(config, messages, search) {
     const grok = new URL(config.url).hostname === 'api.x.ai';
     const effort = config.reasoningEffort ?? (grok && config.name === 'grok-4.7' ? 'low' : undefined);
+    const body: Record<string, unknown> = {
+      model: config.name,
+      input: messages,
+      store: false,
+      stream: false,
+      max_output_tokens: modelOutputTokens,
+    };
+    if (effort) body.reasoning = { effort };
+    if (search) {
+      body.tools = [{ type: 'web_search' }];
+      body.tool_choice = 'auto';
+      if (!grok) body.include = ['web_search_call.action.sources'];
+    } else if (!grok) {
+      body.text = { format: { type: 'json_object' } };
+    }
     return {
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + config.key },
-      body: { model: config.name, input: messages, store: false, stream: false, max_output_tokens: modelOutputTokens,
-        ...(effort ? { reasoning: { effort } } : {}),
-        ...(search ? { tools: [{ type: 'web_search' }], tool_choice: 'auto',
-          ...(grok ? {} : { include: ['web_search_call.action.sources'] }) }
-          : grok ? {} : { text: { format: { type: 'json_object' } } }) },
+      body,
     };
   },
   read(result, search) {

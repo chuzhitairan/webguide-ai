@@ -5,6 +5,16 @@ import { inTransaction, rows } from '../governance/database.js';
 import { exchangeGitHubAccount, gitHubAuthorization, oauthSecret, readCookie, tokenDigest } from '../hosted/github-oauth.js';
 import type { OAuthClient } from '../hosted/github-oauth.js';
 
+/**
+ * Web 控制台的 GitHub 登录与无状态 CSRF 令牌派生。
+ *
+ * 安全设计：
+ * - 数据库只存随机令牌的 SHA-256 摘要，不存明文会话凭据；
+ * - 浏览器持有 `HttpOnly` 的 `__Host-wg-console` Cookie，前端页面无法通过 JS 直接读取原值；
+ * - 服务端在每次鉴权时，用域分离前缀 `'console-csrf:'` 对 Cookie 原值做哈希派生 CSRF 令牌，
+ *   无需额外建表即可把 CSRF 令牌与当前会话强绑定，且暴露 CSRF 令牌也无法反推会话 Cookie。
+ */
+
 export const webOAuthCookie = '__Host-wg-web-oauth';
 export const webSessionCookie = '__Host-wg-console';
 const loginMs = 5 * 60_000;
@@ -47,6 +57,7 @@ export function createConsoleIdentity(database: Pool, config: OAuthClient, reque
       const id = tokenDigest(token);
       const [session] = await rows<{ githubId: string; role: ConsoleRole }>(database, `SELECT CAST(a.github_id AS CHAR) AS githubId, a.role
         FROM console_sessions s JOIN hosted_accounts a ON a.github_id = s.github_id WHERE s.id = ? AND s.expires_at > ?`, [id, now()]);
+      // 无状态域分离 CSRF 派生：仅凭 HttpOnly 会话原文算出，既免额外存储，又防止跨站伪造写请求。
       if (session) return { ...session, id, csrf: tokenDigest('console-csrf:' + token) };
     },
     async revoke(id: string) { await database.execute('DELETE FROM console_sessions WHERE id = ?', [id]); },

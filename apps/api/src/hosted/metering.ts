@@ -3,6 +3,20 @@ import type { Pool } from 'mysql2/promise';
 import { inTransaction, rows } from '../governance/database.js';
 import type { HostedConfig, HostedModel } from './config.js';
 
+/**
+ * 托管网关的“先预留、后结算” Token 账本与并发防死锁实现。
+ *
+ * 工程关键点：
+ * 1. **全局固定加锁顺序**：`reserve()` 始终按 `total → user:<id> → provider:<id>` 顺序锁定
+ *    `hosted_token_budget` 的三行配额，从根源消除多请求交叉加锁造成的环形死锁。
+ * 2. **直取排他锁（避免 S→X 升级死锁）**：先执行 `INSERT ... ON DUPLICATE KEY UPDATE allocated = allocated`
+ *    确保当日行存在且直接拿到排他锁（X-lock），再做带上限条件的 `UPDATE`；若改用 `SELECT` 再 `UPDATE`，
+ *    两个并发事务同时持有共享锁并尝试升级排他锁时会在 InnoDB 中立即死锁。
+ * 3. **`CAST(allocated AS SIGNED)` 结算退差**：`allocated` 列类型为 `BIGINT UNSIGNED`，实际消耗通常小于预留值，
+ *    差额 `total(count) - total(estimate)` 为负数；MySQL 严格模式下对无符号整数直接加负数会报溢出错误，
+ *    因此先转为有符号整数完成扣减后再回写。
+ */
+
 export type TokenCount = { input: number; output: number };
 type Attempt = { requestId: string; githubId: string; index: number; model: HostedModel };
 type Scope = [key: string, limit: number];
@@ -38,11 +52,11 @@ export function createHostedMeter(database: Pool, limits: Pick<HostedConfig, 'gl
     reserve(attempt: Attempt, estimate: TokenCount) {
       return inTransaction(database, async transaction => {
         const utcDay = Math.floor(now() / dayMs);
-        // 所有请求按同一顺序锁总账、账号和服务商，再记录这一次上游尝试。
+        // 严格固定锁序：total → user → provider，确保并发事务不会互相等待形成死锁环。
         const scopes: Scope[] = [['total', limits.globalTokens], ['user:' + attempt.githubId, limits.userTokens],
           ['provider:' + attempt.model.id, attempt.model.dailyTokens]];
         for (const [scope, cap] of scopes) {
-          // 先拿排他锁，再核算上限。两个调用对已有行同时从共享锁升级会互相等待。
+          // 通过 ON DUPLICATE KEY UPDATE 直接在已有行上获取排他锁，规避 InnoDB 共享锁升级排他锁时的死锁。
           await transaction.execute(`INSERT INTO hosted_token_budget (utc_day, scope) VALUES (?, ?)
             ON DUPLICATE KEY UPDATE allocated = hosted_token_budget.allocated`, [utcDay, scope]);
           const [result] = await transaction.execute<ResultSetHeader>(`UPDATE hosted_token_budget SET allocated = allocated + ?
@@ -63,6 +77,7 @@ export function createHostedMeter(database: Pool, limits: Pick<HostedConfig, 'gl
         if (ledger?.status !== 'reserved') return;
         const count = usage ?? reservation.estimate;
         for (const [scope] of reservation.scopes) {
+          // allocated 为 BIGINT UNSIGNED；实际用量低于预留时差值为负，需 CAST 为 SIGNED 后再相加退还多扣额度。
           await transaction.execute(`UPDATE hosted_token_budget SET allocated = CAST(allocated AS SIGNED) + ?
             WHERE utc_day = ? AND scope = ?`, [total(count) - total(reservation.estimate), reservation.utcDay, scope]);
         }

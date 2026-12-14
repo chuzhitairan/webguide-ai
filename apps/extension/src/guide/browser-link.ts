@@ -1,3 +1,8 @@
+/**
+ * 浏览器标签页与内容脚本之间的连接桥（运行在 MV3 后台 Service Worker 中）。
+ * 负责把同一引导任务跨文档、跨同源跳转及同窗关联新标签页的生命周期事件统一转给 `GuideSession`，
+ * 并以浏览器颁发的 `documentId` 为锚点隔离脚本注入、样式写入、Port RPC 与授权开页。
+ */
 import { browser } from 'wxt/browser';
 import type { RecentClick } from '@webguide/shared/guide-protocol';
 import { guidePort } from './page-messages.js';
@@ -12,9 +17,9 @@ type GuideSession = ReturnType<typeof import('./session.js').createGuideSession>
 type GuideControls = { stop(): void; pause(): void; resume(): void; refresh(tabId: number): void;
   away(returnTabId?: number): void };
 
-export type Binding = { tabId: number };
+type Binding = { tabId: number };
 
-function isWebAddress(url?: string): url is string {
+export function isWebAddress(url?: string): url is string {
   return /^https?:\/\//.test(url ?? '');
 }
 
@@ -24,6 +29,11 @@ export async function readActiveBinding(windowId: number): Promise<(Binding & { 
   return { tabId: tab.id, site: URL.parse(tab.url)?.hostname ?? '' };
 }
 
+/**
+ * 在长连接 Port 上封装带单调递增序号的请求/响应 RPC 通道。
+ * 区分页面主动推送的 `PageSignal` 事件与指令回包；端口断开时统一以 `null` 唤醒并拒绝所有在途请求，
+ * 避免后台会话永久挂起。
+ */
 function connectPage(port: PagePort,
   onSignal: (event: PageSignal, click?: RecentClick, navigation?: NavigationClick) => void, disconnected: () => void) {
   let lastId = 0;
@@ -97,6 +107,12 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
     firstSignal = 0;
   }
 
+  /**
+   * 对高频页面变化做防抖并避开整页导航窗口：
+   * - 连续信号按 200ms 延迟合并，最长不超过 650ms 必须刷新一次；
+   * - 若浏览器正在导航（`navigatingTab` / `pendingUrl`）或已提交新文档但新端口尚未接手，
+   *   推迟或放弃旧文档刷新，防止在即将销毁的页面上触发无效模型请求。
+   */
   function queueRefresh(wait: number, reason: 'user' | 'lost' = 'user') {
     clearTimeout(refresh);
     const scheduled = setTimeout(async () => {
@@ -164,7 +180,9 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
 
   async function attach() {
     if (closed || connection) return;
-    // 只接入仍有权限的页面。用浏览器返回的 documentId 绑定脚本、样式和端口。
+    // 只接入仍有权限的页面。用浏览器返回的 documentId 严格绑定脚本、样式和端口：
+    // 任一异步步骤期间若标签页换了文档或被新连接取代（generation 递增），旧流程立即退出，
+    // 防止把样式或指令错发给刚刚跳转的新页面。
     const { tabId } = binding;
     const attempt = ++generation;
     try {
@@ -211,6 +229,8 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
       void session.attach({
         ...page,
         async open(entry, signal) {
+          // 防欺骗与防误跳三段校验：先查当前会话是否仍允许开页，再核对内容脚本上报的源地址与
+          // 浏览器实时标签页状态一致（防止页面篡改或切页竞态），最后拦截重复跳转及会冲掉查询参数的同路径经验地址。
           if (!mayOpen()) return false;
           const link = 'targetId' in entry;
           const context = await checkOpenContext(link ? entry.targetId : undefined);
@@ -222,12 +242,15 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           if (catalogOrigin && catalogOrigin !== origin) return false;
           const currentTab = await browser.tabs.get(tabId);
           const currentPage = URL.parse(currentTab.url ?? '');
-          // 经验地址只补入口。已经同路径时保留当前查询参数，避免重置所选账号。
-          if (!mayOpen() || signal.aborted || connection !== port || currentTab.url !== context.source
-            || !currentTab.active || currentTab.windowId !== windowId
-            || currentPage?.origin !== origin || currentPage.href === destination.href || openedAddresses.has(destination.href)
-            || (catalogOrigin && origin === destination.origin && currentPage.pathname === destination.pathname)
+          // 1. 权限、取消信号与端口归属检查
+          if (!mayOpen() || signal.aborted || connection !== port) return false;
+          // 2. 活跃标签、窗口归属、源地址一致性与导航竞态检查
+          if (!currentTab.active || currentTab.windowId !== windowId || currentTab.url !== context.source
+            || !currentPage || currentPage.origin !== origin
             || (currentTab.pendingUrl && currentTab.pendingUrl !== currentTab.url)) return false;
+          // 3. 防重复开页，以及经验地址同路径时保留当前查询参数（避免重置所选账号）
+          if (currentPage.href === destination.href || openedAddresses.has(destination.href)
+            || (catalogOrigin && origin === destination.origin && currentPage.pathname === destination.pathname)) return false;
           openedAddresses.add(destination.href);
           opening = port;
           try {
@@ -242,10 +265,19 @@ export function bindGuide(binding: Binding, windowId: number, session: GuideSess
           }
           return true;
         },
-      }, { id: nextDocument, tabId, address: tab.url!, viaLink: committed?.tabId === tabId
-        && committed.documentId === nextDocument && committed.url === tab.url && committed.viaLink,
-        serverRedirect: committed?.tabId === tabId && committed.documentId === nextDocument
-          && committed.url === tab.url && committed.serverRedirect });
+      }, (() => {
+        const matchedCommit = committed?.tabId === tabId
+          && committed.documentId === nextDocument
+          && committed.url === tab.url
+          ? committed : undefined;
+        return {
+          id: nextDocument,
+          tabId,
+          address: tab.url,
+          viaLink: Boolean(matchedCommit?.viaLink),
+          serverRedirect: Boolean(matchedCommit?.serverRedirect),
+        };
+      })());
     } catch {
       if (generation === attempt) report({ kind: 'paused', text: '当前网页暂时无法连接，可以选择继续引导。' });
     }

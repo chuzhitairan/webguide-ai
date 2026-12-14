@@ -1,6 +1,14 @@
+/**
+ * 模型决策的两阶段校验器：
+ * 1. 语法阶段：调用 `parseModelDecision` 检查 JSON 结构、枚举值与字段长度；
+ * 2. 语义落地阶段：本模块的 `checkDecision` 对照当前轮次观察到的真实 `Evidence` 索引、
+ *    已授权跳转目的地与终点条件表，逐项核验引用编号是否合法，并在必要时做安全降级
+ *    （如撤销未满足前提的 `routeId`，或将缺少前提的 `point` 降级为普通 `highlight`）。
+ */
 import { acceptsRequirements, explicitTermsMissingFrom, matchesEvidenceCheck, parseModelDecision, pointRoles,
   requestsEditorArrival } from './guide-protocol.js';
-import type { Decision, Evidence, EvidenceCheck, GuideRequest, InvalidDecisionShape } from './guide-protocol.js';
+import type { Decision, Evidence, EvidenceCheck, GuideRequest, InvalidDecisionShape,
+  Requirement, RequirementProof } from './guide-protocol.js';
 import type { VerifiedDestination } from './experience-catalog.js';
 
 export type DecisionRejection = InvalidDecisionShape
@@ -54,64 +62,62 @@ export function checkDecision(value: unknown, input: GuideRequest,
   const requirements = proposed && input.requirements
     && acceptsRequirements(input.goal, proposed, input.requirements, input.reviewRequirements, input.verifiedRequirements) ? proposed : undefined;
   const active = requirements ?? input.requirements;
-  if (decision.kind === 'highlight' && decision.routeId !== undefined) {
-    const route = input.reads.find(read => read.interaction?.id === decision.routeId
-      && read.query.type === 'inspect' && read.query.id === decision.targetId)?.interaction;
-    // 模型可以给出普通高亮，但没有当前路线、完整状态任务或明确选项时，不能接续整条路线。
-    const stateTask = active?.length && active.every(item => item.source === 'page' || item.source === 'disclosure');
-    const labels = route?.steps.flatMap(step => [step.control.label, step.region?.label ?? '', step.object?.label ?? '']) ?? [];
-    const applicable = route && !input.userAnswer && !needsExpansion(decision.targetId) && !explicitTermsMissingFrom(input.goal, labels).length;
-    // 路线和第一步已对上时，请模型补齐遗漏的终点。最后一次请求仍可交付普通高亮。
-    if (applicable && known(decision.scopeId) && input.requirements?.length === 0 && !active?.length && !input.finishOnly) {
-      return { reason: 'missing-requirements' };
-    }
-    if (!applicable || !stateTask) delete decision.routeId;
-  }
-  const proofs = (candidates ?? []).flatMap(proof => {
-    const condition = active?.[proof.index];
-    if (!condition || condition.source === 'user' || !proof.checks.every(check => known(check.id))) return [];
-    if (!proof.checks.every(check => check.field !== 'fontSize'
-      || (condition.source === 'page' && matchesEvidenceCheck(evidence.get(check.id)!, check)))) return [];
-    if (condition.source === 'point') return !requestsEditorArrival(condition.quote)
-      && proof.targetId !== undefined && known(proof.targetId)
-      && !needsExpansion(proof.targetId)
-      && !missingEntranceLiterals(proof.targetId, condition.quote, input, evidence).length ? [proof] : [];
-    return [{ index: proof.index, checks: proof.checks }];
-  });
   const conditions = requirements ? { requirements } : {};
-  if (decision.kind === 'openPage') {
-    const index = decision.index ?? (active?.length === 1 ? 0 : undefined);
+
+  function filterValidProofs(): RequirementProof[] {
+    return (candidates ?? []).flatMap(proof => {
+      const condition = active?.[proof.index];
+      if (!condition || condition.source === 'user' || !proof.checks.every(check => known(check.id))) return [];
+      if (!proof.checks.every(check => check.field !== 'fontSize'
+        || (condition.source === 'page' && matchesEvidenceCheck(evidence.get(check.id)!, check)))) return [];
+      if (condition.source === 'point') {
+        return !requestsEditorArrival(condition.quote)
+          && proof.targetId !== undefined && known(proof.targetId)
+          && !needsExpansion(proof.targetId)
+          && !missingEntranceLiterals(proof.targetId, condition.quote, input, evidence).length ? [proof] : [];
+      }
+      return [{ index: proof.index, checks: proof.checks }];
+    });
+  }
+
+  function checkOpenPage(openDecision: Extract<typeof decision, { kind: 'openPage' }>): Decision | DecisionRejection {
+    const index = openDecision.index ?? (active?.length === 1 ? 0 : undefined);
     if (!active?.length) return { reason: 'missing-requirements' };
     if (index === undefined || !active[index]) return { reason: 'invalid-requirement-index' };
-    const source = active?.[index]?.source;
+    const source = active[index].source;
     const previousSource = input.requirements?.[index]?.source;
     // 开页可以是状态任务的途中一步。仅找入口和需要用户确认的条件不触发跳转。
     if ((source !== 'arrival' && source !== 'page') || previousSource === 'point' || previousSource === 'user') {
       return { reason: 'open-requirement-mismatch' };
     }
-    if ('targetId' in decision && allowPageLinks && !known(decision.targetId)) {
-      return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
+    if ('targetId' in openDecision && allowPageLinks && !known(openDecision.targetId)) {
+      return { reason: 'unknown-reference', field: 'targetId', id: openDecision.targetId };
     }
-    const link = 'targetId' in decision && allowPageLinks ? evidence.get(decision.targetId) : undefined;
-    const destination = 'destinationId' in decision ? destinations.find(entry => entry.id === decision.destinationId)
+    const link = 'targetId' in openDecision && allowPageLinks ? evidence.get(openDecision.targetId) : undefined;
+    const destination = 'destinationId' in openDecision
+      ? destinations.find(entry => entry.id === openDecision.destinationId)
       : link?.role === 'link' && link.available ? { targetId: link.id, title: link.label } : undefined;
-    return destination ? { kind: decision.kind, destination, index, ...conditions } : { reason: 'unverified-destination' };
+    return destination ? { kind: openDecision.kind, destination, index, ...conditions } : { reason: 'unverified-destination' };
   }
-  if (decision.kind === 'point') {
-    const index = decision.index ?? (active?.length === 1 ? 0 : undefined);
+
+  function checkPoint(pointDecision: Extract<typeof decision, { kind: 'point' }>, proofs: RequirementProof[]): Decision | DecisionRejection {
+    const index = pointDecision.index ?? (active?.length === 1 ? 0 : undefined);
     if (!active?.length) return { reason: 'missing-requirements' };
     if (index === undefined || !active[index]) return { reason: 'invalid-requirement-index' };
-    const condition = active[index];
+    const condition: Requirement = active[index];
     if (condition.source !== 'point' || requestsEditorArrival(condition.quote)) return { reason: 'point-requirement-mismatch' };
-    const candidate = evidence.get(decision.targetId);
-    if (!candidate) return { reason: 'unknown-reference', field: 'targetId', id: decision.targetId };
-    if (decision.scopeId !== undefined && !known(decision.scopeId)) {
-      return { reason: 'unknown-reference', field: 'scopeId', id: decision.scopeId, targetId: candidate.id };
+    const candidate = evidence.get(pointDecision.targetId);
+    if (!candidate) return { reason: 'unknown-reference', field: 'targetId', id: pointDecision.targetId };
+    if (pointDecision.scopeId !== undefined && !known(pointDecision.scopeId)) {
+      return { reason: 'unknown-reference', field: 'scopeId', id: pointDecision.scopeId, targetId: candidate.id };
     }
     const target = pointTarget(candidate, evidence);
     if (!target) return { reason: 'point-target-unverified', targetId: candidate.id };
     const targetId = target.id;
-    const scopeId = decision.scopeId ?? (targetId !== candidate.id ? candidate.id : undefined);
+    const scopeId = pointDecision.scopeId ?? (targetId !== candidate.id ? candidate.id : undefined);
+
+    // point 安全降级：若目标仅是待展开折叠开关，或作用域内缺失目标中的显式大写标识，
+    // 不直接判为找到最终入口，而是降级为普通高亮并标记 needsNewEvidence，待用户操作后再复查。
     if (needsExpansion(targetId)) {
       return { kind: 'highlight', targetId, ...(scopeId === undefined ? {} : { scopeId }), ...conditions,
         needsNewEvidence: true, instruction: `请先展开「${target.label}」。`,
@@ -132,6 +138,25 @@ export function checkDecision(value: unknown, input: GuideRequest,
       instruction: condition.result, ...conditions, ...(lookup ? { lookup } : {}),
       proofs: [{ index, targetId, checks }, ...proofs.filter(proof => proof.index !== index)] };
   }
+
+  if (decision.kind === 'highlight' && decision.routeId !== undefined) {
+    const route = input.reads.find(read => read.interaction?.id === decision.routeId
+      && read.query.type === 'inspect' && read.query.id === decision.targetId)?.interaction;
+    // routeId 安全降级：只有完整状态/展开任务、无用户追问干扰、第一步非待展开控件且不缺关键标识时
+    // 才允许挂载多步经验路线；否则删除 routeId，退回为普通单步 highlight。
+    const stateTask = active?.length && active.every(item => item.source === 'page' || item.source === 'disclosure');
+    const labels = route?.steps.flatMap(step => [step.control.label, step.region?.label ?? '', step.object?.label ?? '']) ?? [];
+    const applicable = route && !input.userAnswer && !needsExpansion(decision.targetId) && !explicitTermsMissingFrom(input.goal, labels).length;
+    // 路线和第一步已对上时，请模型补齐遗漏的终点。最后一次请求仍可交付普通高亮。
+    if (applicable && known(decision.scopeId) && input.requirements?.length === 0 && !active?.length && !input.finishOnly) {
+      return { reason: 'missing-requirements' };
+    }
+    if (!applicable || !stateTask) delete decision.routeId;
+  }
+
+  const proofs = filterValidProofs();
+  if (decision.kind === 'openPage') return checkOpenPage(decision);
+  if (decision.kind === 'point') return checkPoint(decision, proofs);
   const reply = { ...decision, ...conditions, ...(proofs.length ? { proofs } : {}) };
 
   switch (decision.kind) {

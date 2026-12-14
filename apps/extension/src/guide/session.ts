@@ -1,3 +1,9 @@
+/**
+ * 导航引导的核心纯状态机（不直接依赖 Chrome 标签页/窗口 API，所有页面读写经由 `GuidePage` 接口完成）。
+ * 负责编排单任务的完整闭环：
+ * 采集页面快照 → 本地复验已保留证明 → 经验优先召回（`session-recall.ts`）→
+ * 模型推理与局部补看循环（`model-round.ts`）→ 现场 DOM 真值核验与收尾/高亮交付。
+ */
 import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';
 import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
@@ -48,7 +54,7 @@ export interface GuidePage {
   open?(destination: PageDestination, signal: AbortSignal): Promise<boolean>;
 }
 
-export type SharedExperienceOutcome = 'matched' | 'mismatch';
+type SharedExperienceOutcome = 'matched' | 'mismatch';
 
 export interface SessionOptions {
   trace?: RecordTrace;
@@ -99,6 +105,11 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   const definition = requestedDefinition(goal);
   let recentAction = options.progress?.recentAction;
   let recentClick = options.progress?.recentClick;
+  // 会话核心控制标志：
+  // - `softPending`：本轮模型判断进行中又收到软变化（DOM 微调），排一次队等本轮结束再补刷；
+  // - `pausedAfterError`：遇到非致命错误后静默暂停，等用户操作或手动继续才重开判断；
+  // - `halted`：进入 ask（等待回答）或 paused（卡点/访问错误），普通页面变化不再自动唤醒模型；
+  // - `pending` / `confirming`：等待用户在侧栏确认外部结果或依次查看多个已完成入口。
   let softPending = false;
   let pausedAfterError = false;
   let pausedByUser = false;
@@ -109,9 +120,10 @@ export function createGuideSession(goal: string, options: SessionOptions) {
   let requirements = options.progress?.requirements ?? [];
   const confirmed = new Set(options.progress?.confirmed);
   const pointed = new Set(options.progress?.pointed);
-  // 网页证明引用当前观察的编号。换到新页面后重新取证。
+  // 两级证明缓存：
+  // - `proofs`：仅对应当前这一次观察代次的待收尾证明，任何取消或换页都会清空；
+  // - `retainedProofs`：跨用户操作保留的同文档到达/状态证明，下轮刷新先按原节点编号免费复验，失配即删。
   const proofs = new Map<number, PageProof>();
-  // 只保留同一文档中的到达和状态证明。操作后按原节点复验，证据变化就撤销。
   const retainedProofs = new Map<number, PageProof>();
   const interactionExperience = options.interactionExperience;
   const experienceRecall = createSessionRecall(goal, options, () => { void refresh('soft'); });
@@ -255,6 +267,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       shown = undefined;
     }
     if (inFlight || pausedAfterError) return;
+    // 第一次额度检查：若还有已保留的同文档证明（retainedProofs），即使模型额度用尽也先放行做免费本地复验，
+    // 让用户刚完成最后一步时仍能直接收尾。
     if (budget.exhausted && !retainedProofs.size) {
       halt('paused', '本次引导已用完调用额度。可以继续尝试。');
       return;
@@ -331,6 +345,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         if (await settleCompletion(targetPage, current)) return;
         if (!current()) return;
       }
+      // 第二次额度检查：本地复验仍未满足全部终点条件，接下来需要新推理时再按额度用尽暂停。
       if (budget.exhausted) {
         halt('paused', '本次引导已用完调用额度。可以继续尝试。');
         return;
@@ -363,6 +378,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       snapshot = recall.snapshot;
       if (recall.refreshed) observations.replaceNodes(snapshot.nodes);
       addReads(recall.reads);
+      // 记录经验预读占用的前 N 条 reads 边界：后续 reread 重放查询和沉淀新站内查找词（lookup）
+      // 都从 `reads.slice(recalledCount)` 开始，避免把历史经验预读误当成模型本轮的新发现。
       let recalledCount = recall.reads.length;
       let sharedLookup = recall.sharedLookup;
       const recalledLookups = recall.lookups;
@@ -389,6 +406,44 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         return pairs.length ? ` 扩展已补看${pairs.join('；')}。正文确实描述目标时，请用同一条 arrival 证明引用标题和一段正文的 label。` : '';
       }
 
+      async function inferLearnedLookup(finalPoint: PageProof | undefined, modelLookup: LookupSuggestion | undefined) {
+        // 只采纳本轮模型实际查过、且命中最后入口的短词。经验自己的预读不计为新发现。
+        if (!options.entranceExperience?.saveLookup || finalPoint?.source !== 'point') return;
+        for (const read of reads.slice(recalledCount)) {
+          if (read.query.type !== 'search' || read.expandFirst || !read.nodes.some(node => node.id === finalPoint.targetId)) continue;
+          const { query } = read.query;
+          if (modelLookup) {
+            // 模型主动建议的查法必须与本轮实际命中的搜索一致。
+            if (modelLookup.query !== query || !mentionsSubject(goal, modelLookup.term)) continue;
+            return modelLookup;
+          }
+          const term = inferLookupTerm(goal, query);
+          if (term) return { term, query };
+          // 模型可能直接查完整名称，如「Windows installer (64-bit)」。
+          // 缩短后用同一范围重查，查得到刚才的目标才积累可复用的短词。
+          const shorter = query.replace(/\s+\([^()]+\)$/, '');
+          const broaderTerm = shorter !== query ? inferLookupTerm(goal, shorter) : undefined;
+          if (!broaderTerm) continue;
+          const [verified] = await targetPage.read([{ ...read.query, query: shorter }]);
+          if (!current()) return;
+          if (verified?.status === 'ok' && verified.nodes.some(node => node.id === finalPoint.targetId)) {
+            return { term: broaderTerm, query: shorter };
+          }
+        }
+      }
+
+      function completionFailureHint(point: PageProof | undefined, pageRequirements: readonly Requirement[]) {
+        if (point) {
+          return '入口完成证据未通过。请复查目标是否可见可用。若有同名控件，请用 search 和 inspect 比较所属区域，再用 scopeId 指定实际包含目标的区域。';
+        }
+        if (pageRequirements.some(item => item.source === 'arrival' && requestsEditorArrival(item.quote))) {
+          return '到达证据未通过。打开编辑器要核对同一内容区的标题与 editable:true 的控件。权限提示、只读预览和其他区域的输入框都不能证明到达。';
+        }
+        if (pageRequirements.some(item => item.source === 'arrival')) {
+          return '到达证据未通过。请核对目标标题和同一区域内的控件或正文。文档定义需核对 term 及其对应说明均在视口内。';
+        }
+      }
+
       async function reread(hint = '目标或完成证据在当前页面未通过核对。请补看，或说明还缺少什么。',
         repeatReads = false, rejectedTarget?: number) {
         // 经验保留的是查找方法。布局变化后重新匹配区域并取新编号。
@@ -409,7 +464,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         proofs.clear();
         await recheckProofs();
         if (!current()) return;
-        if (rejectedTarget !== undefined && recalledLookups.length && current() && targetPage.recallEntrances) {
+        if (rejectedTarget !== undefined && recalledLookups.length && targetPage.recallEntrances) {
           const recalled = await targetPage.recallEntrances([], recalledLookups);
           if (!current()) return;
           addReads(recalled.reads);
@@ -419,7 +474,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
         // 高亮复核需要刚找到的候选。重新执行这些查询，让模型能引用仍然有效的编号。
         feedback = hint;
         const remaining = queries.slice(0, Math.max(0, guideReadLimit - reads.length));
-        if (remaining.length && current()) {
+        if (remaining.length) {
           const results = await observations.read(remaining, read => queryKey(read.query) !== scopeKey || read.status === 'ok');
           if (results.some(read => read.status === 'ok' && queryKey(read.query) === scopeKey)) {
             feedback = '上次指引未通过核对。扩展已补看同名控件和各自区域。先根据目标选择区域，从同一条候选取 targetId 和 scopeId。屏外候选也可选，扩展会滚到正确位置。'
@@ -525,7 +580,9 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           } else if (proof.source === 'arrival') rejectedArrivals.push(proof);
           if (!current()) return;
         }
-        // 已有一部分通过时先核对缺项。用户点选后已经到达目的页，也给可能重复的指引一次复核机会。
+        // 部分证明追问（每轮最多触发一次，由 `followedUpOnProofs` 防死循环）：
+        // 当模型给出 `keep`（或用户刚点击后已到达目的页且模型仍想高亮）时，若已有部分条件核验通过但还有缺项，
+        // 就在同一轮内把已通过/待核对下标及补看的正文线索回馈给模型，给它补交剩余证明或合并冗余条件的机会。
         const checkBeforeHighlight = result.kind === 'highlight' && recentClick && !shown
           && pageRequirements.every(item => item.source !== 'point')
           && [...proofs.values()].some(proof => proof.source === 'arrival');
@@ -546,46 +603,21 @@ export function createGuideSession(goal: string, options: SessionOptions) {
               if (stillValid) proofs.set(index, proof);
             }
           }
-          const arrivalHint = await readArrivalContent(rejectedArrivals);
+          const arrivalContentHint = await readArrivalContent(rejectedArrivals);
           if (!current()) return;
-          if (!hadVerifiedProof && !arrivalHint) break;
+          if (!hadVerifiedProof && !arrivalContentHint) break;
           const passed = [...proofs.keys()].sort((first, second) => first - second);
           const missing = pageIndices.filter(index => !proofs.has(index));
           feedback = `当前已通过下标 ${passed.join('、') || '无'}，待核对下标 ${missing.join('、')}。`
             + (reviewRequirements ? '无需归并时，优先处理待核对项。'
-              : '先用当前页面和实际点击核对待核对项。有证据就补交证明，缺线索先补看。确认仍需操作时再指路。') + arrivalHint;
+              : '先用当前页面和实际点击核对待核对项。有证据就补交证明，缺线索先补看。确认仍需操作时再指路。') + arrivalContentHint;
           if (!shown) options.report({ kind: 'reading', text: '正在核对剩余条件…' });
           continue;
         }
         if (requirements.length && !missingProofs.length) {
           const finalPoint = proofs.get(0);
-          // 只采纳本轮模型实际查过、且命中最后入口的短词。经验自己的预读不计为新发现。
-          let lookup: LookupSuggestion | undefined;
-          if (options.entranceExperience?.saveLookup && finalPoint?.source === 'point') {
-            for (const read of reads.slice(recalledCount)) {
-              if (read.query.type !== 'search' || read.expandFirst || !read.nodes.some(node => node.id === finalPoint.targetId)) continue;
-              const { query } = read.query;
-              if (result.lookup) {
-                // 模型主动建议的查法必须与本轮实际命中的搜索一致。
-                if (result.lookup.query !== query || !mentionsSubject(goal, result.lookup.term)) continue;
-                lookup = result.lookup;
-                break;
-              }
-              const term = inferLookupTerm(goal, query);
-              if (term) { lookup = { term, query }; break; }
-              // 模型可能直接查完整名称，如「Windows installer (64-bit)」。
-              // 缩短后用同一范围重查，查得到刚才的目标才积累可复用的短词。
-              const shorter = query.replace(/\s+\([^()]+\)$/, '');
-              const broaderTerm = shorter !== query ? inferLookupTerm(goal, shorter) : undefined;
-              if (!broaderTerm) continue;
-              const [verified] = await targetPage.read([{ ...read.query, query: shorter }]);
-              if (!current()) return;
-              if (verified?.status === 'ok' && verified.nodes.some(node => node.id === finalPoint.targetId)) {
-                lookup = { term: broaderTerm, query: shorter };
-                break;
-              }
-            }
-          }
+          const lookup = await inferLearnedLookup(finalPoint, result.lookup);
+          if (!current()) return;
           const match = finalPoint?.source === 'point' && sharedLookup?.candidates.includes(finalPoint.targetId)
             ? sharedLookup.id : undefined;
           if (await settleCompletion(targetPage, current, [...proofs.values()].some(canReveal), lookup, match) || !current()) return;
@@ -594,13 +626,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           // 现场变化后重新取证，上一份输出里的编号不再是最新证据。
           if (finishOnly) break;
           const failedProofs = [...proofs.values()];
-          await reread(point
-            ? '入口完成证据未通过。请复查目标是否可见可用。若有同名控件，请用 search 和 inspect 比较所属区域，再用 scopeId 指定实际包含目标的区域。'
-            : pageRequirements.some(item => item.source === 'arrival' && requestsEditorArrival(item.quote))
-              ? '到达证据未通过。打开编辑器要核对同一内容区的标题与 editable:true 的控件。权限提示、只读预览和其他区域的输入框都不能证明到达。'
-              : pageRequirements.some(item => item.source === 'arrival')
-              ? '到达证据未通过。请核对目标标题和同一区域内的控件或正文。文档定义需核对 term 及其对应说明均在视口内。'
-              : undefined, Boolean(point), point?.targetId);
+          await reread(completionFailureHint(point, pageRequirements), Boolean(point), point?.targetId);
           if (!current()) return;
           feedback = (feedback ?? '') + await readArrivalContent(failedProofs);
           continue;
@@ -609,8 +635,8 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           const fresh = newQueries(result.queries);
           if (!fresh.length) {
             finishWithKnownEvidence = true;
-            const reason = reads.length >= guideReadLimit ? '本轮补看已达到上限。' : '本轮已经执行过这些补看。';
-            feedback = reason + '请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
+            const limitMessage = reads.length >= guideReadLimit ? '本轮补看已达到上限。' : '本轮已经执行过这些补看。';
+            feedback = limitMessage + '请根据现有线索给出一步；需要用户选方向时用 ask，无法推进时用 blocked。';
             continue;
           }
           const queryResults = await observations.read(fresh);
@@ -641,18 +667,20 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           shown = { instruction: result.instruction, target };
           rememberAction();
           options.report({ kind: 'guiding', text: result.instruction });
-          if (!finishOnly && reason === 'user' && target?.role === 'term' && !target.viewport
+          if (!finishOnly && reason === 'user' && target.role === 'term' && !target.viewport
             && (!requirements.length || pageRequirements.some(item => item.source === 'arrival'))) {
             // 页面位置已经改变，直接复查签名和说明。模型尚未写出终点时也要给它机会确认。
             await reread('已把这条定义滚入视口。请检查签名和对应说明，如已到达则提交证明。', true);
             continue;
           }
           const requirement = requirements[0];
-          const requestedEntrance = target && (requirements.length === 1 && requirement.source === 'point'
+          const requestedEntrance = requirements.length === 1 && requirement.source === 'point'
             ? mentionsSubject(requirement.result, target.label)
-            : !requirements.length && mentionsSubject(goal, target.label));
+            : !requirements.length && mentionsSubject(goal, target.label);
           if (!finishOnly && !result.needsNewEvidence && reason === 'user' && !pointed.has(0) && requestedEntrance) {
-            // 用户或完成条件已经点名这个控件。保留蓝框，复核它是终点还是途中一步。
+            // 入口复核（reviewingPoint）：模型只返回了普通 highlight，但被高亮控件已被目标/终点点名。
+            // 此时先保留已画出的蓝框，再以 finishWithKnownEvidence 追问一次确认它应按 point 收尾还是仍需操作；
+            // 若这次复核超时或出错，catch 分支会因 reviewingPoint 静默保留蓝框，不打断用户。
             reviewingPoint = true;
             finishWithKnownEvidence = true;
             feedback = `蓝框已指向「${target.label}」。根据用户原话核对终点。`

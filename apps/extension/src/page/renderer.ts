@@ -1,7 +1,7 @@
 import { driver } from 'driver.js';
 import { guideLayoutChanged } from './dock-layout.js';
 
-export interface Renderer {
+interface Renderer {
   show(element: Element, copy: { title: string; instruction: string }): void;
   clear(): void;
 }

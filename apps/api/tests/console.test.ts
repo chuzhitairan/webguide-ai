@@ -7,14 +7,16 @@ import type { EvalReport } from '@webguide/shared/harness-eval';
 import { hostedAuthPath, hostedGuidePath, hostedOrigin } from '@webguide/shared/hosted';
 import { traceAuthPath, traceBatchPath } from '@webguide/shared/navigation-trace';
 import type { TraceBatch } from '@webguide/shared/navigation-trace';
+import Fastify from 'fastify';
 import { createApp } from '../src/app.js';
-import { createGovernedCatalog } from '../src/governance/catalog.js';
+import { createGovernedCatalog, GovernanceError } from '../src/governance/catalog.js';
 import { migrateGovernanceDatabase, openGovernanceDatabase, rows } from '../src/governance/database.js';
 import { createDirectoryCache, withDirectoryCache } from '../src/governance/directory-cache.js';
 import { createGovernanceOutcomes } from '../src/governance/outcomes.js';
 import { openGovernanceRedis } from '../src/governance/redis.js';
 import { changeConsoleRole, webSessionCookie } from '../src/console/identity.js';
 import { createConsoleService } from '../src/console/service.js';
+import { registerConsoleRoutes } from '../src/console/routes.js';
 import { readHostedConfig } from '../src/hosted/config.js';
 import { createHostedGateway } from '../src/hosted/gateway.js';
 import { createHostedMeter } from '../src/hosted/metering.js';
@@ -63,6 +65,22 @@ it('评测按同一试次配对，排除未计量和无真值的公开报告', (
   expect(pairedEval([off], [{ ...reuse, trial: 2 }])).toMatchObject({ measured: 0, tokenSavings: null });
   expect(pairedEval([{ ...off, tokens: null }], [reuse])).toMatchObject({ measured: 0, tokenSavings: null });
   expect(pairedEval([off], [reuse])).toMatchObject({ measured: 1, tokenSavings: 1 });
+});
+
+it('控制台登录触发限流时返回 429 并附带 Retry-After 响应头', async () => {
+  const app = Fastify();
+  const stub = {
+    admitLogin: async () => { throw new GovernanceError(429, '请求过多，请稍后重试。', 42); },
+  } as unknown as ReturnType<typeof createConsoleService>;
+  registerConsoleRoutes(app, stub);
+  try {
+    const response = await app.inject({ method: 'POST', url: consoleApi + '/login', payload: {}, headers: { origin: hostedOrigin } });
+    expect(response.statusCode).toBe(429);
+    expect(response.headers['retry-after']).toBe('42');
+    expect(response.json()).toEqual({ error: '登录过于频繁，请稍后重试。' });
+  } finally {
+    await app.close();
+  }
 });
 
 describe.skipIf(!databaseUrl || !redisUrl)('Web 控制台集成', () => {

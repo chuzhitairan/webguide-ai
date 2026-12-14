@@ -1,3 +1,13 @@
+/**
+ * 底层 DOM 几何、可见性、垂直滚入与隐私安全文本提取工具集。
+ * 被 `snapshot.ts`、`page-semantics.ts` 和 `guide-page.ts` 共同复用，
+ * 负责穿透开放 Shadow DOM 与 `<slot>`、定位最内层滚动容器，并守住“表单输入内容绝不外发”的隐私边界。
+ */
+
+/**
+ * 沿扁平渲染树向上找视觉父节点：依次穿透 `<slot>` 分发（`assignedSlot`）、普通 DOM 父节点
+ * 以及开放 `ShadowRoot.host`，让裁剪检测、可见性检查与容器归属在 Web Components 中保持一致。
+ */
 export function pageParent(element: Element): Element | null {
   const root = element.getRootNode();
   return element.assignedSlot ?? element.parentElement ?? (root.nodeType === 11 ? (root as ShadowRoot).host ?? null : null);
@@ -10,7 +20,7 @@ export function insidePageScope(element: Element, scope: Element): boolean {
   return false;
 }
 
-export function overflowOnAxis(style: CSSStyleDeclaration, axis: 'x' | 'y'): string {
+function overflowOnAxis(style: CSSStyleDeclaration, axis: 'x' | 'y'): string {
   const [x, y = x] = style.overflow.split(/\s+/);
   return axis === 'x' ? style.overflowX || x : style.overflowY || y;
 }
@@ -33,6 +43,11 @@ export function verticalScrollRange(element: Element): number {
     ? distance : 0;
 }
 
+/**
+ * 将纵向屏外元素居中滚入可见区域，遵循“只动最内层裁剪滚动容器”不变量：
+ * 沿祖先链自内向外扫描，一旦遇到第一个在纵向上裁住目标的容器就锁定为滚动目标（若它本身不可滚则直接放弃，
+ * 因为滚动外层容器无法解开内层裁剪）；同时避开横向出界、`position: fixed` 与文档根 `overflow: hidden/clip`。
+ */
 export function revealVertically(element: Element): boolean {
   const document = element.ownerDocument;
   const view = document.defaultView;
@@ -120,6 +135,8 @@ export function isAvailableTarget(element: Element, root: Document): boolean {
   return isVisibleTarget(element, root) && isEnabledTarget(element);
 }
 
+// 隐私与噪声隔离边界：以下节点（表单输入、富文本编辑区、脚本/样式/模板）的内容永不进入控件文本，
+// 防止用户填写的密码、邮箱、表单草稿或网页源码被采集进 Evidence 发往模型。
 const privateContent = 'input, textarea, [contenteditable]:not([contenteditable="false"]), script, style, template';
 const toggle = 'input[type="checkbox"], [role="checkbox"], [role="switch"]';
 // 表格可能把开关和它的标签放在同一格，标签文字也属于行内操作。
@@ -130,6 +147,10 @@ function compact(value?: string | null): string {
   return value?.replace(/\s+/g, ' ').trim().slice(0, 120) ?? '';
 }
 
+/**
+ * 提取元素对外公开的可见文本，严格排除 `privateContent` 和 `<select>` 选项值。
+ * 用于生成安全可控的 `Evidence.label`，既避免泄露用户输入，也按字符数（240）与节点数（120）设限防止大段正文拖慢观察。
+ */
 function publicText(element: Element, excludeRowActions = false, excludeNestedItems = false, includeHiddenLabel = false): string {
   const view = element.ownerDocument.defaultView;
   if (element.matches('select') || element.closest(privateContent) || !view) return '';

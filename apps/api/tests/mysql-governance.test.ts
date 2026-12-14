@@ -11,7 +11,7 @@ import { openGovernanceDatabase, migrateGovernanceDatabase, rows } from '../src/
 import { createGovernanceOutcomes } from '../src/governance/outcomes.js';
 import { importSqliteCatalog } from '../src/governance/import-sqlite.js';
 import { governancePath } from '../src/governance/routes.js';
-import { openSharedLookupStore } from '../src/shared-lookup-store.js';
+import { openSharedLookupStore } from '../src/legacy/shared-lookup-store.js';
 
 const databaseUrl = process.env.WG_TEST_MYSQL_URL;
 const operator = { actor: 'test-maintainer', token: 'isolated-integration-admin-token' };

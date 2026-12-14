@@ -4,7 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureExperiencePauseColumn, writeExperienceTransaction } from './experience-database.js';
 import { parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput, SharedExperience } from '@webguide/shared/shared-lookup';
-import { sharedExperienceId } from './experience-identity.js';
+import { sharedExperienceId } from '../experience-identity.js';
+
+/**
+ * 旧版 v1 SQLite 共享经验目录存储（单机开发/未启用 Phase 2 MySQL 治理时的目录后端）。
+ * 按站点保留最多 30 条活跃经验，并支持通过 CLI 停用/恢复条目。
+ */
 
 type CatalogRow = { id: unknown; payload: unknown; updated_at: unknown; paused_reason?: unknown };
 

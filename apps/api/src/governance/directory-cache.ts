@@ -1,14 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type { CatalogSnapshot, GovernedCatalog } from './catalog.js';
-import { memoryGate, memoryHigh, memoryLow, pressureKey, redisPrefix, runScript } from './redis.js';
+import { memoryGate, memoryHigh, memoryLow, pressureKey, redisClock, redisPrefix, runScript } from './redis.js';
 import type { GovernanceRedis } from './redis.js';
+
+/**
+ * 基于 Redis Lua 的单调世代目录缓存与防击穿装饰器。
+ *
+ * 解决三个经典缓存一致性难题：
+ * 1. **迟到回填覆盖新发布**：缓存读未命中前先 `probe()` 领取当前 `epoch` 和租约期限；
+ *    发布推进或 Redis 重启后 `epoch`/世代号单调递增，旧查询的 `fill()` 会被拒绝（返回 `0`）。
+ * 2. **热点冷读缓存击穿**：`withDirectoryCache` 内部用 `inFlight` Map 做进程内 Single-Flight 合并，
+ *    同一站点并发未命中时只向 MySQL 发起一次回源查询。
+ * 3. **有界内存预算**：除 Redis 全局滞回水位外，还单独追踪缓存站点数、总条目数与估算字节数，
+ *    满载时优先清理已过期租约，绝不让目录缓存挤占限流器的内存。
+ */
 
 const defaults = { sites: 500, entries: 15_000, bytes: 16 * 1024 * 1024, leaseMs: 30_000,
   memoryHigh, memoryLow };
+// KEYS[1..5] 依次为：缓存纪元 epoch、站点元数据 Hash、站点快照 Hash、租约到期时间 ZSET、预算计数器 Hash；
+// store 脚本额外传入 KEYS[6] 作为全局内存背压标记键（pressureKey）。
 const cacheKeys = ['epoch', 'metadata', 'data', 'leases', 'counts'].map(key => redisPrefix + 'directory:' + key);
-const clock = `local time = redis.call('TIME'); local now = time[1] * 1000 + math.floor(time[2] / 1000)`;
 const probe = `
-${clock}
+${redisClock}
 local epoch = redis.call('GET', KEYS[1])
 if not epoch then
   epoch = ARGV[2]
@@ -19,8 +32,20 @@ local payload = false
 if deadline > now then payload = redis.call('HGET', KEYS[3], ARGV[1]) end
 return {epoch, now, payload}`;
 
+/**
+ * 双模式原子写入脚本（同时服务于“读取回填 fill”与“发布推进 advance”）：
+ * - KEYS[1..6]：epoch / metadata / data / leases / counts / pressureKey
+ * - ARGV[1..12]：site, epoch, nonce, generation, deadline, payload, entries,
+ *                siteLimit, entryLimit, byteLimit, memoryHigh, memoryLow
+ * - 模式区分：`payload == ''` 表示发布推进（只递增世代并删除旧快照，不塞新内容）；
+ *             非空 `payload` 表示读未命中后的回填。
+ * - 返回码含义：
+ *   - `0`：租约失效或世代落后（回填被拒，调用方需重探并二次回源避免下发已撤回版本）；
+ *   - `1`：写入/推进成功（或发布推进已完成失效处理）；
+ *   - `2`：触发内存水位或预算上限，本次跳过缓存写入但可直接返回刚读到的主库结果。
+ */
 const store = `
-${clock}
+${redisClock}
 ${memoryGate}
 local site, epoch, nonce, generation, deadline, payload = ARGV[1], ARGV[2], ARGV[3], tonumber(ARGV[4]), tonumber(ARGV[5]), ARGV[6]
 local entries, siteLimit, entryLimit, byteLimit = tonumber(ARGV[7]), tonumber(ARGV[8]), tonumber(ARGV[9]), tonumber(ARGV[10])
@@ -98,6 +123,7 @@ export function createDirectoryCache(redis: GovernanceRedis, limits = defaults) 
 }
 
 export function withDirectoryCache(catalog: GovernedCatalog, cache: ReturnType<typeof createDirectoryCache>): GovernedCatalog {
+  // 进程内 Single-Flight 表：同一站点的并发冷读复用同一个回源 Promise，防止瞬间击穿 MySQL。
   const inFlight = new Map<string, Promise<CatalogSnapshot>>();
 
   async function refill(site: string, lease?: Awaited<ReturnType<typeof cache.probe>>): Promise<CatalogSnapshot> {
@@ -117,6 +143,7 @@ export function withDirectoryCache(catalog: GovernedCatalog, cache: ReturnType<t
     ...catalog,
     async read(site) {
       const lease = await cache.probe(site).catch(() => undefined);
+      // 缓存命中后仍按当前时间过滤过期条目，防止条目在 30 秒缓存租约期内刚过期就被继续下发。
       if (lease?.value) return { ...lease.value, entries: lease.value.entries.filter(entry => entry.expiresAt > Date.now()) };
       const pending = inFlight.get(site);
       if (pending) return pending;

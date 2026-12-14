@@ -1,5 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+/**
+ * 旧版 v1 SQLite 经验库与证据库共用的事务与原地升级工具。
+ * 新架构已迁往 MySQL + Redis（见 governance/），本目录仅保留给历史数据和旧版扩展兼容。
+ */
+
 export function writeExperienceTransaction<T>(db: DatabaseSync, write: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {

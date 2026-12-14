@@ -1,14 +1,14 @@
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';
 import type { ExperienceMap, HeadingSizeExperience, ScopedEntrance, ScopedLookup, SizeDirection } from './experience-map.js';
-import { collectInteractions, recordInteraction } from './interaction-experience.js';
+import { collectInteractions, recordInteraction, sha256Hex } from './interaction-experience.js';
 import type { InteractionExperience } from './interaction-experience.js';
 
 export type { HeadingSizeExperience, RecalledHeadingSize, SizeDirection } from './experience-map.js';
 
 const legacyKey = 'guide-heading-size-experience-v1';
-export const experienceMapKey = 'guide-experience-map-v2';
-export const experienceComparisonKey = 'guide-experience-comparison';
+const experienceMapKey = 'guide-experience-map-v2';
+const experienceComparisonKey = 'guide-experience-comparison';
 const reviewKey = 'guide-experience-review-samples';
 let pendingWrite = Promise.resolve();
 
@@ -91,8 +91,7 @@ export function saveHeadingSize(entry: HeadingSizeExperience, source?: HeadingSi
       const salt = saved?.salt ?? crypto.randomUUID();
       const step = JSON.stringify([entry.site, entry.caption, entry.option, entry.direction, entry.beforePx]);
       // 浏览器会话只保存加盐摘要。忽略同一文章的查询参数、锚点和同标题副本。
-      const digest = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
-        new TextEncoder().encode(`${salt}\n${value}`))), byte => byte.toString(16).padStart(2, '0')).join('');
+      const digest = (value: string) => sha256Hex(`${salt}\n${value}`);
       const [path, heading] = await Promise.all([digest(source.path), digest(source.heading)]);
       const samples = (saved?.samples ?? []).filter(sample => now - sample.seenAt < reviewWindowMs);
       const first = samples.find(sample => sample.step === step);

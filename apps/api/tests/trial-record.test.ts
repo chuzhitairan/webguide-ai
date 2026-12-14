@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { trialRecordPath } from '../src/trial-record.js';
-import type { TrialRecord, TrialSnapshot } from '../src/trial-record.js';
-import { openExperienceEvidenceStore } from '../src/experience-evidence-store.js';
+import { trialRecordPath } from '../src/legacy/trial-record.js';
+import type { TrialRecord, TrialSnapshot } from '../src/legacy/trial-record.js';
+import { openExperienceEvidenceStore } from '../src/legacy/experience-evidence-store.js';
 
 it('保存符合格式的试用记录，无需试用码，重试和乱序不会覆盖最新进度', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'webguide-trials-'));

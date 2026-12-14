@@ -4,10 +4,10 @@ import { arrivalHintPath, verifiedArrivalKind } from '@webguide/shared/arrival-h
 import { createApp } from '../src/app.js';
 import { experienceEvidencePath } from '@webguide/shared/experience-evidence';
 import { sharedInteractionCapability, sharedLookupLifetimeMs, sharedLookupPath } from '@webguide/shared/shared-lookup';
-import { openSharedLookupStore } from '../src/shared-lookup-store.js';
-import { trialRecordPath } from '../src/trial-record.js';
-import type { TrialSnapshot } from '../src/trial-record.js';
-import { openExperienceEvidenceStore } from '../src/experience-evidence-store.js';
+import { openSharedLookupStore } from '../src/legacy/shared-lookup-store.js';
+import { trialRecordPath } from '../src/legacy/trial-record.js';
+import type { TrialSnapshot } from '../src/legacy/trial-record.js';
+import { openExperienceEvidenceStore } from '../src/legacy/experience-evidence-store.js';
 
 it('仅接收共享经验的核验结果，同一轮引导不会重复计数', async () => {
   const trials = openExperienceEvidenceStore(':memory:');

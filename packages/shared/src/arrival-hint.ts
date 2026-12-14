@@ -1,5 +1,7 @@
+import { hostedOrigin } from './hosted.js';
+
 export const arrivalHintPath = '/api/v1/experience/arrival-hint';
-export const arrivalHintUrl = 'https://webguide.chuzhitairan.com' + arrivalHintPath;
+export const arrivalHintUrl = hostedOrigin + arrivalHintPath;
 export const verifiedArrivalKind = 'verified-arrival';
 
 const areas = ['main', 'navigation', 'complementary', 'page'] as const;

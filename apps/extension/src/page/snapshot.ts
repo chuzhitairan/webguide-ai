@@ -1,3 +1,10 @@
+/**
+ * 单轮页面观察与 DOM 证据索引器（运行在目标网页内容脚本中）。
+ * 核心不变量（Evidence ID 代次契约）：
+ * - 每次 `createObservation` 归属一轮观察，用单调自增的 `nextId` 为已采集的 DOM 元素分配稳定编号；
+ * - 同一轮内的首读（`page()`）、局部补看（`read()`）、高亮与终点核验共用这套编号；
+ * - 编号随 `resolve()` 实时校验五元组身份，一旦元素被移除或被虚拟列表/框架复用，旧编号立即作废。
+ */
 import { explicitTermsMissingFrom, pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';
 import type { createFontSizeMeasurements } from './font-size.js';
@@ -12,6 +19,10 @@ import type { Candidate } from './page-semantics.js';
 import { linkedPanel, panelExpanded } from './panel-disclosure.js';
 import type { LinkedPanel, PanelForControl } from './panel-disclosure.js';
 
+// 观察与补看的硬性预算，控制每次发给模型的节点数和单次遍历 DOM 的耗时上限：
+// - `pageLimit = 40`：首读快照最多返回 40 个高优先级可见节点；
+// - `readLimit = 20`：单次 region/search 补看最多返回 20 个节点；
+// - `scanLimit = 6000`：遍历 DOM 树的节点数上限，超限即置 `truncated: true` 防止大页面卡顿。
 const pageLimit = 40;
 const readLimit = 20;
 const scanLimit = 6000;
@@ -22,6 +33,10 @@ const subjectRoles = new Set(['treeitem', 'row', 'option', 'listitem', 'gridcell
 const subjectPanels = new Set(['region', 'complementary', 'group', 'tabpanel', 'form', 'dialog', 'article']);
 const lookupPanels = new Set(['region', 'tabpanel', 'table']);
 const lookupPanelSelector = '[role~="region"], [role~="tabpanel"], section[aria-label], section[aria-labelledby], table';
+// 三处主标题选择器有意保持不同严格度：
+// - `primaryHeadingSelector`：包含 ARIA 一级标题，用于 `headedContent` 补看正文段落；
+// - `namedSubject` 内联限定 `main` 内的一级标题，用于识别当前文档主题对象；
+// - `primaryHeading()` 仅查页面唯一可见原生 `<h1>`，用于字号测量基准与跨页复验，减少误匹配。
 const primaryHeadingSelector = 'h1, [role~="heading"][aria-level="1"]';
 const contentScope = 'main, article, [role~="main"], [role~="article"]';
 const paragraphScope = contentScope + ', aside, nav, header, footer, form, dialog, [role~="complementary"], [role~="navigation"], '
@@ -69,6 +84,9 @@ function* descendants(root: Element | Document): Iterable<Element> {
   }
 }
 
+// 候选节点排序优先级（数值越小越靠前，决定在 pageLimit/readLimit 截断时优先保留谁）：
+// -1: 搜索关键词精确匹配到的可用入口；0: 搜索命中的 term，或视口内的区域/选中项/状态提示；
+//  1: 视口内带名称的非正文控件；2: 视口内正文或无名节点；3: 屏外节点。
 function priority(candidate: Candidate, keyword: string): number {
   const { viewport, available, selected, role, label } = candidate.details;
   // 精确匹配的可用入口优先，屏外的同名链接也排在标题和正文前面。
@@ -149,6 +167,10 @@ export function createObservation(document: Document, focus?: Element, fontSizes
   const ids = new WeakMap(retained?.bindings.map(binding => [binding.element, binding.id]));
   let nextId = retained?.nextId ?? 1;
 
+  /**
+   * 跨观察轮次保留指定证据编号及其祖先容器（`region`/`object`），并连同当前 `nextId` 一起传递给下一轮。
+   * 这样同文档的 `retainedProofs` 仍能按原编号复验，同时保证已从 DOM 移除的旧编号绝不会被新控件重用。
+   */
   function retain(references: number[]) {
     const kept = new Map<number, Binding>();
     for (const id of references) keep(id);
@@ -235,6 +257,11 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       viewport: false, available: false, stateOnly: true } };
   }
 
+  /**
+   * 防 DOM 节点复用校验：按编号反查真实 DOM 元素并重新采集其语义与上下文。
+   * 必须通过五元组一致性校验（`control`、`role`、`label`、`panel`，以及非 `stateOnly` 时的 `region`/`object`），
+   * 只要任意一项改变（例如虚拟列表把同一 DOM 节点换成了另一行），就立刻注销旧编号并返回 undefined。
+   */
   function resolve(id: number) {
     const previous = bindings.get(id);
     if (!previous) return;
@@ -439,13 +466,13 @@ export function createObservation(document: Document, focus?: Element, fontSizes
   }
 
   function headedContent(target: ObservedTarget): Evidence[] {
-    const { element, evidence } = target;
+    const { element, evidence: node } = target;
     // 有名称的页头可以指向主标题。先确认确实有一个可见且同名的一级标题。
-    const heading = evidence.role === 'banner' ? element.querySelector(primaryHeadingSelector) : element;
+    const heading = node.role === 'banner' ? element.querySelector(primaryHeadingSelector) : element;
     const scope = heading?.closest(contentScope);
-    if (!heading?.matches(primaryHeadingSelector) || !scope || evidence.object !== undefined) return [];
+    if (!heading?.matches(primaryHeadingSelector) || !scope || node.object !== undefined) return [];
     const title = describeElement(heading, document);
-    if (title?.details.role !== 'heading' || !title.details.viewport || title.details.label !== evidence.label
+    if (title?.details.role !== 'heading' || !title.details.viewport || title.details.label !== node.label
       || scope.querySelectorAll(primaryHeadingSelector).length !== 1) return [];
 
     const paragraphs: Candidate[] = [];
@@ -521,6 +548,88 @@ export function createObservation(document: Document, focus?: Element, fontSizes
   const focusCandidate = focus && describeElement(focus, document, true);
   const focusId = focusCandidate && remember(focusCandidate).id;
 
+  function readInspect(query: Extract<ReadQuery, { type: 'inspect' }>): ReadResult {
+    const unavailable: ReadResult = { query, nodes: [], truncated: false, status: 'unavailable' };
+    const target = resolve(query.id);
+    if (!target) return unavailable;
+    if (query.property === 'content') {
+      const nodes = headedContent(target);
+      return { query, nodes, truncated: false, status: nodes.length ? 'ok' : 'empty' };
+    }
+    if (query.property === 'scope') {
+      const { element, evidence: node } = target;
+      const empty: ReadResult = { query, nodes: [], truncated: false, status: 'empty' };
+      if (!pointRoles.has(node.role)) return empty;
+      // 控件和包含它的同名行可能表示同一个入口。只比较与它分开的候选。
+      const matches = namedControls(node.label, pointRoles).filter(other => other.id !== node.id
+        && !insidePageScope(other.element, element) && !insidePageScope(element, other.element));
+      if (!matches.length) return empty;
+      const candidates = [node, ...matches.slice(0, 3).flatMap(other => resolve(other.id)?.evidence ?? [])];
+      const byId = new Map(candidates.map(item => [item.id, item]));
+      for (const item of candidates) for (const scope of nearbyScopes(item)) byId.set(scope.id, scope);
+      return { query, nodes: [...byId.values()], truncated: matches.length > 3, status: 'ok' };
+    }
+    if (query.property === 'fontSize') {
+      const fontSize = fontSizes?.watch(target.element, target.evidence);
+      if (!fontSize) return unavailable;
+      target.evidence.fontSize = fontSize;
+    }
+    const nodes = [target.evidence, ...nearbyScopes(target.evidence)];
+    // 紧挨着的语义标题为同区的无名图标提供少量上下文。
+    const previous = target.element.previousElementSibling;
+    if (previous && semanticRole(previous) === 'heading') {
+      const heading = describeElement(previous, document);
+      if (heading) nodes.push(remember(heading));
+    }
+    if (!query.property) {
+      if (target.evidence.role === 'term') {
+        const definition = firstDefinition(target.element);
+        if (definition) nodes.push(remember(definition));
+      }
+      nodes.push(...adjacentOptions(target.element, target.evidence.role).map(option => remember(option)));
+    }
+    return { query, nodes, truncated: false, status: 'ok' };
+  }
+
+  function readRegionOrSearch(query: Exclude<ReadQuery, { type: 'inspect' }>): ReadResult {
+    const unavailable: ReadResult = { query, nodes: [], truncated: false, status: 'unavailable' };
+    const regionId = query.type === 'region' ? query.id : query.region;
+    const region = regionId === undefined ? undefined : resolve(regionId);
+    const panel = regionId === undefined ? undefined : region?.panel ?? sitePanels?.byId(regionId);
+    const keyword = query.type === 'search' ? compact(query.query, 120).toLowerCase() : '';
+    if (region && keyword && region.evidence.expanded === false) {
+      const nodes = foldedMatches(keyword, region.control);
+      if (nodes.length) return { query, nodes, status: 'ok', truncated: false, expandFirst: nodes.map(node => node.id) };
+    }
+    const root = panel && isVisibleTarget(panel, document) ? panel
+      : region && (regionRoles.has(region.evidence.role) || verticalScrollRange(region.element)) ? region.element : undefined;
+    if (regionId !== undefined && !root) return unavailable;
+
+    if (query.type === 'search' && !keyword) return { query, nodes: [], truncated: false, status: 'empty' };
+    const { nodes, truncated } = collect(root ?? document.body ?? document, readLimit,
+      query.type === 'search' || query.includeOffscreen === true, keyword);
+    if (query.type === 'search') {
+      // 屏外控件的所属区域可能没出现在首读。把范围和候选一起返回，供模型引用核对。
+      const seen = new Set(nodes.map(node => node.id));
+      const scopes: Evidence[] = [];
+      for (const node of nodes) {
+        if (!pointRoles.has(node.role) || node.region === undefined || seen.has(node.region)) continue;
+        const scope = resolve(node.region)?.evidence;
+        if (!scope) continue;
+        seen.add(scope.id);
+        scopes.push(scope);
+        if (scopes.length === 3) break;
+      }
+      nodes.push(...scopes);
+      if (!nodes.some(node => node.available && pointRoles.has(node.role))) {
+        const openers = foldedMatches(keyword, root);
+        if (openers.length) return { query, nodes: [...nodes, ...openers], truncated, status: 'ok',
+          expandFirst: openers.map(node => node.id) };
+      }
+    }
+    return { query, nodes, truncated, status: nodes.length ? 'ok' : 'empty' };
+  }
+
   const observation = {
     resolve,
     retain,
@@ -591,7 +700,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
           const context = target && subjectEntrance(target, subject);
           return context && sameScopedEntrance(context.entry, entry) ? [{ ...context, entry, target }] : [];
         });
-        if (matches.length !== 1 || !matches[0].target) continue;
+        if (matches.length !== 1) continue;
         const { target, panel, witness } = matches[0];
         const query = { type: 'inspect', id: target.id, property: 'scope' } as const;
         const comparison = observation.read(query);
@@ -701,83 +810,7 @@ export function createObservation(document: Document, focus?: Element, fontSizes
       };
     },
     read(query) {
-      const unavailable: ReadResult = { query, nodes: [], truncated: false, status: 'unavailable' };
-      if (query.type === 'inspect') {
-        const target = resolve(query.id);
-        if (!target) return unavailable;
-        if (query.property === 'content') {
-          const nodes = headedContent(target);
-          return { query, nodes, truncated: false, status: nodes.length ? 'ok' : 'empty' };
-        }
-        if (query.property === 'scope') {
-          const { element, evidence: node } = target;
-          const empty: ReadResult = { query, nodes: [], truncated: false, status: 'empty' };
-          if (!pointRoles.has(node.role)) return empty;
-          // 控件和包含它的同名行可能表示同一个入口。只比较与它分开的候选。
-          const matches = namedControls(node.label, pointRoles).filter(other => other.id !== node.id
-            && !insidePageScope(other.element, element) && !insidePageScope(element, other.element));
-          if (!matches.length) return empty;
-          const candidates = [node, ...matches.slice(0, 3).flatMap(other => resolve(other.id)?.evidence ?? [])];
-          const byId = new Map(candidates.map(item => [item.id, item]));
-          for (const item of candidates) for (const scope of nearbyScopes(item)) byId.set(scope.id, scope);
-          return { query, nodes: [...byId.values()], truncated: matches.length > 3, status: 'ok' };
-        }
-        if (query.property === 'fontSize') {
-          const fontSize = fontSizes?.watch(target.element, target.evidence);
-          if (!fontSize) return unavailable;
-          target.evidence.fontSize = fontSize;
-        }
-        const nodes = [target.evidence, ...nearbyScopes(target.evidence)];
-        // 紧挨着的语义标题为同区的无名图标提供少量上下文。
-        const previous = target.element.previousElementSibling;
-        if (previous && semanticRole(previous) === 'heading') {
-          const heading = describeElement(previous, document);
-          if (heading) nodes.push(remember(heading));
-        }
-        if (!query.property) {
-          if (target.evidence.role === 'term') {
-            const definition = firstDefinition(target.element);
-            if (definition) nodes.push(remember(definition));
-          }
-          nodes.push(...adjacentOptions(target.element, target.evidence.role).map(option => remember(option)));
-        }
-        return { query, nodes, truncated: false, status: 'ok' };
-      }
-      const regionId = query.type === 'region' ? query.id : query.region;
-      const region = regionId === undefined ? undefined : resolve(regionId);
-      const panel = regionId === undefined ? undefined : region?.panel ?? sitePanels?.byId(regionId);
-      const keyword = query.type === 'search' ? compact(query.query, 120).toLowerCase() : '';
-      if (region && keyword && region.evidence.expanded === false) {
-        const nodes = foldedMatches(keyword, region.control);
-        if (nodes.length) return { query, nodes, status: 'ok', truncated: false, expandFirst: nodes.map(node => node.id) };
-      }
-      const root = panel && isVisibleTarget(panel, document) ? panel
-        : region && (regionRoles.has(region.evidence.role) || verticalScrollRange(region.element)) ? region.element : undefined;
-      if (regionId !== undefined && !root) return unavailable;
-
-      if (query.type === 'search' && !keyword) return { query, nodes: [], truncated: false, status: 'empty' };
-      const { nodes, truncated } = collect(root ?? document.body ?? document, readLimit,
-        query.type === 'search' || query.includeOffscreen === true, keyword);
-      if (query.type === 'search') {
-        // 屏外控件的所属区域可能没出现在首读。把范围和候选一起返回，供模型引用核对。
-        const seen = new Set(nodes.map(node => node.id));
-        const scopes: Evidence[] = [];
-        for (const node of nodes) {
-          if (!pointRoles.has(node.role) || node.region === undefined || seen.has(node.region)) continue;
-          const scope = resolve(node.region)?.evidence;
-          if (!scope) continue;
-          seen.add(scope.id);
-          scopes.push(scope);
-          if (scopes.length === 3) break;
-        }
-        nodes.push(...scopes);
-        if (!nodes.some(node => node.available && pointRoles.has(node.role))) {
-          const openers = foldedMatches(keyword, root);
-          if (openers.length) return { query, nodes: [...nodes, ...openers], truncated, status: 'ok',
-            expandFirst: openers.map(node => node.id) };
-        }
-      }
-      return { query, nodes, truncated, status: nodes.length ? 'ok' : 'empty' };
+      return query.type === 'inspect' ? readInspect(query) : readRegionOrSearch(query);
     },
   } satisfies ReturnType<typeof createObservation>;
   return observation;

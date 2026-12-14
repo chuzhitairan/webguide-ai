@@ -1,3 +1,8 @@
+/**
+ * 注入目标网页的内容脚本执行器（由 `browser-link.ts` 按 `documentId` 注入并建立长连接）。
+ * 负责采集结构化页面快照、执行按需局部补看、校验可见性与同名归属、核对终点真值、
+ * 复现/学习页面操作路线，以及驱动页面高亮框与紧凑状态球渲染。
+ */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { describeClick } from '../src/page/page-semantics.js';
@@ -24,7 +29,7 @@ import { entranceIntent, mentionsSubject } from '../src/guide/experience-map.js'
 import type { ScopedEntrance, ScopedLookup } from '../src/guide/experience-map.js';
 import {
   interactionControl, interactionKeys, interactionPageKey, matchesInteractionControl, namedInteractionRegion, navigationScope, navigationScopeKey,
-  rankInteractionRoutes, sameRoute,
+  rankInteractionRoutes, sameRoute, sha256Hex,
 } from '../src/guide/interaction-experience.js';
 import type { InteractionStep, NavigationClick, NavigationRecallStep, NavigationStep } from '../src/guide/interaction-experience.js';
 
@@ -55,7 +60,9 @@ function connect(port: Port): () => void {
   let readSiteState: (() => Evidence[]) | undefined;
   let learnInteractions = false;
   let beforeClick: { control: Element; evidence: Evidence } | undefined;
-  // 每次作废页面观察时提升版本号。后台回复回来时，只有版本一致才能沿用上次的控件编号。
+  // 代次（epoch）机制防止“陈旧回复污染当前页面”：
+  // 每次用户操作、路由切换或清空作废时 `generation` 递增；只有 `snapshot` 建立新观察时才把 `observed` 追平。
+  // 任何后台指令或异步滚动/哈希返回时若 `observed !== generation`（或 `isStale` 为真），一律作废不绘制。
   let generation = 0;
   let observed = -1;
   const sentEvidence = new Map<number, Evidence>();
@@ -118,6 +125,13 @@ function connect(port: Port): () => void {
       }
     }
     return results;
+  }
+
+  function isStale(revision: number, source?: ReturnType<typeof createObservation>, address?: string) {
+    return stopped || document.hidden || document.visibilityState === 'hidden'
+      || generation !== revision
+      || (source !== undefined && observation !== source)
+      || (address !== undefined && location.href !== address);
   }
 
   function clear() {
@@ -293,6 +307,12 @@ function connect(port: Port): () => void {
     queueCheck();
   }, { capture: true, signal: events.signal });
 
+  /**
+   * 三阶段可见性与真实点击命中检查（避免把屏外、被裁切或被弹窗遮挡的元素画成可点击高亮）：
+   * 1. 视口边界：元素矩形必须完全落在当前窗口 `innerWidth × innerHeight` 内；
+   * 2. 祖先裁剪容器：沿穿透 Shadow DOM 的祖先链逐层检查 `overflow` 裁剪，防止元素藏在滚动容器外；
+   * 3. `elementsFromPoint` 命中测试：跳过 WebGuide 自身悬浮 UI 后确认中心点（或多行链接文字块）确实落在本控件上。
+   */
   function visibleTarget(id: number): PageTarget | undefined {
     const target = observation?.resolve(id);
     if (!target?.evidence.available || !target.evidence.viewport) return;
@@ -409,6 +429,15 @@ function connect(port: Port): () => void {
     return address;
   }
 
+  /**
+   * 同名控件消歧守卫：页面存在多个同名可操作入口时，防止模型选错对象或盲选眼前可见的同名按钮。
+   * 依次按 5 层规则核验：
+   * 1. 若都是普通链接且真实跳转地址与打开方式完全一致，则豁免消歧；
+   * 2. 若控件绑定了唯一受控面板（`panel`）且 `scopeIds` 或面板唯一性可区分，则放行；
+   * 3. 若引导语明确点名了某选中对象，禁止借用其他面板里的同名按钮；
+   * 4. 若屏外仍有同名候选且本轮尚未做 `inspect(scope)` 对比（或另一候选未带区域进入模型视野），拒绝直接绘制；
+   * 5. 最终要求 `scopeIds` 中至少有一个容器严格包含目标且排除所有其他同名候选。
+   */
   function provesScope(target: PageTarget, scopeIds: number[] = [], requireViewport = true, statement?: string) {
     const { element, evidence: { label } } = target;
     // 搜索也包含被面板裁掉的控件。第一个可见匹配可能是另一个对象的入口。
@@ -425,7 +454,7 @@ function connect(port: Port): () => void {
     if (!alternatives.length && !scopeIds.length) return true;
     if (target.panel) {
       const otherPanels = alternatives.map(other => observation?.resolve(other.id)?.panel);
-      const hasPanelScope = scopeIds.some(id => (observation?.resolve(id)?.control ?? sitePanelElement(document, id)) === target.panel);
+      const hasPanelScope = scopeIds.some(id => (observation?.resolve(id)?.control ?? sitePanels.byId(id)) === target.panel);
       if (!otherPanels.includes(target.panel) && (hasPanelScope || !scopeIds.length && otherPanels.every(panel => !panel))) return true;
     }
     // 引导声称是所选对象的入口时，不能借用另一个面板里的按钮。
@@ -483,8 +512,7 @@ function connect(port: Port): () => void {
     // 给滚动监听器一次更新列表的机会，再用原编号核对元素、所属区域和真实点击位置。
     await new Promise(resolve => setTimeout(resolve, 80));
     revealing = false;
-    if (stopped || document.visibilityState === 'hidden' || observation !== source || generation !== startedIn
-      || observed !== generation || !sameContext(source.page().contextKey)) return;
+    if (isStale(startedIn, source) || observed !== generation || !sameContext(source.page().contextKey)) return;
     return visibleTarget(before.evidence.id);
   }
 
@@ -503,7 +531,7 @@ function connect(port: Port): () => void {
 
   function interactionProof(id: number) {
     const target = observation?.resolve(id);
-    const panel = sitePanelElement(document, id);
+    const panel = sitePanels.byId(id);
     return target ?? (panel ? { control: panel } : undefined);
   }
 
@@ -528,8 +556,8 @@ function connect(port: Port): () => void {
     const revision = observed;
     if (!source || !interactions.replayCompleted() || address !== location.href || !isNavigationCompletionStep(step)) return;
     const title = source.page().title;
-    if (await interactionPageKey(title) !== titleKey || stopped || source !== observation || revision !== generation
-      || document.hidden || address !== location.href || source.page().title !== title) return;
+    if (await interactionPageKey(title) !== titleKey || isStale(revision, source, address)
+      || source.page().title !== title) return;
     const control = resolveInteraction(step).target?.evidence;
     if (!control || !verifies({ source: 'page', checks: [{ id: control.id, field: step.field, equals: step.after }] })) return;
     if (completion === 'arrival-and-state') {
@@ -581,11 +609,6 @@ function connect(port: Port): () => void {
     events.abort();
   }
 
-  async function entranceDigest(identity: string) {
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
-    return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  }
-
   async function verifyPageResult({ proofs, finish, reveal }: PageVerificationRequest, source: ReturnType<typeof createObservation>) {
     const statement = proofs.length === 1 ? finish?.text : undefined;
     if (!proofs.every(proof => verifies(proof, reveal, statement))) return false;
@@ -609,7 +632,7 @@ function connect(port: Port): () => void {
           entrance = { ...entry, intents: [intent] };
           const identity = crypto.subtle && source.entranceIdentity(target.evidence, goal);
           if (identity) {
-            const hash = await entranceDigest(identity).catch(() => undefined);
+            const hash = await sha256Hex(identity).catch(() => undefined);
             if (hash) entrance.repeats = [hash];
           }
         }
@@ -629,7 +652,7 @@ function connect(port: Port): () => void {
     const learned = finish.learnInteraction && interactions.learned(proofs.flatMap(proof => proof.checks), interactionProof);
     const keys = learned && await interactionKeys(learned.address, goal);
     // 滚动或生成经验摘要期间页面可能已经变化。收尾和最后的高亮都用当前证据。
-    if (stopped || document.hidden || observation !== source || generation !== revision || location.href !== address
+    if (isStale(revision, source, address)
       || !proofs.every(proof => verifies(proof, false, reveal ? undefined : statement))) return false;
     if (point) {
       const live = visibleTarget(point.targetId);
@@ -647,7 +670,176 @@ function connect(port: Port): () => void {
     return true;
   }
 
+  async function handleRecallNavigation(step: NavigationRecallStep, source: ReturnType<typeof createObservation>) {
+    const current = observed;
+    const { missing, target: before } = await resolveNavigation(step);
+    if (missing) return 'missing';
+    const destination = before && sameTabDestination(before);
+    if (!before || !destination) return false;
+    const destinationKey = await interactionPageKey(destination);
+    if (isStale(current, source)) return false;
+    if (destinationKey !== (step.linkKey ?? step.destinationKey)) return 'mismatch';
+    // 链接身份与去向已核对。屏外时先滚动，再核对滚动后的同一个链接。
+    if (!visibleTarget(before.evidence.id) && !await revealTarget(before)) return false;
+    const resolved = (await resolveNavigation(step)).target;
+    if (isStale(current, source)) return false;
+    const target = resolved && visibleTarget(resolved.evidence.id);
+    if (!target || target.control !== before.control || sameTabDestination(target) !== destination) return false;
+    const instruction = `请点击「${target.evidence.label}」。`;
+    if (!showStep(target, instruction)) return false;
+    rememberEvidence([target.evidence]);
+    return { target: target.evidence, instruction };
+  }
+
+  async function handleRecallInteraction(command: Extract<PageCommand, { kind: 'recall-interaction' }>,
+    source: ReturnType<typeof createObservation>) {
+    if (!command.entries) {
+      const steps = interactions.remaining();
+      let { route, outcome } = nextInteraction(steps, false);
+      if (outcome === 'missing') {
+        // 已核对的上一步可能刚打开异步渲染的区域。短等一次，再判断是否失配。
+        const revision = generation;
+        await new Promise(resolve => setTimeout(resolve, interactionRenderWaitMs));
+        if (isStale(revision, source) || observed !== generation || !sameContext(source.page().contextKey)) return {};
+        ({ route, outcome } = nextInteraction(steps, false));
+      }
+      if (!route) {
+        const replayCompleted = interactions.replayCompleted() || outcome === 'complete';
+        const finished = command.finish && await finishInteraction(command.finish);
+        const replayMismatch = interactions.replayMismatch() || outcome === 'mismatch' || outcome === 'missing';
+        interactions.stopReplay();
+        if (finished) return { finished };
+        return replayCompleted ? { replayCompleted: true } : replayMismatch ? { replayMismatch: true } : {};
+      }
+      if (!visibleTarget(route.target.evidence.id)) {
+        // 这一步的身份和状态已唯一匹配。先滚到它的位置，再核对整条剩余路线。
+        const revealed = await revealTarget(route.target);
+        const live = revealed && nextInteraction(steps).route;
+        if (!live || live.target.control !== route.target.control || !sameRoute(live.remaining, route.remaining)) {
+          interactions.stopReplay();
+          return {};
+        }
+        route = live;
+      }
+      return { shown: showInteraction(route) };
+    }
+
+    const revision = observed;
+    const address = addressAtRead;
+    const keys = await interactionKeys(address, goalAtRead);
+    if (!keys || isStale(revision, source, address)) return {};
+    const sameSite = command.entries.filter(entry => entry.site === location.hostname && !entry.navigation);
+    const exactEntries = sameSite.filter(entry => entry.key === keys.key || entry.aliases?.includes(keys.key));
+    function exactInteraction() {
+      const checks = exactEntries.map(entry => nextInteraction(entry.steps, false));
+      const matches = checks.flatMap(check => check.route ?? []);
+      const [first, ...other] = matches;
+      // 不同起点可能在眼前汇成完全相同的后续步骤。原句任务仍沿用本机核对。
+      const route = first && other.every(match => sameRoute(first.remaining, match.remaining))
+        ? { ...first, skipped: matches.some(match => match.skipped) } : undefined;
+      return { checks, route };
+    }
+    const { checks, route } = exactInteraction();
+    if (route) {
+      if (visibleTarget(route.target.evidence.id)) return { shown: showInteraction(route) };
+      const revealed = await revealTarget(route.target);
+      if (!revealed) return {};
+      const live = exactInteraction().route;
+      if (live && live.target.control === revealed.control && sameRoute(live.remaining, route.remaining)
+        && visibleTarget(live.target.evidence.id)) return { shown: showInteraction(live) };
+      return {};
+    }
+    const reads: ReadResult[] = [];
+    const sharedRoutes: { routeId: number; sharedId: string }[] = [];
+    const entries = [...sameSite.filter(entry => entry.pageKey === keys.pageKey),
+      ...(command.shared ?? []).filter(entry => entry.site === location.hostname && entry.expiresAt > Date.now())];
+    for (const entry of rankInteractionRoutes(entries, goalAtRead)) {
+      if (reads.some(read => sameRoute(read.interaction!.steps, entry.steps))) continue;
+      const match = nextInteraction(entry.steps).route;
+      if (!match) continue;
+      const read = source.read({ type: 'inspect', id: match.target.evidence.id });
+      if (read.status !== 'ok') continue;
+      const id = reads.length + 1;
+      offeredInteractions.set(id, { steps: entry.steps, match });
+      reads.push({ ...read, interaction: { id, next: entry.steps.length - match.remaining.length, steps: entry.steps } });
+      if ('id' in entry) sharedRoutes.push({ routeId: id, sharedId: entry.id });
+      if (reads.length === 3) break;
+    }
+    return { reads: rememberReads(reads), sharedRoutes,
+      ...(checks.length === 1 && checks[0].outcome === 'missing' ? { awaitingControl: true } : {}),
+      ...(checks.length === 1 && checks[0].outcome === 'mismatch' ? { replayMismatch: true } : {}) };
+  }
+
+  async function handleRecallEntrances(command: Extract<PageCommand, { kind: 'recall-entrances' }>,
+    source: ReturnType<typeof createObservation>) {
+    const revision = observed;
+    const goal = goalAtRead;
+    const entrances = source.recallEntrances(command.entries, goal);
+    const lookup = source.recallLookups((command.lookups ?? []).filter(entry => entry.site === location.hostname));
+    const reads = rememberReads([
+      ...entrances.map(match => match.read),
+      ...(lookup ? [lookup.read] : []),
+    ]);
+    const fallback = { reads, sharedLookup: lookup?.entry.sharedId
+      ? { id: lookup.entry.sharedId, candidates: lookup.read.nodes.map(node => node.id) } : undefined };
+    if (!command.allowRepeat || !crypto.subtle) return fallback;
+    const repeats = await Promise.all(entrances.flatMap(match => {
+      if (!match.entry.repeats?.length || match.read.truncated) return [];
+      const identity = source.entranceIdentity(match.target, goal);
+      return identity ? [sha256Hex(identity).then(digest =>
+        match.entry.repeats?.includes(digest) ? { match, identity } : undefined).catch(() => undefined)] : [];
+    }));
+    const verified = repeats.filter(match => match !== undefined);
+    if (verified.length !== 1 || isStale(revision, source)) return fallback;
+    const { match, identity } = verified[0];
+    const target = await targetForDisplay(match.target.id, [match.panel.id], true, goal);
+    // 滚动可能复用虚拟列表节点，绘制前重新确认地址、控件和对象仍然相同。
+    if (!target || isStale(revision, source)
+      || source.entranceIdentity(target.evidence, goal) !== identity) return { reads: [], refresh: true };
+    const completed = `已完成。已标出「${target.evidence.label}」。`;
+    if (!showFinishedPoint(target, completed)) return { reads: [], refresh: true };
+    finishGuide();
+    return { reads, completed };
+  }
+
+  function handleRecallHeading(command: Extract<PageCommand, { kind: 'recall' }>,
+    source: ReturnType<typeof createObservation>) {
+    const heading = source.primaryHeading();
+    const target = heading && source.resolve(heading.id);
+    // 例如「标准」只会在当前字号较小时把标题放大。已有字号不同，就交回普通引导。
+    const currentPx = target && fontSizes.pixels(target.element);
+    const entries = command.entries.filter(entry => entry.site === location.hostname
+      && (currentPx === undefined || entry.beforePx === currentPx));
+    if (!entries.length) return { reads: [], possible: [] };
+    const { choice, contradicted } = source.recallOption(entries);
+    const possible = entries.filter(entry => !contradicted.has(entry));
+    if (!heading || currentPx === undefined || !choice) return { reads: [], possible };
+    const measurement = source.read({ type: 'inspect', id: heading.id, property: 'fontSize' });
+    if (measurement.status !== 'ok') return { reads: [], possible };
+    rememberEvidence(choice.nodes);
+    rememberEvidence(measurement.nodes);
+    const reads = [choice, measurement];
+    const [caption, option] = choice.nodes;
+    if (command.show && entries.some(entry => entry.reviewed && entry.caption === caption.label && entry.option === option.label)) {
+      // 核对分组、测量和绘制在同一次页面消息里完成，避免用跨回合的编号画旧指引。
+      const live = visibleTarget(option.id);
+      if (live) {
+        const instruction = `在「${caption.label}」中选择「${option.label}」。`;
+        if (showStep(live, instruction)) return { reads, possible, shown: { target: live.evidence, instruction } };
+      }
+    }
+    return { reads, possible };
+  }
+
+  /**
+   * 后台 RPC 指令统一入口，按代次与生命周期分 3 组处理：
+   * 1. 无条件执行的 UI/清理指令（`compact`、`clear`）：即使页面隐藏或任务已收尾也能及时响应；
+   * 2. 快照重建指令（`snapshot`）：刷新观察对象、同步 `observed = generation` 并重置本轮证据缓存；
+   * 3. 依赖当前有效代次的执行指令（只读补看、开页校验、经验召回、终点核验与高亮绘制）：
+   *    入口统一核验 `observed === generation` 与上下文键，避免陈旧回复操作变化后的 DOM。
+   */
   async function handle(command: PageCommand) {
+    // 第一组：不依赖观察代次的浮窗状态与清理指令。
     if (command.kind === 'compact') { compact.show(command.state); return true; }
     if (command.kind === 'clear') {
       if (command.invalidate) {
@@ -661,6 +853,8 @@ function connect(port: Port): () => void {
       return true;
     }
     if (stopped || document.visibilityState === 'hidden') return null;
+
+    // 第二组：建立或刷新页面观察快照，开启新代次。
     if (command.kind === 'snapshot') {
       learnInteractions ||= command.learnInteractions === true;
       const source = observation;
@@ -690,6 +884,8 @@ function connect(port: Port): () => void {
       addressAtRead = location.href;
       return { ...page, nodes: [...(readSiteState?.() ?? []), ...page.nodes] };
     }
+
+    // 第三组：依赖当前未过期快照的只读、经验召回、核验与渲染指令。
     // 用户操作之后、侧栏收到事件之前到达的回复也必须作废。
     if (!observation || observed !== generation || !sameContext(observation.page().contextKey)) return null;
     if (command.kind === 'finish-definition') {
@@ -708,169 +904,16 @@ function connect(port: Port): () => void {
       // 地址留在浏览器。链接在模型判断期间若被替换，就不沿用旧编号跳转。
       if (location.href !== addressAtRead) return false;
       if (command.targetId === undefined) return { source: addressAtRead };
-      const url = linkAddress(observation?.resolve(command.targetId));
+      const url = linkAddress(observation.resolve(command.targetId));
       return url && url === linkAddresses.get(command.targetId) ? { source: addressAtRead, url } : false;
     }
     if (command.kind === 'read') {
       return rememberReads(command.queries.map(query => observation!.read(query)));
     }
-    if (command.kind === 'recall-navigation') {
-      const current = observed;
-      const { missing, target: before } = await resolveNavigation(command.step);
-      if (missing) return 'missing';
-      const destination = before && sameTabDestination(before);
-      if (!before || !destination) return false;
-      const destinationKey = await interactionPageKey(destination);
-      if (stopped || current !== generation || document.hidden) return false;
-      if (destinationKey !== (command.step.linkKey ?? command.step.destinationKey)) return 'mismatch';
-      // 链接身份与去向已核对。屏外时先滚动，再核对滚动后的同一个链接。
-      if (!visibleTarget(before.evidence.id) && !await revealTarget(before)) return false;
-      const resolved = (await resolveNavigation(command.step)).target;
-      if (stopped || current !== generation || document.hidden) return false;
-      const target = resolved && visibleTarget(resolved.evidence.id);
-      if (!target || target.control !== before.control || sameTabDestination(target) !== destination) return false;
-      const instruction = `请点击「${target.evidence.label}」。`;
-      if (!showStep(target, instruction)) return false;
-      rememberEvidence([target.evidence]);
-      return { target: target.evidence, instruction };
-    }
-    if (command.kind === 'recall-interaction') {
-      if (!command.entries) {
-        const steps = interactions.remaining();
-        let { route, outcome } = nextInteraction(steps, false);
-        if (outcome === 'missing') {
-          // 已核对的上一步可能刚打开异步渲染的区域。短等一次，再判断是否失配。
-          const source = observation;
-          const revision = generation;
-          await new Promise(resolve => setTimeout(resolve, interactionRenderWaitMs));
-          if (stopped || document.hidden || observation !== source || revision !== generation
-            || observed !== generation || !sameContext(source.page().contextKey)) return {};
-          ({ route, outcome } = nextInteraction(steps, false));
-        }
-        if (!route) {
-          const replayCompleted = interactions.replayCompleted() || outcome === 'complete';
-          const finished = command.finish && await finishInteraction(command.finish);
-          const replayMismatch = interactions.replayMismatch() || outcome === 'mismatch' || outcome === 'missing';
-          interactions.stopReplay();
-          if (finished) return { finished };
-          return replayCompleted ? { replayCompleted: true } : replayMismatch ? { replayMismatch: true } : {};
-        }
-        if (!visibleTarget(route.target.evidence.id)) {
-          // 这一步的身份和状态已唯一匹配。先滚到它的位置，再核对整条剩余路线。
-          const revealed = await revealTarget(route.target);
-          const live = revealed && nextInteraction(steps).route;
-          if (!live || live.target.control !== route.target.control || !sameRoute(live.remaining, route.remaining)) {
-            interactions.stopReplay();
-            return {};
-          }
-          route = live;
-        }
-        return { shown: showInteraction(route) };
-      }
-      const source = observation;
-      const revision = observed;
-      const address = addressAtRead;
-      const keys = await interactionKeys(address, goalAtRead);
-      if (!keys || stopped || observation !== source || revision !== generation || location.href !== address) return {};
-      const sameSite = command.entries.filter(entry => entry.site === location.hostname && !entry.navigation);
-      const exactEntries = sameSite.filter(entry => entry.key === keys.key || entry.aliases?.includes(keys.key));
-      function exactInteraction() {
-        const checks = exactEntries.map(entry => nextInteraction(entry.steps, false));
-        const matches = checks.flatMap(check => check.route ?? []);
-        const [first, ...other] = matches;
-        // 不同起点可能在眼前汇成完全相同的后续步骤。原句任务仍沿用本机核对。
-        const route = first && other.every(match => sameRoute(first.remaining, match.remaining))
-          ? { ...first, skipped: matches.some(match => match.skipped) } : undefined;
-        return { checks, route };
-      }
-      const { checks, route } = exactInteraction();
-      if (route) {
-        if (visibleTarget(route.target.evidence.id)) return { shown: showInteraction(route) };
-        const revealed = await revealTarget(route.target);
-        if (!revealed) return {};
-        const live = exactInteraction().route;
-        if (live && live.target.control === revealed.control && sameRoute(live.remaining, route.remaining)
-          && visibleTarget(live.target.evidence.id)) return { shown: showInteraction(live) };
-        return {};
-      }
-      const reads: ReadResult[] = [];
-      const sharedRoutes: { routeId: number; sharedId: string }[] = [];
-      const entries = [...sameSite.filter(entry => entry.pageKey === keys.pageKey),
-        ...(command.shared ?? []).filter(entry => entry.site === location.hostname && entry.expiresAt > Date.now())];
-      for (const entry of rankInteractionRoutes(entries, goalAtRead)) {
-        if (reads.some(read => sameRoute(read.interaction!.steps, entry.steps))) continue;
-        const match = nextInteraction(entry.steps).route;
-        if (!match) continue;
-        const read = source.read({ type: 'inspect', id: match.target.evidence.id });
-        if (read.status !== 'ok') continue;
-        const id = reads.length + 1;
-        offeredInteractions.set(id, { steps: entry.steps, match });
-        reads.push({ ...read, interaction: { id, next: entry.steps.length - match.remaining.length, steps: entry.steps } });
-        if ('id' in entry) sharedRoutes.push({ routeId: id, sharedId: entry.id });
-        if (reads.length === 3) break;
-      }
-      return { reads: rememberReads(reads), sharedRoutes,
-        ...(checks.length === 1 && checks[0].outcome === 'missing' ? { awaitingControl: true } : {}),
-        ...(checks.length === 1 && checks[0].outcome === 'mismatch' ? { replayMismatch: true } : {}) };
-    }
-    if (command.kind === 'recall-entrances') {
-      const source = observation;
-      const goal = goalAtRead;
-      const entrances = source.recallEntrances(command.entries, goal);
-      const lookup = source.recallLookups((command.lookups ?? []).filter(entry => entry.site === location.hostname));
-      const reads = rememberReads([
-        ...entrances.map(match => match.read),
-        ...(lookup ? [lookup.read] : []),
-      ]);
-      const fallback = { reads, sharedLookup: lookup?.entry.sharedId
-        ? { id: lookup.entry.sharedId, candidates: lookup.read.nodes.map(node => node.id) } : undefined };
-      if (!command.allowRepeat || !crypto.subtle) return fallback;
-      const repeats = await Promise.all(entrances.flatMap(match => {
-        if (!match.entry.repeats?.length || match.read.truncated) return [];
-        const identity = source.entranceIdentity(match.target, goal);
-        return identity ? [entranceDigest(identity).then(digest =>
-          match.entry.repeats?.includes(digest) ? { match, identity } : undefined).catch(() => undefined)] : [];
-      }));
-      const verified = repeats.filter(match => match !== undefined);
-      if (verified.length !== 1 || source !== observation || observed !== generation || stopped || document.hidden) return fallback;
-      const { match, identity } = verified[0];
-      const target = await targetForDisplay(match.target.id, [match.panel.id], true, goal);
-      // 滚动可能复用虚拟列表节点，绘制前重新确认地址、控件和对象仍然相同。
-      if (!target || source !== observation || observed !== generation || stopped || document.hidden
-        || source.entranceIdentity(target.evidence, goal) !== identity) return { reads: [], refresh: true };
-      const completed = `已完成。已标出「${target.evidence.label}」。`;
-      if (!showFinishedPoint(target, completed)) return { reads: [], refresh: true };
-      finishGuide();
-      return { reads, completed };
-    }
-    if (command.kind === 'recall') {
-      const heading = observation.primaryHeading();
-      const target = heading && observation.resolve(heading.id);
-      // 例如「标准」只会在当前字号较小时把标题放大。已有字号不同，就交回普通引导。
-      const currentPx = target && fontSizes.pixels(target.element);
-      const entries = command.entries.filter(entry => entry.site === location.hostname
-        && (currentPx === undefined || entry.beforePx === currentPx));
-      if (!entries.length) return { reads: [], possible: [] };
-      const { choice, contradicted } = observation.recallOption(entries);
-      const possible = entries.filter(entry => !contradicted.has(entry));
-      if (!heading || currentPx === undefined || !choice) return { reads: [], possible };
-      const measurement = observation.read({ type: 'inspect', id: heading.id, property: 'fontSize' });
-      if (measurement.status !== 'ok') return { reads: [], possible };
-      rememberEvidence(choice.nodes);
-      rememberEvidence(measurement.nodes);
-      const reads = [choice, measurement];
-      const [caption, option] = choice.nodes;
-      if (command.show && entries.some(entry => entry.reviewed && entry.caption === caption.label && entry.option === option.label)) {
-        // 核对分组、测量和绘制在同一次页面消息里完成，避免用跨回合的编号画旧指引。
-        const live = visibleTarget(option.id);
-        if (live) {
-          const instruction = `在「${caption.label}」中选择「${option.label}」。`;
-          if (showStep(live, instruction)) return { reads, possible, shown: { target: live.evidence, instruction } };
-          clear();
-        }
-      }
-      return { reads, possible };
-    }
+    if (command.kind === 'recall-navigation') return handleRecallNavigation(command.step, observation);
+    if (command.kind === 'recall-interaction') return handleRecallInteraction(command, observation);
+    if (command.kind === 'recall-entrances') return handleRecallEntrances(command, observation);
+    if (command.kind === 'recall') return handleRecallHeading(command, observation);
     if (command.kind === 'track-scroll') {
       const region = command.id === undefined ? undefined : observation.resolve(command.id);
       // 模型可能只给了文字提示。等一次实际滚动，即使首读仍是相同的控件，也重新补看。
@@ -907,9 +950,7 @@ function connect(port: Port): () => void {
     }
   });
   function close() {
-    stopped = true;
-    stopWatch();
-    events.abort();
+    finishGuide();
     clearTimeout(checkTimer);
     clearInterval(alive);
     compact.show();

@@ -1,6 +1,12 @@
+/**
+ * 扩展 MV3 后台 Service Worker 入口。
+ * 采用按浏览器窗口（`windowId`）隔离的拓扑：每个窗口各自持有一份引导控制器（`controllers`）、
+ * 原生侧栏连接集合（`nativePanels`）和浮窗/悬浮球状态（`dockUi`），并在这里作为所有消息通道的信任边界。
+ */
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import type { Browser } from 'wxt/browser';
+import { isWebAddress } from '../src/guide/browser-link.js';
 import { controlMessage, dockClose, dockFallback, dockMessage, dockRegister, dockRestore, expandGuide, goalDraftKey, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
@@ -11,13 +17,9 @@ type SidePanel = typeof browser.sidePanel & {
   onClosed?: { addListener(listener: (info: { windowId: number }) => void): void };
 };
 
-function supportsGuide(tab: Browser.tabs.Tab) {
-  return /^https?:\/\//.test(tab.pendingUrl ?? tab.url ?? '');
-}
-
 async function updateToolbar(tab: Browser.tabs.Tab) {
   if (tab.id === undefined) return;
-  const enabled = supportsGuide(tab);
+  const enabled = isWebAddress(tab.pendingUrl ?? tab.url);
   await Promise.all([
     enabled ? browser.action.enable(tab.id) : browser.action.disable(tab.id),
     browser.action.setTitle({ tabId: tab.id, title: enabled ? '打开 WebGuide AI' : 'WebGuide AI 仅适用于普通网页' }),
@@ -58,8 +60,67 @@ export default defineBackground(() => {
   }
 
   function showPanel(windowId: number) {
-    // 直接从点击事件打开侧栏，保留浏览器要求的用户操作上下文。
+    // 浏览器要求 sidePanel.open() 必须在用户点击的同步调用栈内触发（不能先 await storage），
+    // 因此必须在进入异步前直接同步调用，以保留用户手势上下文。
     return sidePanel.open({ windowId }).then(() => controllers.get(windowId)?.setCompact(false));
+  }
+
+  async function handleDockPageAction(type: string, pageWindow: number, pageTab: number): Promise<boolean> {
+    // 展开原生侧栏时同步读取内存中的 dock 状态，避免 await storage 打断浏览器对用户点击手势的校验。
+    const dock = type === expandGuide ? dockUi.current(pageWindow) : await dockUi.getDock(pageWindow);
+    if (type === dockClose) {
+      if (dock && dock.tabId !== pageTab) return false;
+      await dockUi.closeDock(pageWindow, dock);
+    } else if (type === dockFallback) {
+      if (dock?.tabId !== pageTab || dock.popup || dock.folded) return false;
+      await dockUi.showDockWindow(pageWindow, pageTab);
+    } else if (type === dockRestore) {
+      if (dock?.tabId !== pageTab || !dock.folded) return false;
+      await dockUi.showDock(pageWindow, pageTab);
+    } else if (dock) {
+      await dockUi.showDock(pageWindow, pageTab);
+    } else {
+      await showPanel(pageWindow);
+    }
+    return true;
+  }
+
+  async function handleControlCommand(windowId: number, command: GuideControl, sender: Browser.runtime.MessageSender,
+    respond: (value: unknown) => void) {
+    const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`)
+      ? await dockUi.authorizedDock(windowId, sender) : undefined;
+    if (!dock && sender.url !== nativeUrl) {
+      respond(null);
+      return;
+    }
+    if (command.kind === 'close-dock') {
+      if (dock) await dockUi.closeDock(windowId, dock);
+      respond(null);
+      return;
+    }
+    if (command.kind === 'dock-size') {
+      if (dock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
+        void dockUi.sendPage(dock.tabId, { type: dockMessage, kind: 'size',
+          height: Math.max(120, Math.min(900, command.height)), grip: command.grip }).catch(() => {});
+      }
+      respond(null);
+      return;
+    }
+    if (dock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
+      // 先保存待提交的文字，卡片即使重新创建也能恢复输入。
+      await browser.storage.session.set({ [goalDraftKey(windowId)]: command.goalDraft.slice(0, 500) }).catch(() => {});
+      if (dockUi.current(windowId) !== dock) {
+        respond(null);
+        return;
+      }
+    }
+    const state = await getController(windowId).control(command);
+    // 先将最新状态回传给发起方，再关闭侧栏或收起浮窗，避免收起动作早于响应销毁 iframe。
+    respond(state);
+    if (command.kind === 'minimize' || command.kind === 'fold-ball') {
+      if (!dock) void sidePanel.close?.({ windowId }).catch(() => {});
+      else void dockUi.foldDock(windowId, dock).catch(() => {});
+    }
   }
 
   browser.runtime.onConnect.addListener(port => {
@@ -75,28 +136,18 @@ export default defineBackground(() => {
     });
   });
 
+  // 统一承接 3 条扩展消息通道，并各自执行来源与登记凭据校验，防止网页脚本伪造控制命令：
+  // 1. 宿主网页主框架的浮窗/状态球动作（expandGuide / dockFallback / dockRestore / dockClose）：
+  //    仅信任本扩展注入到顶层框架（frameId === 0）且 tabId 与当前浮窗一致的消息；
+  // 2. 浮窗 iframe 登记握手（dockRegister）：校验一次性随机 registration 令牌并绑定 sender.documentId；
+  // 3. 引导控制指令（controlMessage）：仅接受原生 sidepanel.html 或已通过登记的 dock.html。
   browser.runtime.onMessage.addListener((message, sender, respond) => {
     const pageWindow = sender.tab?.windowId;
     const pageTab = sender.tab?.id;
     if ((message?.type === expandGuide || message?.type === dockFallback || message?.type === dockRestore || message?.type === dockClose)
       && sender.id === browser.runtime.id && sender.frameId === 0
       && typeof pageWindow === 'number' && typeof pageTab === 'number') {
-      void (async () => {
-        // 状态球由仍在运行的后台创建。直接读取内存，让原生侧栏保留点击授权。
-        const dock = message.type === expandGuide ? dockUi.current(pageWindow) : await dockUi.getDock(pageWindow);
-        if (message.type === dockClose) {
-          if (dock && dock.tabId !== pageTab) return respond(false);
-          await dockUi.closeDock(pageWindow, dock);
-        } else if (message.type === dockFallback) {
-          if (dock?.tabId !== pageTab || dock.popup || dock.folded) return respond(false);
-          await dockUi.showDockWindow(pageWindow, pageTab);
-        } else if (message.type === dockRestore) {
-          if (dock?.tabId !== pageTab || !dock.folded) return respond(false);
-          await dockUi.showDock(pageWindow, pageTab);
-        } else if (dock) await dockUi.showDock(pageWindow, pageTab);
-        else await showPanel(pageWindow);
-        respond(true);
-      })().catch(() => respond(false));
+      void handleDockPageAction(message.type, pageWindow, pageTab).then(respond, () => respond(false));
       return true;
     }
     if (message?.type === dockRegister && Number.isSafeInteger(message.windowId)) {
@@ -104,35 +155,9 @@ export default defineBackground(() => {
       return true;
     }
     if (message?.type !== controlMessage || !Number.isSafeInteger(message.windowId) || sender.id !== browser.runtime.id) return;
-    const windowId = message.windowId;
     const command = message.command as GuideControl | undefined;
     if (!command) return;
-    void (async () => {
-      const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`) ? await dockUi.authorizedDock(windowId, sender) : undefined;
-      if (!dock && sender.url !== nativeUrl) return respond(null);
-      if (command.kind === 'close-dock') {
-        if (dock) await dockUi.closeDock(windowId, dock);
-        return respond(null);
-      }
-      if (command.kind === 'dock-size') {
-        if (dock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
-          void dockUi.sendPage(dock.tabId, { type: dockMessage, kind: 'size',
-            height: Math.max(120, Math.min(900, command.height)), grip: command.grip }).catch(() => {});
-        }
-        return respond(null);
-      }
-      if (dock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
-        // 先保存待提交的文字，卡片即使重新创建也能恢复输入。
-        await browser.storage.session.set({ [goalDraftKey(windowId)]: command.goalDraft.slice(0, 500) }).catch(() => {});
-        if (dockUi.current(windowId) !== dock) return respond(null);
-      }
-      const state = await getController(windowId).control(command);
-      respond(state);
-      if (command.kind === 'minimize' || command.kind === 'fold-ball') {
-        if (!dock) void sidePanel.close?.({ windowId }).catch(() => {});
-        else void dockUi.foldDock(windowId, dock).catch(() => {});
-      }
-    })().catch(() => respond(null));
+    void handleControlCommand(message.windowId, command, sender, respond).catch(() => respond(null));
     return true;
   });
 
@@ -155,7 +180,7 @@ export default defineBackground(() => {
 
   browser.action.onClicked.addListener(tab => {
     // 切换页面时浏览器按钮可能晚一步更新，点击仍要核对当前页面。
-    if (typeof tab.id !== 'number' || !supportsGuide(tab)) return;
+    if (typeof tab.id !== 'number' || !isWebAddress(tab.pendingUrl ?? tab.url)) return;
     if (nativePanels.has(tab.windowId)) {
       void showPanel(tab.windowId).catch(console.warn);
     } else {

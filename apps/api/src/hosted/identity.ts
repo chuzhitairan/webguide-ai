@@ -7,6 +7,18 @@ import { exchangeGitHubAccount, gitHubAuthorization, oauthSecret as secret, toke
   pkceChallenge as challengeOf, sameSecret as equals } from './github-oauth.js';
 import type { OAuthClient } from './github-oauth.js';
 
+/**
+ * 浏览器扩展的 GitHub 登录身份状态机（同时服务于“托管引导”与“诊断上传”两套独立凭据表）。
+ *
+ * 双层 PKCE + 七态生命周期设计：
+ * 1. **第一层 PKCE（扩展 ↔ API）**：扩展本地生成 `verifier` 并发送 `challenge = SHA256(verifier)` 调用 `begin()`；
+ *    只有持有原 `verifier` 的扩展实例才能最终通过 `exchange()` 领走会话令牌，防止他人猜到 `loginId` 截胡。
+ * 2. **第二层 PKCE（API ↔ GitHub）**：浏览器打开 `/authorize` 时，服务端生成独立的 `oauth_state` 与 `oauth_verifier`
+ *    跳转 GitHub，确保 OAuth 授权码不能在回调链路中被中间人重放。
+ * 3. **七态状态机**：`pending → authorizing → callback → approved | denied → redeemed`（以及任意中间态可转 `cancelled`），
+ *    每步切换都带条件更新或 `FOR UPDATE` 行锁，保证一次授权仅能被兑换出一个会话令牌。
+ */
+
 export { hostedCallback } from './github-oauth.js';
 export const oauthCookie = '__Host-wg-oauth';
 const signInMs = 5 * 60_000;
@@ -42,6 +54,7 @@ function createExtensionIdentity(database: Pool, config: OAuthClient, scope: 'ho
     async authorize(loginId: string) {
       const state = secret();
       const verifier = secret();
+      // 仅允许从 pending 推进一次到 authorizing，防止同一登录链接被反复开启多个 OAuth 流程。
       const [updated] = await database.execute<ResultSetHeader>(`UPDATE ${signins} SET
         oauth_state = ?, oauth_verifier = ?, status = 'authorizing' WHERE id = ? AND status = 'pending' AND expires_at > ?`,
         [digest(state), verifier, digest(loginId), now()]);
@@ -54,6 +67,7 @@ function createExtensionIdentity(database: Pool, config: OAuthClient, scope: 'ho
         const [found] = await rows<SignIn>(connection, `SELECT id, oauth_verifier FROM ${signins}
           WHERE oauth_state = ? AND status = 'authorizing' AND expires_at > ? FOR UPDATE`, [digest(state), now()]);
         if (!found?.oauth_verifier) return;
+        // 在请求 GitHub 前先把状态推进为 callback 并清空一次性 state/verifier，杜绝并发回调重复兑换。
         await connection.execute(`UPDATE ${signins} SET status = 'callback', oauth_state = NULL, oauth_verifier = NULL
           WHERE id = ?`, [found.id]);
         return found;

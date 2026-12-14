@@ -1,7 +1,7 @@
 import { interactionFields } from '@webguide/shared/guide-protocol';
 import type { Evidence, InteractionStep } from '@webguide/shared/guide-protocol';
 import type { NavigationCompletion, SharedNavigationHop } from '@webguide/shared/shared-lookup';
-import { experienceWords, mentionsSubject } from './experience-map.js';
+import { experienceWords, limitBySite, mentionsSubject } from './experience-map.js';
 
 export type { InteractionStep } from '@webguide/shared/guide-protocol';
 export { navigationStepLimit } from '@webguide/shared/shared-lookup';
@@ -27,13 +27,13 @@ export type InteractionRecord = Omit<InteractionExperience, 'navigation'> & {
   verifiedAt: number;
 };
 
-async function digestOf(value: string) {
+export async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export async function interactionPageKey(address: string) {
-  return globalThis.crypto?.subtle ? digestOf(address) : undefined;
+  return globalThis.crypto?.subtle ? sha256Hex(address) : undefined;
 }
 
 export async function verifiedNavigation(click: NavigationClick, title: string, address = click.destination): Promise<NavigationStep | undefined> {
@@ -50,9 +50,11 @@ export async function interactionKeys(address: string, goal: string) {
   if (!globalThis.crypto?.subtle || !goal.trim()) return;
   const task = goal.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   // 保持原目标摘要兼容旧经验，另用页面的摘要查找改述候选。
-  const [key, pageKey] = await Promise.all([digestOf(JSON.stringify([address, task])), digestOf(address)]);
+  const [key, pageKey] = await Promise.all([sha256Hex(JSON.stringify([address, task])), sha256Hex(address)]);
   return { key, pageKey };
 }
+
+const privateLabelPattern = /https?:\/\/|@|[\p{N}]{5}/iu;
 
 export function observedStep(before: Evidence, after: Evidence, scope: InteractionScope): InteractionStep | undefined {
   if (before.label !== after.label || before.role !== after.role || before.panel !== after.panel) return;
@@ -64,12 +66,12 @@ export function observedStep(before: Evidence, after: Evidence, scope: Interacti
   if (changed.length !== 1) return;
   const [field] = changed;
   const panel = before.panel;
-  if (panel && (field !== 'expanded' || panel.length > 80 || /https?:\/\/|@|[\p{N}]{5}/iu.test(panel))) return;
+  if (panel && (field !== 'expanded' || panel.length > 80 || privateLabelPattern.test(panel))) return;
   return { ...identity, ...(panel ? { panel } : {}), field, before: before[field]!, after: after[field]! };
 }
 
 function canRememberName(item?: NamedControl) {
-  return !item || /^[^\n\r]{1,80}$/u.test(item.label) && !/https?:\/\/|@|[\p{N}]{5}/iu.test(item.label);
+  return !item || /^[^\n\r]{1,80}$/u.test(item.label) && !privateLabelPattern.test(item.label);
 }
 
 export function interactionControl(evidence: Evidence, scope: InteractionScope): ScopedControl | undefined {
@@ -118,7 +120,7 @@ export function matchesInteractionControl(step: ScopedControl, evidence: Evidenc
     && sameName(step.region, scope.region) && sameName(step.object, scope.object);
 }
 
-export function sameNavigation(first?: NavigationStep, second?: NavigationStep) {
+function sameNavigation(first?: NavigationStep, second?: NavigationStep) {
   if (!first || !second) return first === second;
   return first.destinationKey === second.destinationKey && first.titleKey === second.titleKey && first.linkKey === second.linkKey
     && sameName(first.control, second.control)
@@ -179,11 +181,5 @@ export function recordInteraction(records: readonly InteractionRecord[], entry: 
     .filter(key => key !== entry.key).slice(0, 7);
   const recent = [{ ...entry, ...(aliases.length ? { aliases } : {}), verifiedAt: now },
     ...records.filter(other => !copies.has(other) && now - other.verifiedAt < lifetimeMs)];
-  const perSite = new Map<string, number>();
-  return recent.filter(other => {
-    const count = perSite.get(other.site) ?? 0;
-    if (count >= 30) return false;
-    perSite.set(other.site, count + 1);
-    return true;
-  }).slice(0, 120);
+  return limitBySite(recent, 30, 120);
 }

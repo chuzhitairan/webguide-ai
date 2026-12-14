@@ -1,5 +1,5 @@
 import { expect, mockModel, test } from './fixtures.js';
-import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
+import { trialRecordUrl } from '../../apps/api/src/legacy/trial-record.js';
 
 test.use({ showSharingPrompt: true });
 

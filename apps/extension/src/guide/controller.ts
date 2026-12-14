@@ -1,3 +1,8 @@
+/**
+ * 单窗口引导生命周期控制器（位于后台 Service Worker 与纯状态机 `GuideSession` 之间）。
+ * 职责划分：本模块负责与浏览器外壳强相关的状态——MV3 休眠恢复检查点、跨标签页返回、
+ * 模型配置与托管登录校验、侧栏/浮窗/悬浮球紧凑态同步；纯导航推理循环则完全委托给 `GuideSession`。
+ */
 import { browser } from 'wxt/browser';
 import type { ModelConfig } from '@webguide/model-client/guide';
 import { bindGuide, readActiveBinding } from './browser-link.js';
@@ -35,7 +40,10 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
   let session: ReturnType<typeof createGuideSession> | undefined;
   let connection: ReturnType<typeof bindGuide> | undefined;
   let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  // 串行化写入 storage.session 的 Promise 队列：确保前一次较慢的进度保存不会覆盖后发生的 stop/清空。
   let pendingWrite = Promise.resolve();
+  // 单调递增的任务代次计数器：启动新任务、停止或关闭窗口时自增，所有异步流程在 await 之后核对
+  // `action === task`（或 `currentAction === action`），以此取消过期的恢复、加载或回调。
   let action = 0;
   let trace: RecordTrace | undefined;
 
@@ -163,7 +171,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
     }
     const task = ++action;
     detach('task-replaced');
-    // 首条请求被拒绝时，改好模型配置后仍可执行原本的首次联网。
+    // 若仅用掉了第 1 次请求就因密钥/权限等模型访问错误而暂停，用户修好配置继续时重置 used 为 0，
+    // 让新任务重新获得原本只在首条请求开放的联网搜索机会。
     const retryFirstRequest = resume && view.status.kind === 'paused' && view.status.modelAccessProblem && draft?.used === 1;
     const used = resume && !retryFirstRequest && draft && draft.used < guideRequestLimit ? draft.used : 0;
     const progress = resume ? draft?.progress : undefined;
@@ -183,6 +192,8 @@ export function createGuideController(windowId: number, publish: (state: GuideVi
         finished = true;
         void save({ goal: goal!, used: draft?.used ?? used, allowOpenPage: view.allowOpenPage, finished: next }).catch(() => {});
         draft = undefined;
+        // 任务完成后延迟断开页面连接（紧凑悬浮球模式留 8 秒，展开卡片留 4.2 秒），
+        // 让用户来得及看清最后一个蓝框与完成提示，再清理内容脚本资源。
         finishTimer = setTimeout(() => detach('task-complete'), view.compact ? 8_000 : 4_200);
       } else if (next.kind === 'paused') taskTrace?.('result', 'paused');
     }

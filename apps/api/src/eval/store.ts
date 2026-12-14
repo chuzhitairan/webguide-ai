@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import type { EvalReport, EvalRun, EvalTrial } from '@webguide/shared/harness-eval';
 import { isEvalReport } from '@webguide/shared/harness-eval';
+import { consolePageSize } from '../console/read-model.js';
 import { inTransaction, rows } from '../governance/database.js';
 
 type RunRow = Omit<EvalRun, 'passed'> & { passed: number };
@@ -38,7 +39,7 @@ export function createEvalStore(database: Pool) {
     },
     async list() {
       const runs = await rows<RunRow>(database,
-        `SELECT ${runColumns} FROM harness_eval_runs ORDER BY created_at DESC, id DESC LIMIT 25`, []);
+        `SELECT ${runColumns} FROM harness_eval_runs ORDER BY created_at DESC, id DESC LIMIT ?`, [consolePageSize]);
       return runs.map(run => ({ ...run, passed: Boolean(run.passed) }));
     },
     async detail(id: string): Promise<EvalReport | undefined> {

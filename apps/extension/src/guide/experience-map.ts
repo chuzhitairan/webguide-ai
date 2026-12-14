@@ -29,6 +29,19 @@ const siteLimit = 30;
 const mapLimit = 200;
 const startsLimit = 3;
 
+export function limitBySite<T extends { site: string }>(items: readonly T[], perSite: number, total: number): T[] {
+  const counts = new Map<string, number>();
+  const kept: T[] = [];
+  for (const item of items) {
+    const count = counts.get(item.site) ?? 0;
+    if (count >= perSite) continue;
+    counts.set(item.site, count + 1);
+    kept.push(item);
+    if (kept.length >= total) break;
+  }
+  return kept;
+}
+
 function reviewed(start: StartingSize, now: number) {
   return start.reviewedAt !== undefined && now - start.verifiedAt < 90 * day;
 }
@@ -73,13 +86,7 @@ export function recordHeadingSize(map: ExperienceMap, entry: HeadingSizeExperien
     return best ? [{ step: item, best }] : [];
   }).sort((first, second) => byValue(first.best, second.best, now));
 
-  const sites = new Map<string, number>();
-  return { ...map, steps: candidates.flatMap(({ step: item }) => {
-    const kept = sites.get(item.site) ?? 0;
-    if (kept >= siteLimit) return [];
-    sites.set(item.site, kept + 1);
-    return [item];
-  }).slice(0, mapLimit) };
+  return { ...map, steps: limitBySite(candidates.map(({ step: item }) => item), siteLimit, mapLimit) };
 }
 
 function subjectPattern(label: string): RegExp {
@@ -157,12 +164,7 @@ export function recordScopedEntrance(map: ExperienceMap, entry: ScopedEntrance, 
   const repeats = [...new Set([...(entry.repeats ?? []), ...(previous?.repeats ?? [])])].slice(0, 3);
   const candidates = [{ ...entry, ...(intents.length ? { intents } : {}), ...(repeats.length ? { repeats } : {}), verifiedAt: now },
     ...current.filter(item => !sameScopedEntrance(item, entry))];
-  const sites = new Map<string, number>();
-  const entrances = candidates.filter(item => {
-    const count = sites.get(item.site) ?? 0;
-    sites.set(item.site, count + 1);
-    return count < siteLimit;
-  }).slice(0, mapLimit);
+  const entrances = limitBySite(candidates, siteLimit, mapLimit);
   return { ...map, entrances };
 }
 
@@ -173,12 +175,7 @@ export function scopedEntrancesAt(map: ExperienceMap, site: string, now: number)
 export function recordScopedLookup(map: ExperienceMap, entry: ScopedLookup, now: number): ExperienceMap {
   const older = (map.lookups ?? []).filter(item => now - item.verifiedAt < 30 * day
     && (item.site !== entry.site || item.term !== entry.term || item.panel.role !== entry.panel.role || item.panel.label !== entry.panel.label));
-  const sites = new Map<string, number>();
-  const lookups = [{ ...entry, verifiedAt: now }, ...older].filter(item => {
-    const count = sites.get(item.site) ?? 0;
-    sites.set(item.site, count + 1);
-    return count < siteLimit;
-  }).slice(0, mapLimit);
+  const lookups = limitBySite([{ ...entry, verifiedAt: now }, ...older], siteLimit, mapLimit);
   return { ...map, lookups };
 }
 
