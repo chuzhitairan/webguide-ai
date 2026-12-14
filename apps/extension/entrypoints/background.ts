@@ -85,32 +85,42 @@ export default defineBackground(() => {
     return true;
   }
 
-  async function handleControlCommand(windowId: number, command: GuideControl, sender: Browser.runtime.MessageSender) {
+  async function handleControlCommand(windowId: number, command: GuideControl, sender: Browser.runtime.MessageSender,
+    respond: (value: unknown) => void) {
     const dock = sender.url?.startsWith(`${extensionOrigin}/dock.html?`)
       ? await dockUi.authorizedDock(windowId, sender) : undefined;
-    if (!dock && sender.url !== nativeUrl) return null;
+    if (!dock && sender.url !== nativeUrl) {
+      respond(null);
+      return;
+    }
     if (command.kind === 'close-dock') {
       if (dock) await dockUi.closeDock(windowId, dock);
-      return null;
+      respond(null);
+      return;
     }
     if (command.kind === 'dock-size') {
       if (dock && !dock.popup && dock.tabId !== undefined && Number.isFinite(command.height)) {
         void dockUi.sendPage(dock.tabId, { type: dockMessage, kind: 'size',
           height: Math.max(120, Math.min(900, command.height)), grip: command.grip }).catch(() => {});
       }
-      return null;
+      respond(null);
+      return;
     }
     if (dock && command.kind === 'fold-ball' && typeof command.goalDraft === 'string') {
       // 先保存待提交的文字，卡片即使重新创建也能恢复输入。
       await browser.storage.session.set({ [goalDraftKey(windowId)]: command.goalDraft.slice(0, 500) }).catch(() => {});
-      if (dockUi.current(windowId) !== dock) return null;
+      if (dockUi.current(windowId) !== dock) {
+        respond(null);
+        return;
+      }
     }
     const state = await getController(windowId).control(command);
+    // 先将最新状态回传给发起方，再关闭侧栏或收起浮窗，避免收起动作早于响应销毁 iframe。
+    respond(state);
     if (command.kind === 'minimize' || command.kind === 'fold-ball') {
       if (!dock) void sidePanel.close?.({ windowId }).catch(() => {});
       else void dockUi.foldDock(windowId, dock).catch(() => {});
     }
-    return state;
   }
 
   browser.runtime.onConnect.addListener(port => {
@@ -147,7 +157,7 @@ export default defineBackground(() => {
     if (message?.type !== controlMessage || !Number.isSafeInteger(message.windowId) || sender.id !== browser.runtime.id) return;
     const command = message.command as GuideControl | undefined;
     if (!command) return;
-    void handleControlCommand(message.windowId, command, sender).then(respond, () => respond(null));
+    void handleControlCommand(message.windowId, command, sender, respond).catch(() => respond(null));
     return true;
   });
 
