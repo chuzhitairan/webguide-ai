@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { consoleApi, consolePath } from '@webguide/shared/console';
 import { hostedOrigin } from '@webguide/shared/hosted';
+import type { EvalReport, PublicEval } from '@webguide/shared/harness-eval';
 
 const dist = resolve('apps/console/dist');
 test.use({ channel: 'chromium' });
@@ -67,4 +68,27 @@ test('维护者完成审核，公开入口和发布按钮之间的权限可见',
   await expect(page.getByRole('status')).toHaveText('已保存。');
   await expect(page.getByRole('button', { name: '预览发布' })).toHaveCount(0);
   expect(reviewed).toBe(true);
+});
+
+test('维护者能切换报告，真实站点抽样和模拟页分别展示统计', async ({ page }) => {
+  const { report } = JSON.parse(await readFile(resolve(dist, 'demo/eval.json'), 'utf8')) as PublicEval;
+  const id = 'a'.repeat(64);
+  const sampling: EvalReport = { ...report, source: 'real-site', model: 'e2e-sampling-fixture',
+    trials: report.trials.filter(trial => trial.strategy === 'reuse') };
+  const { version, trials, ...metadata } = sampling;
+  await page.route(hostedOrigin + consoleApi + '/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { role: 'maintainer', csrf: 'fixture-csrf' } });
+    if (url.pathname.endsWith('/evaluations')) return route.fulfill({ json: [{ ...metadata, id }] });
+    if (url.pathname.endsWith('/evaluation') && url.searchParams.get('id') === id) {
+      return route.fulfill({ json: { version, trials, ...metadata } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto(hostedOrigin + consolePath + 'eval');
+  await page.getByLabel('对比报告').selectOption(id);
+  await expect(page.getByText('评测来源或环境不同，分别展示统计。')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '对比报告逐项结果' })).toBeVisible();
+  await expect(page.getByText(/真实站点抽样 ·/)).toBeVisible();
+  await expect(page.getByText(/Token 节省率/)).toHaveCount(0);
 });
