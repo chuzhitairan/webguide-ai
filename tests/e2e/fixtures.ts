@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, expect, test as base } from '@playwright/test';
-import type { FrameLocator, Page, Request, Route } from '@playwright/test';
+import type { FrameLocator, Locator, Page, Request, Route } from '@playwright/test';
 import { ModelRequestError } from '@webguide/model-client/guide';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
@@ -14,6 +14,17 @@ import { trialRecordUrl } from '../../apps/api/src/trial-record.js';
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
 const mockEndpoint = mockOrigin + '/v1/chat/completions';
+
+async function setFixtureInput(input: Locator, value: string) {
+  // 测试配置可能在另一个标签页获得焦点时写入。直接派发输入事件，让 React 收到新值。
+  await input.evaluate((element: HTMLInputElement, nextValue) => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setValue) throw new Error('输入框缺少原生 value setter。');
+    setValue.call(element, nextValue);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+  await expect(input).toHaveValue(value);
+}
 
 export async function mockModel(panel: Page, key: string,
   decide: (input: GuideRequest, signal: AbortSignal, destinations: VerifiedDestination[], experience: ExperienceHint[]) => Promise<unknown>,
@@ -57,8 +68,8 @@ export async function mockModel(panel: Page, key: string,
   // 配置模拟接口时直接展开设置，卡片调整高度时也能准备好用例。
   const details = controls.locator('details.settings');
   await details.evaluate((element: HTMLDetailsElement) => { element.open = true; });
-  await controls.getByLabel('模型 API 地址').fill(endpoint.replace(/\/chat\/completions$/, ''));
-  await controls.getByLabel('模型名称').fill('test-model');
+  await setFixtureInput(controls.getByLabel('模型 API 地址'), endpoint.replace(/\/chat\/completions$/, ''));
+  await setFixtureInput(controls.getByLabel('模型名称'), 'test-model');
   const experience = controls.getByRole('checkbox', { name: '使用导航经验' });
   await experience.evaluate((checkbox: HTMLInputElement, checked) => {
     if (checkbox.checked !== checked) checkbox.click();
@@ -102,6 +113,8 @@ export const test = base.extend<{ showSharingPrompt: boolean; launchInDock: bool
         headless: true,
       });
       try {
+        // 后登记的用例路由优先。漏配模拟响应时也不会访问真实站点或发送测试密钥。
+        await context.route(/^https?:\/\//, route => route.abort('blockedbyclient'));
         // 只有专项场景替换这些拦截并连接独立测试库，浏览器不接触线上的经验服务。
         await context.route(sharedLookupUrl + '*', route => route.fulfill({ status: 503 }));
         await context.route(arrivalHintUrl + '*', route => route.fulfill({ status: 503 }));
