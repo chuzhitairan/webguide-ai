@@ -33,6 +33,7 @@ export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<Gov
     if (hosted) await database.query('SELECT id FROM hosted_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM console_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM navigation_traces LIMIT 0');
+    if (webEnabled) await database.query('SELECT id FROM harness_eval_runs LIMIT 0');
     const catalog = createGovernedCatalog(database);
     const hostedCatalog = hosted ? loadExperienceCatalog() : undefined;
     const redis = redisAddress && openGovernanceRedis(redisAddress);

@@ -70,7 +70,7 @@ https://webguide.chuzhitairan.com {
 	}
 
 	@consoleAPI {
-		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage /api/v2/console/traces /api/v2/console/trace
+		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage /api/v2/console/traces /api/v2/console/trace /api/v2/console/evaluations /api/v2/console/evaluation
 	}
 	handle @consoleAPI {
 		reverse_proxy webguide-trials:43130

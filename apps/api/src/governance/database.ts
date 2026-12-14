@@ -4,6 +4,7 @@ import { governanceSchema } from './schema.js';
 import { hostedSchema, traceIdentitySchema } from '../hosted/schema.js';
 import { consoleSchema } from '../console/schema.js';
 import { navigationTraceSchema } from '../trace/schema.js';
+import { evalSchema } from '../eval/schema.js';
 
 export function openGovernanceDatabase(address: string, connectionLimit = 8) {
   return createPool({ uri: address, charset: 'utf8mb4', jsonStrings: true,
@@ -11,7 +12,7 @@ export function openGovernanceDatabase(address: string, connectionLimit = 8) {
 }
 
 export async function migrateGovernanceDatabase(database: Pool) {
-  for (const definition of [...governanceSchema, ...hostedSchema, ...consoleSchema, ...traceIdentitySchema, ...navigationTraceSchema]) {
+  for (const definition of [...governanceSchema, ...hostedSchema, ...consoleSchema, ...traceIdentitySchema, ...navigationTraceSchema, ...evalSchema]) {
     await database.query(definition);
   }
 }

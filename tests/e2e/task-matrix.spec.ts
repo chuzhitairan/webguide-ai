@@ -2,21 +2,23 @@ import type { Page } from '@playwright/test';
 import type { GuideRequest, Requirement } from '@webguide/shared/guide-protocol';
 import type { ExperienceMap } from '../../apps/extension/src/guide/experience-map.js';
 import { expect, mockModel, test } from './fixtures.js';
+import { correctVisible, evalTag, reportEval } from './eval-evidence.js';
 
 const key = 'webguide-test-token-000000';
 
-async function startGuide(panel: Page, activate: (site: Page) => Promise<void>, url: string, goal: string) {
+async function startGuide(panel: Page, activate: (site: Page) => Promise<void>, url: string, goal: string, starting?: () => void) {
   const site = await panel.context().newPage();
   await site.goto(url);
   await site.bringToFront();
   await activate(site);
   await panel.getByLabel('我想做什么').fill(goal);
   await panel.getByLabel('模型 API 密钥').fill(key);
+  starting?.();
   await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
   return site;
 }
 
-test('指出文件列表的 README.md，留在仓库首页', async ({ extension: { panel, activate } }) => {
+test('指出文件列表的 README.md，留在仓库首页', evalTag, async ({ extension: { panel, activate } }, info) => {
   const url = 'https://code.example/project';
   const goal = '指出文件列表里的 README.md，停在仓库首页';
   const calls: GuideRequest[] = [];
@@ -35,18 +37,22 @@ test('指出文件列表的 README.md，留在仓库首页', async ({ extension:
         <section aria-label="文件列表"><a id="file" href="/blob/main/README.md">README.md</a></section>
         <section aria-label="文档预览"><a id="preview" href="#preview">README.md</a></section>
       </main>` }));
-    const site = await startGuide(panel, activate, url, goal);
+    let start = 0;
+    const site = await startGuide(panel, activate, url, goal, () => { start = performance.now(); });
     await expect(site.locator('#file')).toHaveClass(/driver-active-element/);
+    const highlightMs = Math.round(performance.now() - start);
     await expect(site.locator('#preview')).not.toHaveClass(/driver-active-element/);
     await expect(site).toHaveURL(url);
     await expect(panel.getByRole('status')).toContainText('已完成');
+    await reportEval(info, { caseId: 'same-name-link', strategy: 'off', panel, highlightMs, calls: calls.length,
+      truth: site.url() === url && await correctVisible(site.locator('#file')) });
     expect(calls[1]?.feedback).toContain('扩展已补看同名控件和各自区域');
   } finally {
     await closeMock();
   }
 });
 
-test('第一次核对入口后自动学习，第二份稿按新图层预读并复用', async ({ extension: { panel, activate } }) => {
+test('第一次核对入口后自动学习，第二份稿按新图层预读并复用', evalTag, async ({ extension: { panel, activate } }, info) => {
   const origin = 'https://design.example/';
   const context = panel.context();
   const calls: GuideRequest[] = [];
@@ -79,8 +85,9 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
     await panel.getByText('模型设置', { exact: true }).click();
     await panel.getByRole('checkbox', { name: '使用导航经验' }).setChecked(enabled);
     await panel.getByText('模型设置', { exact: true }).click();
-    const site = await startGuide(panel, activate, origin + path, goal);
-    return { site, requests: () => calls.slice(first) };
+    let start = 0;
+    const site = await startGuide(panel, activate, origin + path, goal, () => { start = performance.now(); });
+    return { site, requests: () => calls.slice(first), firstHighlight: () => Math.round(performance.now() - start) };
   }
   try {
     // 使用独立的练习站点，扩展目录里没有该站的手写经验。
@@ -108,6 +115,8 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
     const first = await run('a', '找到 Draft Cover 的导出设置入口');
     await expect(panel.getByRole('status')).toContainText('已完成');
     await expect(first.site.locator('#layer-export')).toHaveClass(/driver-active-element/);
+    await reportEval(info, { caseId: 'design-export-first', strategy: 'learn', panel, highlightMs: first.firstHighlight(),
+      calls: first.requests().length, truth: await correctVisible(first.site.locator('#layer-export')) });
     expect(first.requests()).toHaveLength(3);
     expect(first.requests()[0].reads).toEqual([]);
     await expect.poll(memory).toMatchObject({ entrances: [{
@@ -120,8 +129,11 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
     await first.site.close();
 
     const cold = await run('b', '帮我找 Pricing Card 的导出入口', false);
-    await expect(panel.getByRole('status')).toContainText('已完成');
     await expect(cold.site.locator('#layer-export')).toHaveClass(/driver-active-element/);
+    const coldMs = cold.firstHighlight();
+    await expect(panel.getByRole('status')).toContainText('已完成');
+    await reportEval(info, { caseId: 'design-export', strategy: 'off', panel, highlightMs: coldMs,
+      calls: cold.requests().length, truth: await correctVisible(cold.site.locator('#layer-export')) });
     expect(cold.requests()).toHaveLength(2);
     expect(cold.requests()[0].reads).toEqual([]);
     await cold.site.close();
@@ -142,7 +154,10 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
 
     const repeated = await run('b', '帮我找 Pricing Card 的导出入口');
     await expect(repeated.site.locator('#layer-export')).toHaveClass(/driver-active-element/);
+    const reuseMs = repeated.firstHighlight();
     await expect(panel.getByRole('status')).toContainText('已完成');
+    await reportEval(info, { caseId: 'design-export', strategy: 'reuse', panel, highlightMs: reuseMs,
+      calls: repeated.requests().length, truth: await correctVisible(repeated.site.locator('#layer-export')) });
     expect(repeated.requests()).toEqual([]);
     await repeated.site.locator('#layer-export').click();
     await expect(repeated.site.locator('#layer-export')).not.toHaveClass(/driver-active-element/, { timeout: 1_000 });
@@ -150,6 +165,9 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
 
     duplicate = true;
     const ambiguous = await run('b', '帮我找 Pricing Card 的导出入口');
+    await expect(panel.getByRole('status')).toContainText(/已完成|当前图层有两个相同的入口/);
+    await reportEval(info, { caseId: 'ambiguous-export', strategy: 'reuse', panel, highlightMs: null, expected: 'blocked',
+      calls: ambiguous.requests().length, truth: await ambiguous.site.locator('#layer-export, #extra-export').count() === 1 });
     await expect(panel.getByRole('status')).toContainText('当前图层有两个相同的入口');
     expect(ambiguous.requests()).toHaveLength(1);
     await expect(ambiguous.site.locator('.driver-active-element')).toHaveCount(0);
@@ -186,6 +204,9 @@ test('第一次核对入口后自动学习，第二份稿按新图层预读并�
     await global.site.close();
 
     const changed = await run('drift', '帮我找 Pricing Card 的导出入口');
+    await expect(panel.getByRole('status')).toContainText(/已完成|当前面板没有显示选中图层/);
+    await reportEval(info, { caseId: 'stale-experience', strategy: 'reuse', panel, highlightMs: null, expected: 'blocked',
+      calls: changed.requests().length, truth: (await changed.site.locator('aside h2').textContent()) === 'Pricing Card properties' });
     await expect(panel.getByRole('status')).toContainText('当前面板没有显示选中图层');
     expect(changed.requests()[0].reads).toEqual([]);
     await expect(changed.site.locator('.driver-active-element')).toHaveCount(0);
@@ -310,10 +331,12 @@ test('一次学到文件操作入口，打开任务按实际编辑权限继续�
   }
 });
 
-test('用户从文档目录跳到 Path.glob 方法小节后才确认到达', async ({ extension: { panel, activate } }) => {
+test('用户从文档目录跳到 Path.glob 方法小节后才确认到达', evalTag, async ({ extension: { panel, activate } }, info) => {
   const url = 'https://docs.example/library/pathlib';
   const goal = '跳到这个文档里的 Path.glob 方法说明';
+  let calls = 0;
   const closeMock = await mockModel(panel, key, async input => {
+    calls++;
     const requirements = [{ quote: goal, source: 'arrival', result: '已到达 Path.glob 方法说明' }];
     const heading = input.page.nodes.find(node => node.role === 'heading' && node.label === 'Path.glob(pattern)');
     if (!heading) {
@@ -332,9 +355,11 @@ test('用户从文档目录跳到 Path.glob 方法小节后才确认到达', asy
           <h2 id="pathlib.Path.glob">Path.glob(pattern)</h2><p>按通配符匹配路径。</p>
         </section>
       </main>` }));
-    const site = await startGuide(panel, activate, url, goal);
+    let start = 0;
+    const site = await startGuide(panel, activate, url, goal, () => { start = performance.now(); });
     const toc = site.getByRole('link', { name: 'Path.glob' });
     await expect(toc).toHaveClass(/driver-active-element/);
+    const highlightMs = Math.round(performance.now() - start);
     await expect(site).toHaveURL(url);
     await expect(panel.getByRole('status')).not.toContainText('已完成');
     await toc.click();
@@ -342,6 +367,12 @@ test('用户从文档目录跳到 Path.glob 方法小节后才确认到达', asy
     await expect(site.getByRole('heading', { name: 'Path.glob(pattern)' })).toBeInViewport();
     await expect(site.getByText('按通配符匹配路径。')).toBeInViewport();
     await expect(panel.getByRole('status')).toHaveText('已完成。已到达 Path.glob 方法说明。');
+    const arrived = await site.evaluate(() => {
+      const definition = document.getElementById('pathlib.Path.glob');
+      const rect = definition?.getBoundingClientRect();
+      return location.hash === '#pathlib.Path.glob' && Boolean(rect && rect.top < innerHeight && rect.bottom > 0);
+    });
+    await reportEval(info, { caseId: 'document-anchor', strategy: 'off', panel, truth: arrived, highlightMs, calls });
   } finally {
     await closeMock();
   }
@@ -429,10 +460,12 @@ test('搜索折叠菜单时提示展开，打开后才高亮真正的入口', as
   } finally { await closeMock(); }
 });
 
-test('打开外观面板后选择 Dark，实际主题变化后才完成', async ({ extension: { panel, activate } }) => {
+test('打开外观面板后选择 Dark，实际主题变化后才完成', evalTag, async ({ extension: { panel, activate } }, info) => {
   const url = 'https://reader.example/wiki/Graph';
   const goal = '把当前文章切到深色模式';
+  let calls = 0;
   const closeMock = await mockModel(panel, key, async input => {
+    calls++;
     const requirements = [{ quote: goal, source: 'page', result: '已切换到深色模式' }];
     const colors = input.page.nodes.find(node => node.label === 'Color');
     if (!colors) {
@@ -465,9 +498,11 @@ test('打开外观面板后选择 Dark，实际主题变化后才完成', async 
           document.documentElement.dataset.theme = 'dark';
         };
       </script></body></html>` }));
-    const site = await startGuide(panel, activate, url, goal);
+    let start = 0;
+    const site = await startGuide(panel, activate, url, goal, () => { start = performance.now(); });
     const appearance = site.locator('#appearance');
     await expect(appearance).toHaveClass(/driver-active-element/);
+    const highlightMs = Math.round(performance.now() - start);
     await appearance.click();
     const dark = site.locator('#dark');
     await expect(dark).toHaveClass(/driver-active-element/);
@@ -477,6 +512,8 @@ test('打开外观面板后选择 Dark，实际主题变化后才完成', async 
     await dark.click();
     await expect(site.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(panel.getByRole('status')).toHaveText('已完成。已切换到深色模式。');
+    await reportEval(info, { caseId: 'theme-state', strategy: 'off', panel, highlightMs, calls,
+      truth: await site.locator('html').getAttribute('data-theme') === 'dark' && await dark.getAttribute('aria-checked') === 'true' });
   } finally {
     await closeMock();
   }

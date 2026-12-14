@@ -6,9 +6,11 @@ import { createConsoleIdentity } from './identity.js';
 import { createConsoleReads } from './read-model.js';
 import { createTraceIdentity } from '../hosted/identity.js';
 import { createTraceStore } from '../trace/store.js';
+import { createEvalStore } from '../eval/store.js';
 
 export function createConsoleService(database: Pool, redis: GovernanceRedis, credentials: OAuthClient, dailyTokens?: number, request = fetch) {
   return { identity: createConsoleIdentity(database, credentials, request), reads: createConsoleReads(database), dailyTokens,
+    evaluations: createEvalStore(database),
     admitLogin: createSharedWindow(redis, 'console-login', { total: 60, source: 12 }),
     trace: {
       identity: createTraceIdentity(database, credentials, request),

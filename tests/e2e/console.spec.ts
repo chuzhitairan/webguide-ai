@@ -31,6 +31,12 @@ test('公开目录用构建快照显示，显式演示模式不会访问 API', a
   await expect(page.getByRole('heading', { name: 'Agent Trace' })).toBeVisible();
   await expect(page.getByText('切换备用模型')).toBeVisible();
   await expect(page.getByText('DOM 核验')).toBeVisible();
+  await page.getByRole('link', { name: 'Harness Eval' }).click();
+  await expect(page.getByRole('heading', { name: '策略对比' })).toBeVisible();
+  await expect(page.getByText(/已配对 [1-9] 组试次/)).toBeVisible();
+  await expect(page.getByText(/Token 节省率 无实测数据/)).toBeVisible();
+  await page.getByLabel('对比策略').selectOption('learn');
+  await expect(page.getByText('未找到相同试次，分别展示统计。')).toBeVisible();
   expect(apiCalls).toBe(0);
 });
 

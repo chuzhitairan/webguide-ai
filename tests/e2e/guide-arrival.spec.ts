@@ -1,6 +1,7 @@
 import { expect, mockModel, test } from './fixtures.js';
 import { ModelRequestError } from '@webguide/model-client/guide';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
+import { evalTag, reportEval } from './eval-evidence.js';
 
 for (const variant of ['definition', 'wrong-object', 'missing-description', 'duplicate-id', 'extra-condition'] as const) {
   test(`本地收尾核对文档锚点和原目标（${variant}）`, async ({ extension: { panel, activate } }) => {
@@ -574,7 +575,7 @@ test('从 Google 首页跨域直达表单，自动接续并核对当前账号', 
   }
 });
 
-test('选账号时自动续接新标签，用户自行打开的无关标签保持暂停', async ({ extension: { panel, activate } }) => {
+test('选账号时自动续接新标签，用户自行打开的无关标签保持暂停', evalTag, async ({ extension: { panel, activate } }, info) => {
   const origin = 'https://policies.google.com';
   const form = origin + '/country-association-form';
   const token = 'webguide-test-token-000000';
@@ -631,6 +632,7 @@ test('选账号时自动续接新标签，用户自行打开的无关标签保�
     await panel.getByLabel('允许引导直接打开网页').check();
     await panel.getByLabel('我想做什么').fill(goal);
     await panel.getByLabel('模型 API 密钥').fill(token);
+    const start = performance.now();
     await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
 
     await expect(site).toHaveURL(form);
@@ -640,6 +642,7 @@ test('选账号时自动续接新标签，用户自行打开的无关标签保�
     expect(calls.some(call => call.feedback?.includes('不要再次请求同一入口'))).toBe(true);
     await avatar.click();
     await expect(site.getByRole('region', { name: 'Choose account' })).toHaveClass(/driver-active-element/);
+    const highlightMs = Math.round(performance.now() - start);
     expect(calls.filter(call => call.page.nodes.some(node => node.label === 'Terms'))).toHaveLength(1);
 
     // 全站权限覆盖这个同域标签，浏览器没有把它关联到当前引导的页面。
@@ -660,6 +663,10 @@ test('选账号时自动续接新标签，用户自行打开的无关标签保�
     await panel.getByRole('button', { name: '确认这项已完成' }).click();
     await expect(panel.getByRole('status')).toHaveText('已完成。用所选账号打开申请表（由你确认）。');
     await expect(selectedTab.locator('body')).not.toHaveAttribute('data-submitted');
+    await reportEval(info, { caseId: 'opener-tab', strategy: 'off', panel, highlightMs, calls: calls.length,
+      truth: selectedTab.url() === form + '?authuser=1'
+        && await selectedTab.getByRole('status').textContent() === 'Current account: Beta'
+        && await selectedTab.locator('body').getAttribute('data-submitted') === null });
   } finally {
     await closeMock();
   }
