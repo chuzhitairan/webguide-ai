@@ -10,25 +10,11 @@
 - [下载与版本清单](./sources.json)：仓库来源、提交 SHA、分支、文件数量、许可记录及关键文件 SHA-256。
 - [公开用户反馈首轮调研](./notes/公开用户反馈-首轮调研.md)：教程与界面不一致、完成状态误判及教程维护的公开证据。
 - [GitHub 与 Figma 使用经历及需求线索](./notes/GitHub与Figma-公开使用经历与需求线索.md)：2026-11-16 新增 9 个讨论主题、复核 2 个既有主题，整理任务候选与验证建议。
-- [需求草案 v0.1](../docs/requirements/WebGuideAI-需求草案-v0.1.md)：将提案与公开调研转成场景、需求、用户故事和验收初稿，区分文档核对与实际验证。
-- [完整系统 SRS v0.2（当前评审入口）](../docs/requirements/WebGuideAI-SRS-v0.2.md)：按完整业务组织 20 项功能与用例、信息／外部交互、9 项非功能需求及验收追溯，含具体未决项。
-- [版本交付范围](../docs/requirements/版本交付范围-2026-11-17.md)：首场景为 GitHub 小组协作，记录后续能力分组及历史 Pages 验收的追溯关系。
-- [浏览器场景走查](../docs/requirements/浏览器场景走查-2026-11-16.md)：Pages 发布、PR Pending review 与 Figma 自动布局的现场证据及需求修正。
-- [Pages 扩展可行性实验进度](../docs/requirements/Pages扩展可行性实验-2026-11-16.md)：首轮采集收尾；用户文本支持固定练习的成功路径、清空、单项不足与范围外拒绝和保留，列有真实异常与生命周期缺口。
-- [第一阶段需求评审与交付范围](../docs/requirements/第一阶段需求评审与交付范围-2026-11-16.md)：已确认 Pages 引导闭环优先，列出验收建议、第一阶段剩余工作及环境搭建时点。
-- [Pages 首版验收清单](../docs/requirements/Pages首版验收清单-2026-11-16.md)：四点首版范围已确认，B01–B12 作为后续设计与验收的工作细则。
-- [Pages 首次引导体验](../docs/requirements/Pages首次引导体验-2026-11-16.md)：已取得人工引导截图与反馈，记录后续页面内可视指引要求；不在第一阶段追加实现。
-- [第一阶段范围评审记录](../docs/requirements/第一阶段范围评审记录-2026-11-16.md)：助手一致性核对、问题修订及发起人四点范围确认。
-- [第一阶段总结与设计输入](../docs/requirements/第一阶段总结与设计输入-2026-11-16.md)：第一阶段按既有证据收尾；记录阶段产出、证据边界及下一阶段输入。
-- [第二阶段整体规划](../docs/design/第二阶段整体规划-2026-11-16.md)：设计、风险验证、原型试用、正式工程与实施移交的工作顺序和完成条件。
-- [核心设计 v0.1](../docs/design/WebGuideAI-核心设计-v0.1.md)：已选“扩展本地运行＋模块化后端”的职责初稿、架构图、教程及会话两张状态图和复用候选；T02 选型继续进行。
-- [运行契约 v0.1](../docs/design/WebGuideAI-运行契约-v0.1.md)：T03 草案，定义教程、目标绑定、会话、消息身份、Pages 校验和 AI 答疑；附[教程 Schema](../docs/design/contracts/tutorial.schema.json)与[Pages 样例](../docs/design/contracts/pages.tutorial.json)。
-- [工程配置与开发方式](../docs/design/WebGuideAI-工程配置与开发方式-v0.1.md)及[引导交互稿](../docs/design/WebGuideAI-引导交互-v0.1.md)：目录、构建／开发入口、配置与侧栏／高亮行为；均为设计稿。
-- [当前首轮工程实施计划](../docs/design/首轮工程实施计划-2026-11-18.md)：五项协作模拟任务的实施记录，以及真实 GitHub 源码的短验证结果。
-- [扩展生命周期实验](https://github.com/chuzhitairan/webguide-ai/blob/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments/extension-lifecycle-spike/README.md)：本轮手动验证已收尾，E01–E04 汇总侧栏、跨页和失效记录；未测项分配到后续设计与实现检查。
-- [Pages 场景补充规格（现名首版 SRS 工作稿）](../docs/requirements/WebGuideAI-SRS-v0.1.md)：包含适用需求、三条详细用例、B01–B12 追溯表和待设计问题；整体 SRS 另行补齐。
-- [整体需求清单与缺口表](../docs/requirements/整体需求清单与缺口表-2026-11-17.md)：核对全部 20 项功能、6 项非功能需求，列出跨流程缺口、产品待决问题和整体 SRS 补齐顺序。
-- [完整业务流程与用例工作稿](../docs/requirements/完整业务流程与用例-2026-11-17.md)：保留整体规格的形成过程；流程、用例、业务规则及权限边界已纳入 SRS v0.2，以 SRS 为现行入口。
+
+> **项目规格与设计文档入口**：早期需求调研与固定教程草案均已统一归档并分类导航，请从以下目录查阅，本页仅维护开源调研资料：
+> - [项目文档中心（当前基线与阅读路径）](../docs/README.md)
+> - [需求文档导航（区分现行 SRS v1.0 与历史草案）](../docs/requirements/README.md)
+> - [设计文档导航（区分生效 ADR 与历史归档）](../docs/design/README.md)
 
 ## 下载的项目
 

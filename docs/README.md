@@ -1,57 +1,72 @@
-# WebGuide AI 项目文档
+# WebGuide AI 项目文档中心
 
-更新于 2026-12-14。
+> 更新于 2026-12-14 · 当前发布基线：**v0.0.12**（Phase 1–3 全栈能力均已合入并完成生产部署）。
+>
+> **快捷入口**　[项目首页](../README.md) · [系统架构与源码导读](ARCHITECTURE.md) · [安装与使用](../README.md#安装与使用) · [产品主页](https://webguide.chuzhitairan.com/) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
 
-WebGuide AI 帮用户找到网页上的操作入口。用户输入目标，扩展读取当前页面，模型选择下一步，用户跟着蓝框和提示操作。网页变化后，扩展重新观察并核对结果。[导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md)
+WebGuide AI 让用户用自然语言在真实网页上获得实时高亮引导，全程由用户自己点击操作，再由扩展重新观察 DOM 并用确定性规则核验终点。本页汇总 **v0.0.12 当前基线**、**按角色的阅读路径**、**完整文档导航**以及**真正待完成的后续工作**。
 
-**当前版本**　v0.0.12 预览版适用于桌面 Chrome 和 Edge。新增邀请制托管，并在浏览器内部页禁用工具栏入口。公开使用默认自带 Key 直连。[产品主页](https://webguide.chuzhitairan.com/) · [安装与使用](../README.md#安装与使用) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
+---
 
-**验证入口**　浏览器回归用隔离的 Chromium 和可控的模型回复检验引导行为。真实站点试跑用实际模型检查准确性、耗时和经验命中。[浏览器回归地图](../tests/e2e/README.md) · [真实站点验证](design/导航Harness-真实站点验证-2026-11-23.md) · [共享经验对照](design/WebGuideAI-经验模块设计.md#106-首版跑通的标志)
+## 1. 当前系统基线（v0.0.12）
 
-**本机经验**　开发版可从已核验的页面操作学习多步路线，支持同页按状态接续、同页改述复用，以及连续同源整页跳转后继续复用设置步骤。网页在同一文档内改址时，操作记录可继续核对。OpenStreetMap 已实测自动学习「打开图层栏、切换底图、关闭图层栏」，重复时可在首条模型请求前依次高亮三步。[同页操作经验](design/WebGuideAI-经验模块设计.md#916-学习同页操作的前后状态) · [目标改述](design/WebGuideAI-经验模块设计.md#917-用同页经验理解目标改述) · [跨页路线](design/WebGuideAI-经验模块设计.md#918-从列表到详情的跨页路线) · [真实页面对照](design/导航Harness-真实站点验证-2026-11-23.md#从关闭的图层栏学习完整路线)
+Phase 1（引导可靠性）、Phase 2（MySQL/Redis 经验治理与邀请制托管）与 Phase 3（控制台与可复现评测）均已落地并上线，各核心模块现状如下：
 
-## 当前进度
+| 模块 | 当前已交付与验证的能力 | 核心依据与入口 |
+| --- | --- | --- |
+| **引导 Harness 与现场核验** | 自然语言目标理解、首读快照（≤40 节点）+ 批量按需补看、屏外自动滚动定位、双层请求预算（任务 12 次 / 单轮 3 次 & 45 秒）、17 个模型预设与可选联网开页；收尾前在浏览器内按入口／到达／设置生效／展开四类条件做确定性 DOM 核验；公开浮窗经内部一次性凭据与 `documentId` 登记防伪造。 | [ADR-001](design/ADR-001-会话协调与现场核验.md) · [导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md) |
+| **本机与共享经验学习** | 自动从已核验操作沉淀入口、查找词、标题字号设置、同页多步状态路线（已在 OpenStreetMap 实测零模型请求复现三步切换底图）与同站跨页多跳路线（已在 W3C 与独立试用库复验）；支持目标改述复用，复用失败时自动回退普通模型引导。 | [经验模块设计](design/WebGuideAI-经验模块设计.md) · [真实站点验证](design/导航Harness-真实站点验证-2026-11-23.md) |
+| **MySQL / Redis 经验治理** | 扩展贡献统一进入候选池，维护者审核与发布管理员带 `expectedGeneration` 乐观锁创建不可变快照并支持回滚；热读走 Redis Lua 单调世代缓存 + Single-Flight（100/1,000 站点 4,000 并发读将 MySQL 查询降至 75 / 516 次，P95 降至 10.76 / 40.12 ms）；写入口前置 Redis ZSET 滑动窗口限流；独立 Worker 经 Transactional Outbox + Redis Streams 异步汇总 30 天命中／失配统计并自愈。 | [ADR-002](design/ADR-002-经验目录与托管边界.md) · [Phase 2 提案](design/WebGuideAI-Phase2-端云与经验治理提案.md) |
+| **邀请制托管 AI 网关** | 默认保留自带 Key 直连（密钥仅存当前浏览器会话）；获邀账号可通过双层 PKCE GitHub OAuth 登录托管模式，经服务端脱敏与防提示注入、复杂度路由、三态半开熔断、原子预留结算账本与 SSE 推流。线上 Edge 实测 **774 ms** 完成引导，返回响应头后主动中止 **568 ms** 即时取消上游。 | [ADR-002](design/ADR-002-经验目录与托管边界.md) · [上线验收清单](../deploy/trials/上线验收清单.md) |
+| **控制台与可复现评测** | `/console/` 提供经验治理工作台、Agent Trace 阶段甘特图与 Harness Eval 配对对比；公网演示读取构建校验过的静态快照，物理零数据库查询。30 次固定基准试次达成 **24/24 正例完成、6/6 反例 0 误收尾**，导出任务复用经验将模型调用从 2 次降至 0 次。 | [ADR-003](design/ADR-003-控制台与可复现评测.md) · [Phase 3 提案](design/WebGuideAI-Phase3-控制台与评测提案.md) |
+| **生产部署与隔离运维** | 单机分层 Docker Compose 部署（MySQL 768 MiB + Redis 192 MiB `noeviction` + API 192 MiB + Worker 128 MiB），前置 Caddy 负责 TLS、官网 `/`、控制台 `/console/` + CSP 及旧版 v1 协议兼容；上线验收官网／控制台／健康入口均 200，主机仍余约 2 GiB 内存，保留完整回退归档。 | [部署与运维指南](../deploy/trials/README.md) · [上线验收清单](../deploy/trials/上线验收清单.md) |
 
-| 模块 | 已实现和已验证的范围 |
+---
+
+## 2. 按角色推荐阅读路径
+
+不同读者进入仓库的目的不同，按以下路线可最快获取所需信息：
+
+- **新手／新协作者（约 15 分钟上手）**：
+  1. [项目首页](../README.md) —— 30 秒看清产品定位、全栈架构图与 5 分钟本机跑通命令；
+  2. [系统架构与源码导读](ARCHITECTURE.md) —— 理解包依赖、10 个核心术语、5 条端到端源码链路与 4 道安全边界；
+  3. [浏览器回归地图](../tests/e2e/README.md) —— 了解如何用 Playwright 隔离浏览器定位和复现问题；
+  4. [项目经验索引](experience/README.md) —— 避开前人踩过的坑，遵守既定协作与扩展约定。
+- **面试官／技术评审（约 5 分钟看全栈亮点）**：
+  1. [项目首页核心亮点与实测数据](../README.md#核心亮点与实测数据) —— 速览压测、Eval 与生产实测数字；
+  2. [系统架构与源码导读](ARCHITECTURE.md) —— 查看 Monorepo 边界、防幻觉核验、Redis Lua 世代缓存、防死锁账本与 SSE 断连取消设计；
+  3. 三篇架构决策记录：[ADR-001](design/ADR-001-会话协调与现场核验.md) · [ADR-002](design/ADR-002-经验目录与托管边界.md) · [ADR-003](design/ADR-003-控制台与可复现评测.md)；
+  4. 直接打开 [线上控制台公开演示](https://webguide.chuzhitairan.com/console/) 查看治理目录、Trace 瀑布流与 Eval 配对报表。
+- **运维／部署人员**：
+  1. [部署与运维指南](../deploy/trials/README.md) —— 分层 Compose、MySQL 迁移、Redis/Outbox 排障、控制台发布与 Eval 导入命令；
+  2. [Phase 2/3 线上验收清单](../deploy/trials/上线验收清单.md) —— 生产切换实录、容器配额、凭据与回退点核对；
+  3. [Caddy 站点配置](../deploy/trials/webguide.caddy) —— 查看公网路由、路径重写、SSE 代理与 CSP 策略。
+- **课程教师／助教检查**：
+  1. [课程资料总览](course/README.md) —— 按第 9–13 周核对课堂节点与交付物；
+  2. [现行需求基线 SRS v1.0](requirements/WebGuideAI-SRS-v1.0.md) 与 [需求变更记录](requirements/需求变更记录.md)；
+  3. [分析模型索引](../models/README.md) 与 [追溯矩阵 v1](course/week12/追溯矩阵-v1.md)。
+
+---
+
+## 3. 文档目录导航
+
+| 目录 / 文档 | 里面有什么 |
 | --- | --- |
-| 引导闭环 | 用户输入自然语言目标。模型可批量补看局部信息，扩展核对后高亮。用户推进时，已定位的屏外控件可滚入视口后直接高亮。用户操作后重新观察，并按「找到入口」「到达界面」「设置生效」各自的证据收尾。网页之外的结果可请用户确认。[导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md#54-完成要看目标原句) |
-| 模型服务、联网与开页 | 提供 17 个国内、国际和聚合平台预设，选中服务后填对应密钥。支持搜索的接口可在首条请求返回来源，再由扩展核对导航入口。[配置与接入状态](design/WebGuideAI-工程配置与开发方式-v0.1.md#常见模型-api-的联网搜索) · [开页与恢复](design/WebGuideAI-导航-Harness-设计.md#53-授权整页跳转与恢复) |
-| 真实站点 | 较早一轮 GitHub 与 Figma 实测 8 次，6 次完整通过。后来验证了 GitHub 按编号找 PR，以及从列表进入详情后才完成。维基百科验证过字号生效，但固定面板的专项复测有一次停在初次定位。Figma 有一次滚动后指对但未收尾，固定观察回放未复现，保留为复测项。[PR 详情复测](design/导航Harness-真实站点验证-2026-11-23.md#从列表打开-pr-详情) · [维基百科复测](design/导航Harness-真实站点验证-2026-11-23.md#操作后优先复查) · [Figma 回放](design/导航Harness-经验对照-2026-11-24.md#滚动后的上一条指引对照) |
-| 故障恢复 | 有额度时自动重试一次。回复被拒时按具体原因纠正，缺线索可先在页面内补看。最后一次请求只使用已有观察。重试仍失败时，可点击「继续引导」。当前网页在同一窗口打开的新标签页得到焦点时，可自动接续原任务。[授权与恢复](design/WebGuideAI-导航-Harness-设计.md#53-授权整页跳转与恢复) |
-| 经验模块 | 扩展按站点保存和共享已经核对的入口、查找词、标题字号设置和同页操作路线。开发版支持共享同站跨页路线，已在 W3C 和独立试用库验证另一份空浏览器配置能从起点逐页复用到最终设置。[共享说明](../deploy/trials/README.md#怎么用共享经验) · [跨页共享实测](design/WebGuideAI-经验模块设计.md#109-自动共享跨页路线) · [组内服务器复验](design/WebGuideAI-经验模块设计.md#2026-12-11-组内服务器复验) |
-| 经验共享 | 开发版首次打开时可选择开启，也可随时修改。经验模块负责收发路线和查找线索，以及提交已核验的命中或失配。服务保留旧版兼容接口和历史数据。[经验服务](../deploy/trials/README.md) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | **推荐首读**：Monorepo 分层、10 个术语大白话、5 条端到端源码链路、4 道安全与隐私防线 |
+| [design/README.md](design/README.md) | 全部 21 份设计文档与 3 篇 ADR 的分类清单（明确区分“当前生效 / 阶段提案 / 实测记录 / 历史归档”） |
+| [requirements/README.md](requirements/README.md) | 全部 18 份需求文档的分类清单（明确区分现行 SRS v1.0 与早期固定教程归档） |
+| [experience/README.md](experience/README.md) | 沉淀的长期协作偏好、浏览器扩展踩坑结论与演示制作经验（助手每次开工必读） |
+| [course/README.md](course/README.md) | 软件工程课程设计按周检查表、时间表、课堂演示材料与团队／AI 使用台账 |
+| [../deploy/trials/README.md](../deploy/trials/README.md) | 服务器部署、数据库迁移、共享经验维护与数据查询命令手册 |
+| [../tests/e2e/README.md](../tests/e2e/README.md) | Playwright 隔离浏览器回归测试地图与单文件运行方式 |
+| [../research/README.md](../research/README.md) | 项目初期对 9 个开源网页引导／浏览器 Agent 仓库的源码调研笔记与版本清单 |
 
-开发版默认配置 DeepSeek 官方 Flash，并沿用已有用户保存的设置。每次请求预留最多 4,096 个生成 token，扩展单次最多等 15 秒，每轮最多处理 45 秒。[模型配置](design/WebGuideAI-工程配置与开发方式-v0.1.md#6-扩展直连与模型配置) · [时限对照记录](design/导航Harness-真实站点验证-2026-11-23.md#放宽模型等待时间)
+---
 
 ## 接下来的计划
 
-Phase 1 已合入，覆盖共享契约、会话拆分、浮窗登记和本地终点核验。Phase 2 的 MySQL 经验治理、Redis 目录缓存和邀请制托管已部署，Edge 已实测托管引导和主动停止。[Phase 1 决策记录](design/ADR-001-会话协调与现场核验.md) · [Phase 2 决策与目录基准](design/ADR-002-经验目录与托管边界.md) · [验证与部署](../deploy/trials/README.md#验证-mysql-经验治理)
+Phase 1–3 核心架构与上线已全部收官，当前剩余事项聚焦于**生产抽查**与**常规维护**：
 
-Phase 3 控制台已上线，提供经验治理、Trace 瀑布流和 Eval 对比。公开演示来自校验过的联测导出，管理员通过 GitHub 登录。已完成的生产验证和剩余抽查见启用清单。[Phase 3 决策记录](design/ADR-003-控制台与可复现评测.md) · [线上启用清单](../deploy/trials/上线验收清单.md)
-
-1. **维护预览版。** 继续收集现有引导和经验复用中的问题。发布涉及共享经验的变更时，先更新经验服务和网关，再发布扩展安装包并同步产品主页。[扩展打包](design/WebGuideAI-工程配置与开发方式-v0.1.md#生成预览安装包) · [服务部署](../deploy/trials/README.md#怎么部署)
-2. **保留真实对照基线。** 暂停新增真实站点任务。后续复测沿用实际到达、扩展收尾、首次正确高亮、模型请求数和经验命中的口径。[首轮完整对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-开发版完整对照) · [文字线索对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-自动文字线索开关对照)
-3. **由维护者整理共享经验。** 开发版的服务端命令可以按站点查看近期命中和失配、按编号停用或恢复经验。维护者复验冲突和过时经验，再判断哪些共性值得固化进 Harness。[维护命令](../deploy/trials/README.md#查看和调整共享经验) · [本阶段分工](design/WebGuideAI-经验模块设计.md#本阶段的维护分工)
-
-罕见改述、同名控件的个别状态分歧和局部截图引导暂缓。已有对照保留在[经验模块设计](design/WebGuideAI-经验模块设计.md#2026-12-12-目录有三十条路线时的候选排序)。
-
-**既有原型**　早期实时引导验证了 GitHub 指定 Issue、README 编辑入口与 Fork 提示，也在真实 Figma 练习稿中验证了图层和自动布局开关的高亮。[原型快照与旧版运行契约](../README.md#试用旧版实时引导)
-
-## 接手原型先看这里
-
-| 想了解什么 | 文档 |
-| --- | --- |
-| AI 怎么看网页、选高亮和提示 | [导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md) |
-| 之前在真实网页看到了什么 | [浏览器导航原型](design/WebGuideAI-浏览器导航原型.md) |
-| 接下来做什么、用什么场景验证 | [接下来的计划](#接下来的计划) · [版本交付范围](requirements/版本交付范围-2026-11-17.md#当前开发顺序) |
-| 怎么运行项目、读懂一次引导的代码 | [工程配置](design/WebGuideAI-工程配置与开发方式-v0.1.md#4-构建与开发入口) · [按任务读源码](design/WebGuideAI-工程配置与开发方式-v0.1.md#顺着一次任务读源码) |
-| 怎么复现问题和验证结果 | [浏览器回归地图](../tests/e2e/README.md) · [浏览器扩展经验](experience/浏览器扩展.md) |
-| 旧版固定路线和协作练习是怎么做的 | [首轮实施记录](design/首轮工程实施计划-2026-11-18.md) · [固定教程运行契约 v0.1](design/WebGuideAI-运行契约-v0.1.md) |
-
-[项目经验](experience/README.md)记录协作、扩展与演示做法。[课堂资料](course/README.md)汇总时间表、交付包和演示。
-
-## 原有教程方案与场景资料
-
-- 最初的完整方案以教程为入口，涵盖教程生成、现场高亮和 AI 纠偏。运行契约和 Schema 可与旧版本对照查阅。[原始提案](requirements/项目提案-WebGuideAI.md) · [SRS v0.2](requirements/WebGuideAI-SRS-v0.2.md) · [核心设计 v0.1](design/WebGuideAI-核心设计-v0.1.md) · [引导交互 v0.1](design/WebGuideAI-引导交互-v0.1.md)
-- 完整 GitHub 协作练习包括认领 Issue、修改指定文档、创建可评审 PR。已有本机模拟流程，真实 GitHub 的 14 项验收待执行。文件、提交和 PR 核对已有专项工具入口。[GitHub 协作场景 SC02](requirements/GitHub协作首场景规格-v0.1.md) · [协作适配契约](design/GitHub协作适配契约-v0.1.md)
-- 原方案的需求来源、用户故事和首轮评审记录。早期 Pages 与扩展生命周期实验的源码和实测材料可在同一个快照查阅。[需求调研报告](course/week10/调研报告.md) · [原方案用户故事](course/week10/用户故事.md) · [PR #3](https://github.com/chuzhitairan/webguide-ai/pull/3) · [早期原型快照](https://github.com/chuzhitairan/webguide-ai/tree/52a1b0ebd678d3b9ff5da7e50d92ad8f0df02bf4/experiments) · [开源研究](../research/README.md)
+1. **扩大真实 OAuth 账号抽查（唯一未勾验收项）**：使用普通用户（`user`）和经验维护者（`maintainer`）账号在生产环境复查控制台权限边界，并在桌面 Chrome 上再完整验证一次托管授权闭环（见 [上线验收清单](../deploy/trials/上线验收清单.md)）。
+2. **持续维护预览版与共享经验目录**：收集实际使用中的引导失配与站点改版反馈；维护者借助控制台或服务端工具定期复验高失配／冲突条目，决定停用、恢复或将共性规则固化进 Harness。涉及共享经验协议变更时，严格遵守「先更新经验服务与网关 → 再发布扩展包并同步官网」的发布顺序。
+3. **沿用统一口径维护对照与评测基线**：暂停无序新增真实站点任务，后续改动以 `npm run check`、`npm run test:e2e` 与 `npm run eval` 为常规门禁，并保持“实际到达、扩展收尾、首次高亮耗时、模型请求数、经验命中”一致口径。罕见目标改述、个别同名状态分歧与局部截图引导继续按需评估，暂不急于合入主线。
