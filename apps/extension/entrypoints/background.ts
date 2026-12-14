@@ -1,5 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
+import type { Browser } from 'wxt/browser';
 import { controlMessage, dockClose, dockFallback, dockMessage, dockRegister, dockRestore, expandGuide, goalDraftKey, guideUpdate, nativePanelPort } from '../src/guide/control-messages.js';
 import type { GuideControl } from '../src/guide/control-messages.js';
 import { createGuideController } from '../src/guide/controller.js';
@@ -9,6 +10,19 @@ type SidePanel = typeof browser.sidePanel & {
   close?: (options: { windowId: number }) => Promise<void>;
   onClosed?: { addListener(listener: (info: { windowId: number }) => void): void };
 };
+
+function supportsGuide(tab: Browser.tabs.Tab) {
+  return /^https?:\/\//.test(tab.pendingUrl ?? tab.url ?? '');
+}
+
+async function updateToolbar(tab: Browser.tabs.Tab) {
+  if (tab.id === undefined) return;
+  const enabled = supportsGuide(tab);
+  await Promise.all([
+    enabled ? browser.action.enable(tab.id) : browser.action.disable(tab.id),
+    browser.action.setTitle({ tabId: tab.id, title: enabled ? '打开 WebGuide AI' : 'WebGuide AI 仅适用于普通网页' }),
+  ]);
+}
 
 export default defineBackground(() => {
   const sidePanel: SidePanel = browser.sidePanel;
@@ -124,8 +138,12 @@ export default defineBackground(() => {
 
   sidePanel.onClosed?.addListener(({ windowId }) => controllers.get(windowId)?.setCompact(true));
   // 卡片跟随窗口的当前标签。引导是否接到该标签由 browser-link 单独判断。
-  browser.tabs.onActivated.addListener(({ windowId, tabId }) => { void dockUi.followDock(windowId, tabId).catch(() => {}); });
+  browser.tabs.onActivated.addListener(({ windowId, tabId }) => {
+    void browser.tabs.get(tabId).then(updateToolbar).catch(() => {});
+    void dockUi.followDock(windowId, tabId).catch(() => {});
+  });
   browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (change.url || change.status === 'complete') void updateToolbar(tab).catch(() => {});
     if (tab.active && change.status === 'complete') void dockUi.followDock(tab.windowId, tabId).catch(() => {});
   });
   browser.windows.onRemoved.addListener(windowId => {
@@ -136,13 +154,15 @@ export default defineBackground(() => {
   });
 
   browser.action.onClicked.addListener(tab => {
-    if (typeof tab.windowId !== 'number') return;
+    // 切换页面时浏览器按钮可能晚一步更新，点击仍要核对当前页面。
+    if (typeof tab.id !== 'number' || !supportsGuide(tab)) return;
     if (nativePanels.has(tab.windowId)) {
       void showPanel(tab.windowId).catch(console.warn);
-    } else if (typeof tab.id === 'number' && /^https?:\/\//.test(tab.url ?? '')) {
-      void dockUi.showDock(tab.windowId, tab.id).catch(console.warn);
     } else {
-      void dockUi.showDockWindow(tab.windowId).catch(console.warn);
+      void dockUi.showDock(tab.windowId, tab.id).catch(console.warn);
     }
   });
+
+  // 扩展重载后，已经打开的内部页可能没有新的标签切换事件。
+  void browser.tabs.query({ active: true }).then(tabs => Promise.all(tabs.map(updateToolbar))).catch(() => {});
 });

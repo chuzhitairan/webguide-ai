@@ -86,7 +86,7 @@ function App() {
   }
 
   return <>
-    <header className="topbar"><div className="frame bar-inner"><a className="brand" href="/">WebGuide<span> AI</span></a>
+    <header className="topbar"><div className="frame bar-inner"><a className="brand" href="/"><span className="brand-mark" aria-hidden="true" />WebGuide AI</a>
       <div className="actions">{session ? <><a href={consolePath + page.path + '?mode=demo'}>公开演示</a>
         <span className="identity">{roles[session.role]}</span><button className="secondary" disabled={busy} onClick={() => void logout()}>退出</button></>
         : demo ? <a href={consolePath + page.path}>进入控制台</a> : <button disabled={busy} onClick={() => void login()}>用 GitHub 登录</button>}</div>

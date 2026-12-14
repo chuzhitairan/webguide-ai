@@ -4,7 +4,7 @@
 
 WebGuide AI 帮用户找到网页上的操作入口。用户输入目标，扩展读取当前页面，模型选择下一步，用户跟着蓝框和提示操作。网页变化后，扩展重新观察并核对结果。[导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md)
 
-**当前版本**　v0.0.11 预览版适用于桌面 Chrome 和 Edge。新版统一使用「经验共享」控制共享数据，并完善了引导完成核验、模型配置和任务恢复。[产品主页](https://webguide.chuzhitairan.com/) · [安装与使用](../README.md#安装与使用) · [第 12 周分析建模](course/week12/README.md)
+**当前版本**　v0.0.12 预览版适用于桌面 Chrome 和 Edge。新增邀请制托管，并在浏览器内部页禁用工具栏入口。公开使用默认自带 Key 直连。[产品主页](https://webguide.chuzhitairan.com/) · [安装与使用](../README.md#安装与使用) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
 
 **验证入口**　浏览器回归用隔离的 Chromium 和可控的模型回复检验引导行为。真实站点试跑用实际模型检查准确性、耗时和经验命中。[浏览器回归地图](../tests/e2e/README.md) · [真实站点验证](design/导航Harness-真实站点验证-2026-11-23.md) · [共享经验对照](design/WebGuideAI-经验模块设计.md#106-首版跑通的标志)
 
@@ -25,9 +25,9 @@ WebGuide AI 帮用户找到网页上的操作入口。用户输入目标，扩�
 
 ## 接下来的计划
 
-Phase 1 已合入，覆盖共享契约、会话拆分、浮窗登记和本地终点核验。Phase 2 开发版加入 MySQL 经验治理、Redis 目录缓存和可选的邀请制托管。公开使用默认自带 Key 直连。生产部署前需先核对快照迁移、真实 OAuth 与同机资源。[Phase 1 决策记录](design/ADR-001-会话协调与现场核验.md) · [Phase 2 决策与目录基准](design/ADR-002-经验目录与托管边界.md) · [验证与部署](../deploy/trials/README.md#验证-mysql-经验治理)
+Phase 1 已合入，覆盖共享契约、会话拆分、浮窗登记和本地终点核验。Phase 2 的 MySQL 经验治理、Redis 目录缓存和邀请制托管已部署，Edge 已实测托管引导和主动停止。[Phase 1 决策记录](design/ADR-001-会话协调与现场核验.md) · [Phase 2 决策与目录基准](design/ADR-002-经验目录与托管边界.md) · [验证与部署](../deploy/trials/README.md#验证-mysql-经验治理)
 
-Phase 3 开发版已接通经验治理、导航诊断与 Trace、可复现 Eval 和对比看板。公开演示来自校验过的联测导出；真实 OAuth、目录切换与同机资源检查等待统一上线验收。[Phase 3 决策记录](design/ADR-003-控制台与可复现评测.md) · [线上启用清单](../deploy/trials/上线验收清单.md)
+Phase 3 控制台已上线，提供经验治理、Trace 瀑布流和 Eval 对比。公开演示来自校验过的联测导出，管理员通过 GitHub 登录。已完成的生产验证和剩余抽查见启用清单。[Phase 3 决策记录](design/ADR-003-控制台与可复现评测.md) · [线上启用清单](../deploy/trials/上线验收清单.md)
 
 1. **维护预览版。** 继续收集现有引导和经验复用中的问题。发布涉及共享经验的变更时，先更新经验服务和网关，再发布扩展安装包并同步产品主页。[扩展打包](design/WebGuideAI-工程配置与开发方式-v0.1.md#生成预览安装包) · [服务部署](../deploy/trials/README.md#怎么部署)
 2. **保留真实对照基线。** 暂停新增真实站点任务。后续复测沿用实际到达、扩展收尾、首次正确高亮、模型请求数和经验命中的口径。[首轮完整对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-开发版完整对照) · [文字线索对照](design/导航Harness-真实站点验证-2026-11-23.md#2026-12-12-自动文字线索开关对照)
