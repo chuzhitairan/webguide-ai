@@ -102,6 +102,19 @@ Web 登录沿用托管 OAuth 的 Client ID 和 Secret。执行 MySQL 迁移，�
 
 扩展设置中的「导航诊断」由用户通过独立 GitHub 会话开启。下一次引导才上传阶段，控制台只显示当前账号的记录。关闭上传立即在本机生效，已上传的阶段按 30 天保留。想重新制作公开样例，运行 `npm run test:e2e -- tests/e2e/trace.spec.ts --output=tmp/trace-sample`。将该试次的 `trace-batches.json` 交给 `node scripts/publish-trace-demo.mjs <批次文件> <输出 JSON>`。脚本只复制时间轴的枚举与数值字段，生成后核对再发布到 `demo/trace.json`。
 
+### 保存和发布评测
+
+在开发机或 CI 上运行基准。产物包含用例结果、版本、环境与策略。最近的 25 份内部档案可从控制台的 Harness Eval 打开。先执行 MySQL 迁移，再在配置了 `WG_GOVERNANCE_DB_URL` 的容器里运行导入命令。相同报告重复执行得到同一编号。
+
+```shell
+# 开发机
+npm run eval -- --suite benchmark --output tmp/eval/report.json --repeat 3
+# API 容器，报告已放到 /data/eval-report.json
+node apps/api/dist/eval/import.js /data/eval-report.json
+```
+
+选择通过的报告后，在开发机运行 `node scripts/publish-eval-demo.mjs tmp/eval/report.json tmp/eval/public.json`。复核来源、标识和指标后，把输出复制到 `apps/console/public/demo/eval.json` 再构建。手工抽样需用 `real-site` 标记并保留实际运行条件。模拟基准无需模型 Key。[评测口径](../../docs/design/ADR-003-控制台与可复现评测.md)
+
 ## 怎么查数据
 
 ### 查看和调整共享经验

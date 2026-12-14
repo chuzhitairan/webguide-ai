@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { consoleApi, isPublicDirectory } from '@webguide/shared/console';
 import type { ConsoleRole } from '@webguide/shared/console';
+import { evalSummary, isEvalReport, isPublicEval, pairedEval } from '@webguide/shared/harness-eval';
+import type { EvalReport } from '@webguide/shared/harness-eval';
 import { hostedAuthPath, hostedGuidePath, hostedOrigin } from '@webguide/shared/hosted';
 import { traceAuthPath, traceBatchPath } from '@webguide/shared/navigation-trace';
 import type { TraceBatch } from '@webguide/shared/navigation-trace';
@@ -16,6 +18,7 @@ import { createConsoleService } from '../src/console/service.js';
 import { readHostedConfig } from '../src/hosted/config.js';
 import { createHostedGateway } from '../src/hosted/gateway.js';
 import { createHostedMeter } from '../src/hosted/metering.js';
+import { createEvalStore } from '../src/eval/store.js';
 
 const databaseUrl = process.env.WG_TEST_MYSQL_URL;
 const redisUrl = process.env.WG_TEST_REDIS_URL;
@@ -25,6 +28,12 @@ const configEnv = { WG_HOSTED_ENABLED: '1', WG_HOSTED_GITHUB_ID: 'fixture', WG_H
   WG_HOSTED_GITHUB_USERS: '919191' };
 const singleModel = { id: 'flash', address: 'https://flash.example.test', name: 'flash', key: 'test-key', dailyTokens: 200_000,
   priceVersion: 'test', inputMicrousdPerMillion: 0, outputMicrousdPerMillion: 0 };
+const evaluation: EvalReport = { version: 1, suite: 'benchmark-v1', date: '2026-12-14', source: 'simulation',
+  revision: 'b'.repeat(40), browser: 'chromium-151', model: 'fixed-response', environment: 'linux-x64', seed: 1, passed: true,
+  trials: [
+    { caseId: 'example', trial: 1, strategy: 'off', expected: 'complete', truth: true, announced: true, highlightMs: 200, calls: 2, tokens: 200 },
+    { caseId: 'example', trial: 1, strategy: 'reuse', expected: 'complete', truth: true, announced: true, highlightMs: 100, calls: 0, tokens: 0 },
+  ] };
 
 it('托管配置允许单模型，拒绝无模型和重复的备用来源', () => {
   const configure = (models: unknown[]) => readHostedConfig({ ...configEnv, WG_HOSTED_MODELS: JSON.stringify(models) });
@@ -41,6 +50,19 @@ it('公开目录 schema 拒绝内容、身份和路由网址等额外字段', ()
   expect(isPublicDirectory({ ...example, user: 'private' })).toBe(false);
   expect(isPublicDirectory({ ...example, sites: [{ ...example.sites[0], reason: '内部备注' }] })).toBe(false);
   expect(isPublicDirectory({ ...example, sites: [{ ...example.sites[0], site: 'docs.example.test/private' }] })).toBe(false);
+});
+
+it('评测按同一试次配对，排除未计量和无真值的公开报告', () => {
+  const [off, reuse] = evaluation.trials;
+  expect(isPublicEval({ version: 1, report: evaluation })).toBe(true);
+  expect(isPublicEval({ version: 1, report: { ...evaluation, goal: '测试人员输入' } })).toBe(false);
+  expect(isPublicEval({ version: 1, report: { ...evaluation, trials: [{ ...reuse, truth: false }] } })).toBe(false);
+  expect(isEvalReport({ ...evaluation, trials: [off, off] })).toBe(false);
+  const negative = { ...reuse, truth: false, highlightMs: null };
+  expect(evalSummary([off, reuse, negative])).toMatchObject({ p50: 100, p95: 200, unhighlighted: 1, falseCompletions: 1 });
+  expect(pairedEval([off], [{ ...reuse, trial: 2 }])).toMatchObject({ measured: 0, tokenSavings: null });
+  expect(pairedEval([{ ...off, tokens: null }], [reuse])).toMatchObject({ measured: 0, tokenSavings: null });
+  expect(pairedEval([off], [reuse])).toMatchObject({ measured: 1, tokenSavings: 1 });
 });
 
 describe.skipIf(!databaseUrl || !redisUrl)('Web 控制台集成', () => {
@@ -91,6 +113,27 @@ describe.skipIf(!databaseUrl || !redisUrl)('Web 控制台集成', () => {
     expect(session.json().role).toBe(role);
     return { origin: hostedOrigin, cookie, 'x-webguide-csrf': session.json().csrf as string };
   }
+
+  it('并发导入同一评测只存一份，档案仅对治理角色开放', async () => {
+    const repository = createEvalStore(database);
+    const report = { ...evaluation, seed: startId % 100_000_000 };
+    const [id, duplicate] = await Promise.all([repository.import(report), repository.import(report)]);
+    expect(duplicate).toBe(id);
+    const list = consoleApi + '/evaluations';
+    const detail = consoleApi + '/evaluation?id=' + id;
+    expect((await app.inject(detail)).statusCode).toBe(401);
+    const user = await login('user');
+    expect((await app.inject({ url: list, headers: user })).statusCode).toBe(403);
+    expect((await app.inject({ url: detail, headers: user })).statusCode).toBe(403);
+    const headers = await login('maintainer');
+    const latest = await app.inject({ url: list, headers });
+    expect(latest.json().filter((run: { id: string }) => run.id === id)).toHaveLength(1);
+    const returned = await app.inject({ url: detail, headers });
+    expect(returned.headers['cache-control']).toBe('no-store');
+    expect(returned.json()).toEqual(report);
+    expect((await app.inject({ url: consoleApi + '/evaluation?id=invalid', headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: consoleApi + '/evaluation?id=' + '0'.repeat(64), headers })).statusCode).toBe(404);
+  });
 
   it('Web 认证通过同域回调，拒绝登录串号、重复兑换、未登记用户和其他来源', async () => {
     expect((await app.inject({ method: 'POST', url: consoleApi + '/login', payload: {}, headers: { origin: 'https://other.example.test' } })).statusCode).toBe(403);

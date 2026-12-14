@@ -5,6 +5,7 @@ import type { ConsoleSession, PublicDirectory } from '@webguide/shared/console';
 import { ApiError, messageOf, request } from './api.js';
 import { Governance } from './Governance.js';
 import { Trace } from './Trace.js';
+import { Eval } from './Eval.js';
 import './styles.css';
 
 const pages = [{ path: '', title: '经验治理' }, { path: 'trace', title: 'Agent Trace' }, { path: 'eval', title: 'Harness Eval' }] as const;
@@ -97,7 +98,7 @@ function App() {
       {notice && <p className="notice" role="status">{notice}</p>}
       {page.path === '' && (session && session.role !== 'user' ? <Governance session={session} /> : <DemoDirectory />)}
       {page.path === 'trace' && <Trace authenticated={Boolean(session)} />}
-      {page.path === 'eval' && <section className="surface"><p>暂无已发布的 Eval 报告。</p></section>}
+      {page.path === 'eval' && <Eval internal={Boolean(session && session.role !== 'user')} />}
       {session && <UsagePanel />}
     </main>
   </>;

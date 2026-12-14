@@ -1,5 +1,6 @@
 import { expect, mockModel, test } from './fixtures.js';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
+import { correctVisible, evalTag, reportEval } from './eval-evidence.js';
 
 test('按列表编号补看，扩展核对并高亮同一条目的链接', async ({ extension: { panel, activate } }) => {
   const url = 'https://workspace.example/requests';
@@ -426,7 +427,8 @@ for (const clipped of [false, true]) {
 }
 
 for (const kind of ['point', 'highlight'] as const) {
-  test(`屏外或被裁剪的控件只滚动所属面板，使用原判断高亮（${kind}）`, async ({ extension: { panel, activate } }) => {
+  test(`屏外或被裁剪的控件只滚动所属面板，使用原判断高亮（${kind}）`, kind === 'point' ? evalTag : {},
+    async ({ extension: { panel, activate } }, info) => {
     const url = 'https://workspace.example/offscreen-control';
     const key = 'webguide-test-token-000000';
     const calls: GuideRequest[] = [];
@@ -467,10 +469,12 @@ for (const kind of ['point', 'highlight'] as const) {
 
       await panel.getByLabel('我想做什么').fill(goal);
       await panel.getByLabel('模型 API 密钥').fill(key);
+      const start = performance.now();
       await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
 
       await expect(target).toBeInViewport();
       await expect(target).toHaveClass(/driver-active-element/);
+      const highlightMs = Math.round(performance.now() - start);
       await expect(panel.getByRole('status')).toHaveText(kind === 'point'
         ? '已完成。找到 Frame 1 的导出设置。' : '点击 Frame 1 的导出设置。');
       await expect(site.locator('#wrong')).not.toHaveClass(/driver-active-element/);
@@ -479,6 +483,8 @@ for (const kind of ['point', 'highlight'] as const) {
       expect(await site.locator('#page-tools').evaluate(panel => panel.scrollTop)).toBe(0);
       expect(await site.evaluate(() => window.scrollY)).toBe(0);
       if (kind === 'point') {
+        await reportEval(info, { caseId: 'offscreen-target', strategy: 'off', panel, highlightMs, calls: calls.length,
+          truth: await correctVisible(target) && !await correctVisible(site.locator('#wrong')) });
         const popover = site.locator('.webguide-popover');
         await expect(popover).toBeVisible();
         await target.locator('span').click();

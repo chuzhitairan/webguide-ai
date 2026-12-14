@@ -57,6 +57,16 @@ export function registerConsoleRoutes(app: FastifyInstance, service: ConsoleServ
       const result = await service.trace.store.detail(current.githubId, id);
       return result ?? reply.code(404).send({ error: '没有找到这条诊断记录。' });
     });
+    console.get('/evaluations', async (request, reply) => {
+      if (await consoleAccess(request, reply, service, ['maintainer', 'admin'])) return service.evaluations.list();
+    });
+    console.get('/evaluation', async (request, reply) => {
+      if (!await consoleAccess(request, reply, service, ['maintainer', 'admin'])) return;
+      const { id } = request.query as { id?: unknown };
+      if (typeof id !== 'string' || !/^[\da-f]{64}$/.test(id)) return reply.code(400).send({ error: '报告编号格式不正确。' });
+      const report = await service.evaluations.detail(id);
+      return report ?? reply.code(404).send({ error: '没有找到这份评测报告。' });
+    });
     console.post('/logout', { bodyLimit: 512 }, async (request, reply) => {
       const current = await consoleAccess(request, reply, service);
       if (!current) return;
