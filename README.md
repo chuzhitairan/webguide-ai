@@ -160,7 +160,8 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 | 周次 | 教师检查内容与仓库入口 |
 | --- | --- |
-| **第 13 周 · 分析模型讲解** | [分析模型与追溯矩阵](docs/course/week12/README.md) · [课后定稿与下次检查](docs/course/课程任务与时间节点.md#第-5-课讲解与检查) |
+| **第 14 周 · 概要设计** | [课堂投屏页](docs/course/week14/README.md) · [API 契约](docs/course/week14/API契约.md) |
+| 第 13 周 · 分析模型讲解 | [分析模型与追溯矩阵](docs/course/week12/README.md) · [课后定稿与下次检查](docs/course/课程任务与时间节点.md#第-5-课讲解与检查) |
 | 第 12 周 · 分析建模 | [分析建模成果](docs/course/week12/README.md) · [类图、状态图、顺序图及源码](models/README.md) · [追溯矩阵 v1](docs/course/week12/追溯矩阵-v1.md) |
 | 第 11 周 · 需求评审 | [评审过程与历史材料](docs/course/week11/README.md) · [SRS v1.0 需求基线](docs/requirements/WebGuideAI-SRS-v1.0.md) · [23 条故事 Issue](https://github.com/chuzhitairan/webguide-ai/labels/story) |
 | 第 10 周 · 需求调研 | [调研报告](docs/course/week10/调研报告.md) · [14 条用户故事初稿](docs/course/week10/用户故事.md) · [课堂演示材料](docs/course/week10/presentation/README.md) |
