@@ -1,3 +1,4 @@
+# 主工程 CI 质检流水线：每次向 main 推送或发起 PR 时，在 GitHub 云端并行运行 3 项独立检查。
 name: Engineering checks
 
 on:
@@ -6,18 +7,25 @@ on:
   pull_request:
 
 jobs:
+  # ==================== 任务 1：全仓静态检查、单元测试与三端构建 ====================
   check:
     runs-on: ubuntu-latest
     steps:
+      # 1. 拉取当前提交的代码。
       - uses: actions/checkout@v6
+      # 2. 按根目录 .node-version（单一事实来源）安装 Node 24.22.3，并开启 npm 下载缓存提速。
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
+      # 3. 锁定与 package.json 一致的 npm 版本，再执行 npm ci 严格按锁文件还原依赖。
       - run: npm install --global npm@11.19.1
       - run: npm ci
+      # 4. 依次跑完：共享包编译 → 类型检查 → ESLint → 220+ 单测 → 后端/控制台构建 → 扩展 ZIP 打包核验。
       - run: npm run check
 
+  # ==================== 任务 2：后端生产 Docker 镜像冒烟验证 ====================
+  # 防止重构 monorepo 依赖或 .dockerignore 后，本地能跑但生产容器起不来。
   api-image:
     runs-on: ubuntu-latest
     steps:
@@ -25,6 +33,7 @@ jobs:
       - run: docker build -t webguide-api:check -f deploy/trials/Dockerfile .
       - name: Check the server image and workspace imports
         run: |
+          # 在彻底断网（--network none）的成品容器里启动 Node，验证 workspace 软链接、静态目录和 /health 接口均正常。
           docker run --rm -i --network none webguide-api:check node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
           import { createApp } from './apps/api/dist/app.js';
@@ -42,11 +51,13 @@ jobs:
           }
           JS
 
+  # ==================== 任务 3：真实 Chromium 浏览器回归 + 可复现 Eval 归档 ====================
   browser:
     runs-on: ubuntu-latest
     container:
-      # 镜像版本与项目的 Playwright 版本一致，里面已安装 Chromium 和系统依赖。
+      # 直接使用与项目 Playwright 1.62.1 锁死同一版本的官方容器镜像（预装好 Chromium 及字体/图形库）。
       image: mcr.microsoft.com/playwright:v1.62.1@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      # 共享宿主机 /dev/shm，避免 Chromium 在默认 64M 容器共享内存下崩溃。
       options: --ipc=host
     steps:
       - uses: actions/checkout@v6
@@ -56,12 +67,14 @@ jobs:
           cache: npm
       - run: npm install --global npm@11.19.1
       - run: npm ci
+      # 构建扩展与控制台，再串行跑完 tests/e2e/ 下的 140+ 项真实 Chromium 端到端回归。
       - run: npm run test:e2e
       - name: Run the pinned Harness benchmark
         run: |
-          # Checkout is mounted into the container. Trust its exact path only for this process.
+          # 容器挂载宿主机目录时 Git 会提示属主不同；仅对本次命令临时信任当前工作目录并跑一轮固定基准评测。
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
             node scripts/run-eval.mjs --suite benchmark --output tmp/ci-eval.json
+      # 将本次评测生成的 JSON 报告作为 GitHub Actions 产物归档，便于下载对比不同版本的退化。
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && hashFiles('tmp/ci-eval.json') != '' }}
         with:

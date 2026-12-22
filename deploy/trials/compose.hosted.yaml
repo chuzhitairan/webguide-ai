@@ -1,13 +1,21 @@
+# 第 4 层叠加文件（可选托管 AI BFF 网关）：按需给 API 和 Worker 注入 GitHub OAuth 与模型白名单配置。
+# 默认关闭（WG_HOSTED_ENABLED=0）；关闭时扩展仍可照常使用“用户自带 API Key 直连模式”。
 services:
   webguide-trials:
     environment:
+      # 总开关：设为 1 才启用 /api/v2/guide/stream 托管网关与扩展 GitHub 登录。
       WG_HOSTED_ENABLED: ${WG_HOSTED_ENABLED:-0}
+      # GitHub OAuth App 凭据（回调地址固定指向 https://webguide.chuzhitairan.com/api/v2/auth/github/callback）。
       WG_HOSTED_GITHUB_ID: ${WG_HOSTED_GITHUB_ID:-}
       WG_HOSTED_GITHUB_SECRET: ${WG_HOSTED_GITHUB_SECRET:-}
+      # 获邀白名单：逗号分隔的 GitHub 稳定数字账号 ID（避免用户名改名导致失效）。
       WG_HOSTED_GITHUB_USERS: ${WG_HOSTED_GITHUB_USERS:-}
+      # JSON 数组格式的上游模型配置（支持 1 或 2 个模型，含各模型接口、密钥和每日 Token 预算）。
       WG_HOSTED_MODELS: ${WG_HOSTED_MODELS:-}
+      # 全局与单用户每日 Token 硬上限（单位：token），在每次发上游请求前原子预留。
       WG_HOSTED_DAILY_TOKENS: ${WG_HOSTED_DAILY_TOKENS:-2000000}
       WG_HOSTED_USER_DAILY_TOKENS: ${WG_HOSTED_USER_DAILY_TOKENS:-200000}
   experience-worker:
     environment:
+      # 告知 Worker 同步开启托管明细/账本的定时 TTL 清理任务。
       WG_HOSTED_ENABLED: ${WG_HOSTED_ENABLED:-0}

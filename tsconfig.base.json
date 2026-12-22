@@ -1,17 +1,27 @@
+// 全仓库共享的 TypeScript 编译器基础配置（相当于给编译器的公共参数模板）。
+// 各个子包（apps/*、packages/*）用 `"extends": "../../tsconfig.base.json"` 继承这些规则。
 {
   "compilerOptions": {
+    // 编译输出目标为 ES2022 语法（Node 24 与现代 Chrome/Edge 均原生支持，无需老旧降级）。
     "target": "ES2022",
+    // 编译期内置可用的标准 API 类型声明（JS 标准库 + 浏览器 DOM API）。
     "lib": [
       "ES2022",
       "DOM",
       "DOM.Iterable"
     ],
+    // 按 Node.js 原生 ES Module（import/export）规则解析模块路径。
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    // 开启全部严格类型检查（如空值检查 strictNullChecks、禁止隐式 any），把 bug 拦在编译前。
     "strict": true,
+    // 跳过 node_modules 里第三方库 .d.ts 的重复检查，加快编译速度。
     "skipLibCheck": true,
+    // 强制区分普通导入（import）与纯类型导入（import type），确保类型擦除干净无残留。
     "verbatimModuleSyntax": true,
+    // 强制文件路径大小写一致，避免 Windows 不区分大小写但 Linux CI 报错。
     "forceConsistentCasingInFileNames": true,
+    // 允许直接 import JSON 文件（例如读取预置经验目录 experience-catalog.json）。
     "resolveJsonModule": true
   }
 }

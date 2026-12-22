@@ -1,4 +1,8 @@
+# Caddy 网关站点配置（部署在宿主机 /opt/https-gateway/caddy/sites/webguide.caddy）。
+# 负责整站 HTTPS 自动签发、静态官网/控制台托管，以及将指定白名单 API 路径反向代理到内网后端。
+# 凡未显式匹配的路径一律在文末返回 404（默认拒绝，最小暴露面）。
 https://webguide.chuzhitairan.com {
+	# 自动通过 ACME 协议向 Let's Encrypt 申请并续签免费 TLS 证书（此处禁用 HTTP 挑战，改用 TLS-ALPN）。
 	tls {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory
@@ -6,6 +10,7 @@ https://webguide.chuzhitairan.com {
 		}
 	}
 
+	# ==================== 1. 旧版 v1 兼容接口（供早期已发扩展包继续可用） ====================
 	@trialRecord {
 		path /api/v1/trial-records
 		method POST
@@ -38,6 +43,7 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	# ==================== 2. 新版 v2 经验目录、候选投稿与核验接口 ====================
 	@governedCatalog {
 		path /api/v2/experience/catalog
 		method GET
@@ -53,6 +59,7 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	# ==================== 3. 托管网关 OAuth 登录与 SSE 流式引导接口 ====================
 	@hostedOAuth {
 		path /api/v2/auth/github/begin /api/v2/auth/github/authorize /api/v2/auth/github/callback /api/v2/auth/github/exchange /api/v2/auth/github/cancel /api/v2/auth/github/logout
 	}
@@ -65,10 +72,11 @@ https://webguide.chuzhitairan.com {
 		method POST OPTIONS
 	}
 	handle @hostedGuide {
-		# SSE 按响应类型自动刷新。保留 Caddy 默认的断连传递。
+		# SSE 响应（text/event-stream）由 Caddy 自动流式刷新不缓冲；同时保留默认断连传递，以便浏览器停止时后端立即中止上游。
 		reverse_proxy webguide-trials:43130
 	}
 
+	# ==================== 4. 控制台动态接口与端云 Trace 上传 ====================
 	@consoleAPI {
 		path /api/v2/console/login /api/v2/console/session /api/v2/console/logout /api/v2/console/usage /api/v2/console/traces /api/v2/console/trace /api/v2/console/evaluations /api/v2/console/evaluation
 	}
@@ -81,6 +89,8 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	# 关键安全隔离：公网访问 /api/v2/admin/experience/* 时，网关强制把前缀重写为 /api/v2/console/experience/*，
+	# 让后端只走 Web Cookie + Origin + CSRF + RBAC 鉴权分支，把内网运维 CLI 的 Bearer 令牌入口彻底隔离在公网之外。
 	@consoleReads {
 		method GET HEAD
 		path /api/v2/admin/experience/sites /api/v2/admin/experience/site /api/v2/admin/experience/candidates /api/v2/admin/experience/releases
@@ -98,12 +108,15 @@ https://webguide.chuzhitairan.com {
 		reverse_proxy webguide-trials:43130
 	}
 
+	# ==================== 5. 健康探针与前端静态托管（控制台 + 官网） ====================
 	handle /healthz {
 		respond "ok" 200
 	}
 
+	# 规范化控制台子路径末尾斜杠（308 永久重定向且保留请求方法）。
 	redir /console /console/ 308
 
+	# 控制台静态资源（带哈希指纹的 JS/CSS 和公开演示 JSON）：缺失直接返回 404，禁止回退成 index.html。
 	@consoleFiles path /console/assets/* /console/demo/*
 	handle @consoleFiles {
 		root * /etc/caddy/public/webguide
@@ -111,6 +124,7 @@ https://webguide.chuzhitairan.com {
 		file_server
 	}
 
+	# 控制台 SPA 页面直达路由：仅对明确列出的 3 个视图重写到 /console/index.html，并附带严格 CSP 防 XSS 与点击劫持。
 	@consolePages path /console/ /console/index.html /console/trace /console/eval
 	handle @consolePages {
 		root * /etc/caddy/public/webguide
@@ -120,6 +134,7 @@ https://webguide.chuzhitairan.com {
 		file_server
 	}
 
+	# 产品宣传官网（website/ 的 4 个静态文件），挂在根路径 /。
 	@homepage path / /index.html /styles.css /motion.js /demo.js
 	handle @homepage {
 		root * /etc/caddy/public/webguide
@@ -127,6 +142,7 @@ https://webguide.chuzhitairan.com {
 		file_server
 	}
 
+	# 兜底默认拒绝：上面未列出的所有路径一律 404。
 	handle {
 		respond 404
 	}

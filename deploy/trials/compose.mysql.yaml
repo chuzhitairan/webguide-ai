@@ -1,41 +1,57 @@
+# 第 2 层叠加文件（MySQL 经验治理）：在基础底座上新增 MySQL 8.4 数据库，并为 API 配置硬件限额。
+# 用法：docker compose -f compose.yaml -f compose.mysql.yaml ...
 services:
   mysql:
     image: mysql:8.4
     restart: unless-stopped
+    # 硬性锁死 CPU 和内存上限（Linux cgroups），避免与同机财务平台争抢资源导致宿主机 OOM。
     cpus: 0.50
     mem_limit: 768m
+    # 针对小内存单机调优：最多 24 个并发连接、InnoDB 缓冲池 256M（其余内存留给连接缓冲与系统开销）。
     command: ['--max-connections=24', '--innodb-buffer-pool-size=256M']
     environment:
+      # root 使用随机密码且不暴露；业务容器只用最小权限的 webguide 账号访问 webguide 库。
       MYSQL_RANDOM_ROOT_PASSWORD: '1'
       MYSQL_DATABASE: webguide
       MYSQL_USER: webguide
+      # `:?` 表示必填校验：若未配置密码则直接拒绝启动，防止空密码上线。
       MYSQL_PASSWORD: ${WG_GOVERNANCE_DB_PASSWORD:?Set WG_GOVERNANCE_DB_PASSWORD}
     volumes:
+      # 数据库文件持久化到独立数据卷。
       - governance_mysql:/var/lib/mysql
+    # 仅接入纯内网 governance，不对外网暴露 3306 端口。
     networks:
       - governance
+    # 每 5 秒执行 SELECT 1 探活，确认 MySQL 完成初始化且可接受查询。
     healthcheck:
       test: [CMD-SHELL, 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql -h127.0.0.1 -u"$${MYSQL_USER}" "$${MYSQL_DATABASE}" -sNe "SELECT 1"']
       interval: 5s
       timeout: 3s
       retries: 15
+
   webguide-trials:
+    # 同样给 API 容器设硬限额，保证全栈 4 容器总预算可控（1.25 CPU / 1.25 GiB）。
     cpus: 0.40
     mem_limit: 192m
-    # 刚加数据库时可以保持原接口。迁移校对后才设置应用的 MySQL 地址。
+    # 刚加数据库时可留空以保持旧版 SQLite 接口；迁移校对完成后再填入 WG_GOVERNANCE_DB_URL 切至 MySQL。
     environment:
       WG_GOVERNANCE_DB_URL: ${WG_GOVERNANCE_DB_URL:-}
+      # 内部运维 CLI 令牌与默认操作人名称（仅内网可用，公网由 Caddy 拦截隔离）。
       WG_GOVERNANCE_ADMIN_TOKEN: ${WG_GOVERNANCE_ADMIN_TOKEN:-}
       WG_GOVERNANCE_ADMIN_ACTOR: ${WG_GOVERNANCE_ADMIN_ACTOR:-}
+    # 必须等 MySQL 健康检查通过后再启动 API，防止启动瞬间报连接拒绝。
     depends_on:
       mysql:
         condition: service_healthy
+    # API 同时跨接两张网：gateway 对接 Caddy，governance 对接 MySQL/Redis。
     networks:
       - gateway
       - governance
 
 networks:
   governance:
+    # internal: true 代表纯内部隔离网络（既无法从公网连入，容器自身也不能通过此网访问公网）。
     internal: true
+
 volumes:
   governance_mysql:

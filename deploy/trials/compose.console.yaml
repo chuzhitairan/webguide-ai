@@ -1,9 +1,14 @@
+# 第 5 层叠加文件（Web 观测与治理控制台）：开启 /api/v2/console/* 会话与治理读取接口。
+# 控制台静态页面由 Caddy 直接托管在 /console/，此处只开启后端动态接口；可独立于托管模型开关单独启用。
 services:
   webguide-trials:
     environment:
+      # 设为 1 开启控制台 GitHub Web 登录、RBAC 经验治理、Trace 与 Eval 查询接口。
       WG_CONSOLE_ENABLED: ${WG_CONSOLE_ENABLED:-0}
+      # 与托管网关共用同一个 GitHub OAuth App 凭据（但后端会严格隔离 Web Cookie 会话与扩展会话）。
       WG_HOSTED_GITHUB_ID: ${WG_HOSTED_GITHUB_ID:-}
       WG_HOSTED_GITHUB_SECRET: ${WG_HOSTED_GITHUB_SECRET:-}
   experience-worker:
     environment:
+      # 告知 Worker 同步开启导航 Trace 明细（30 天）的定时 TTL 清理任务。
       WG_CONSOLE_ENABLED: ${WG_CONSOLE_ENABLED:-0}
