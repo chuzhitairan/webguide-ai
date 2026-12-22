@@ -1,29 +1,40 @@
+# 第 1 层（基础底座）：定义后端主服务容器 `webguide-trials`（Fastify HTTP API）。
+# 单独启动它是旧版单容器 SQLite 模式；生产环境会依次叠加 compose.mysql / redis / hosted / console 组成完整栈。
 name: webguide-trials
+
 services:
   webguide-trials:
     build:
+      # 以仓库根目录为构建上下文，使用同目录下的生产多阶段 Dockerfile。
       context: ../..
       dockerfile: deploy/trials/Dockerfile
       args:
         NODE_IMAGE: ${WG_TRIAL_NODE_IMAGE:-node:24.22.3-bookworm-slim}
+    # 只要不是手动 stop，容器异常退出或宿主机重启后会自动拉起。
     restart: unless-stopped
     environment:
+      # 监听容器内所有网卡（必须 0.0.0.0 才能让同网段的 Caddy 反代访问到）。
       WG_HOST: 0.0.0.0
+      # 到达线索（arrival-hint）使用的 SQLite 数据文件（落盘在持久化卷 /data）。
       WG_TRIAL_DATABASE: /data/trials.sqlite
-      WG_EXPERIENCE_DATABASE: /data/experience.sqlite
     volumes:
+      # 挂载命名数据卷 records，保证容器重建更新时数据不丢失。
       - records:/data
-    # Caddy 在同一个 Docker 网络内反代。应用容器无需发布主机端口。
+    # 故意不写 ports 映射：不把 43130 暴露到宿主机公网，只允许同在 gateway 内网的 Caddy 反代进来。
     networks:
       - gateway
+    # 健康检查：每 5 秒请求一次 /health，供 Docker 和依赖它的 Worker 判断服务是否真正就绪。
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:43130/health').then(r => { if (!r.ok) process.exitCode = 1; })"]
       interval: 5s
       timeout: 3s
       retries: 5
+
 networks:
   gateway:
+    # 复用宿主机上 Caddy 网关已建好的外部 Docker 网络，实现跨 Compose 反代互通。
     external: true
     name: https-gateway_default
+
 volumes:
   records:

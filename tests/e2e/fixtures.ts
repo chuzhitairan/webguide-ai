@@ -6,10 +6,10 @@ import type { FrameLocator, Locator, Page, Request, Route } from '@playwright/te
 import { ModelRequestError } from '@webguide/model-client/guide';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint, VerifiedDestination } from '@webguide/shared/experience-catalog';
-import { sharedLookupUrl } from '@webguide/shared/shared-lookup';
+import { hostedOrigin } from '@webguide/shared/hosted';
+import { governedExperiencePath } from '@webguide/shared/shared-lookup';
 import { arrivalHintUrl } from '@webguide/shared/arrival-hint';
 import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
-import { trialRecordUrl } from '../../apps/api/src/legacy/trial-record.js';
 
 const extension = resolve('apps/extension/.output/chrome-mv3');
 const mockOrigin = 'https://webguide-model.example';
@@ -116,10 +116,9 @@ export const test = base.extend<{ showSharingPrompt: boolean; launchInDock: bool
         // 后登记的用例路由优先。漏配模拟响应时也不会访问真实站点或发送测试密钥。
         await context.route(/^https?:\/\//, route => route.abort('blockedbyclient'));
         // 只有专项场景替换这些拦截并连接独立测试库，浏览器不接触线上的经验服务。
-        await context.route(sharedLookupUrl + '*', route => route.fulfill({ status: 503 }));
+        await context.route(hostedOrigin + governedExperiencePath + '/*', route => route.fulfill({ status: 503 }));
         await context.route(arrivalHintUrl + '*', route => route.fulfill({ status: 503 }));
         await context.route(experienceEvidenceUrl, route => route.fulfill({ status: 503 }));
-        await context.route(trialRecordUrl, route => route.abort());
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
         const extensionId = new URL(worker.url()).hostname;
         // Chromium can expose a newly started worker before it registers the toolbar listener.

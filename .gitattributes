@@ -1,3 +1,5 @@
+# 统一所有文本文件在 Git 仓库里使用 Linux 风格换行符（LF），
+# 避免 Windows（CRLF）和 Linux CI / 队友电脑之间反复出现“整文件换行符冲突”。
 * text=auto eol=lf
 
 # 演示与图片按二进制保存，避免文本换行转换损坏文件。

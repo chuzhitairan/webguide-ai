@@ -1,5 +1,5 @@
 import { isSharedInteraction, isSharedNavigation } from '@webguide/shared/shared-lookup';
-import type { SharedExperience } from '@webguide/shared/shared-lookup';
+import type { GovernedSharedExperience } from '@webguide/shared/shared-lookup';
 import { arrivalEvidence, recallArrivalHint } from './arrival-experience.js';
 import { shareEvidence } from './experience-evidence-client.js';
 import { sharedNavigationHop } from './interaction-experience.js';
@@ -8,33 +8,51 @@ import {
   headingSizeDirection, readExperienceComparison, recallHeadingSizes, recallScopedEntrances, recallScopedLookups,
   saveHeadingSize, saveScopedEntrance, saveScopedLookup, recallInteractions, saveInteraction,
 } from './learned-experience.js';
-import { contributeSharedExperience, prepareSharedLookups, sharedExperienceFor } from './shared-lookups.js';
+import {
+  contributeSharedExperience, issueDistributionCredential, prepareSharedLookups, reportGovernedOutcome, sharedExperienceFor,
+} from './shared-lookups.js';
+import type { DistributionCredential } from './shared-lookups.js';
 import type { SessionOptions } from './session.js';
 import type { RecordTrace } from './trace-recorder.js';
 
 type ExperienceOptions = Pick<SessionOptions, 'entranceExperience' | 'headingExperience' | 'interactionExperience'
-  | 'arrivalExperience' | 'verifiedArrival' | 'reportExperienceOutcome'>;
+  | 'arrivalExperience' | 'verifiedArrival' | 'markExperienceUsed' | 'reportExperienceOutcome'>;
 
 // 会话按站点共用一次目录读取。换页后仍按当前站点取经验，网页负责检查这条经验是否适用。
 export async function loadSessionExperience(startingSite: string, goal: string, runId: string,
   isCurrent: () => boolean, trace?: RecordTrace): Promise<ExperienceOptions> {
   const prefetched = prepareSharedLookups(startingSite);
-  const catalogs = new Map<string, Promise<SharedExperience[]>>();
-  const siteByExperience = new Map<string, string>();
+  const catalogs = new Map<string, Promise<GovernedSharedExperience[]>>();
+  const metaByExperience = new Map<string, { site: string; versionId: string }>();
+  const credentials = new Map<string, Promise<DistributionCredential | undefined>>();
+  const reported = new Set<string>();
   let usedHintId: string | undefined;
+
   function sharedCatalog(site: string) {
     let catalog = catalogs.get(site);
     if (!catalog) {
       const start = performance.now();
       catalog = sharedExperienceFor(site, site === startingSite ? prefetched : undefined).then(entries => {
         trace?.('cache', 'miss', { durationMs: performance.now() - start, count: entries.length });
-        // 引导换站后也可以查目录。核验结果跟随经验原来的站点。
-        for (const { id } of entries) siteByExperience.set(id, site);
+        // 引导换站后也可以查目录。核验结果跟随经验原来的站点与版本编号。
+        for (const { id, versionId } of entries) metaByExperience.set(id, { site, versionId });
         return entries;
       }).catch(() => []);
       catalogs.set(site, catalog);
     } else trace?.('cache', 'hit');
     return catalog;
+  }
+
+  // 采用共享经验时异步领取分发凭据；同一会话内对同一条目只领取一次。
+  function ensureCredential(id: string) {
+    let pending = credentials.get(id);
+    if (!pending) {
+      const meta = metaByExperience.get(id);
+      if (!meta) return;
+      pending = issueDistributionCredential(meta.site, id, meta.versionId);
+      credentials.set(id, pending);
+    }
+    return pending;
   }
 
   const direction = headingSizeDirection(goal);
@@ -49,9 +67,19 @@ export async function loadSessionExperience(startingSite: string, goal: string, 
         if (proof && isCurrent()) return shareEvidence({ kind: 'arrival', site: startingSite, runId, proof, hintId: usedHintId });
       }).catch(() => {});
     },
+    markExperienceUsed(id) {
+      if (isCurrent()) void ensureCredential(id);
+    },
     reportExperienceOutcome(id, outcome) {
-      const site = siteByExperience.get(id);
-      if (site && isCurrent()) void shareEvidence({ kind: 'outcome', site, runId, id, outcome });
+      const meta = metaByExperience.get(id);
+      if (!meta || !isCurrent() || reported.has(id)) return;
+      reported.add(id);
+      void (async () => {
+        const issued = await ensureCredential(id);
+        if (issued && issued.expiresAt > Date.now()) {
+          await reportGovernedOutcome(meta.site, id, meta.versionId, issued.credential, outcome);
+        }
+      })().catch(() => {});
     },
     interactionExperience: {
       recall: recallInteractions,

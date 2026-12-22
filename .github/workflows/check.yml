@@ -1,30 +1,131 @@
+# 主工程 CI 质检流水线：每次向 main 推送或发起 PR 时，先快速识别改动范围，再按需并行运行质检任务。
 name: Engineering checks
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  check:
+  # ==================== 任务 0：变更路径分流（约 5 秒） ====================
+  # 根据本次改动的文件路径决定是否需要构建后端镜像或拉起 1.5GB Playwright 浏览器容器：
+  # - 纯文档/模板改动：只做快速跳过提示（约 10 秒绿灯），避免白跑 6 分钟浏览器回归；
+  # - 仅改扩展/控制台/前端测试：跑 check + browser，跳过 Docker 镜像构建；
+  # - 改动后端/共享包/依赖/工作流本身，或手动触发：全量运行全部检查。
+  changes:
     runs-on: ubuntu-latest
+    outputs:
+      run_check: ${{ steps.filter.outputs.run_check }}
+      run_api_image: ${{ steps.filter.outputs.run_api_image }}
+      run_browser: ${{ steps.filter.outputs.run_browser }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          write_outputs() {
+            echo "run_check=$1" >> "$GITHUB_OUTPUT"
+            echo "run_api_image=$2" >> "$GITHUB_OUTPUT"
+            echo "run_browser=$3" >> "$GITHUB_OUTPUT"
+            echo "分流结果: run_check=$1, run_api_image=$2, run_browser=$3"
+          }
+
+          # 手动触发或无法获取基线提交时，默认保守走全量检查。
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "手动触发：执行全量检查。"
+            write_outputs true true true
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE" ]] && git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "${PR_BASE}...HEAD")"
+          elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "$PUSH_BEFORE" "$HEAD_SHA")"
+          else
+            echo "未找到可比对的基线提交，回退到全量检查。"
+            write_outputs true true true
+            exit 0
+          fi
+
+          if [[ -z "$FILES" ]]; then
+            echo "未检测到变更文件，回退到全量检查。"
+            write_outputs true true true
+            exit 0
+          fi
+
+          echo "本次变更文件："
+          echo "$FILES"
+
+          run_check=false
+          run_api_image=false
+          run_browser=false
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            # 1. 非纯文档/元信息变更，就需要跑静态检查、单测与构建。
+            if [[ ! "$file" =~ ^(docs/|models/|research/|\.github/ISSUE_TEMPLATE/|.*\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$|CONTRIBUTING\.md$|AGENTS\.md$) ]]; then
+              run_check=true
+            fi
+            # 2. 涉及后端代码、共享包、Dockerfile 或根级依赖/流水线配置时，验证生产 Docker 镜像。
+            if [[ "$file" =~ ^(apps/api/|packages/|deploy/trials/Dockerfile|\.dockerignore$|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$|\.github/workflows/check\.yml$) ]]; then
+              run_api_image=true
+            fi
+            # 3. 涉及三端源码、共享包、测试脚本、Playwright 配置或流水线本身时，运行 Chromium E2E 与 Eval。
+            if [[ "$file" =~ ^(apps/(extension|console|api)/|packages/|tests/|scripts/|package(-lock)?\.json$|playwright\.config\.ts$|tsconfig.*\.json$|\.node-version$|\.github/workflows/check\.yml$) ]]; then
+              run_browser=true
+            fi
+          done <<< "$FILES"
+
+          write_outputs "$run_check" "$run_api_image" "$run_browser"
+
+  # ==================== 任务 1：全仓静态检查、单元测试与三端构建 ====================
+  # 始终保留本任务节点（纯文档改动时跳过耗时步骤），确保每次 PR 都有清晰的绿灯回执。
+  check:
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip build for documentation-only changes
+        if: needs.changes.outputs.run_check != 'true'
+        run: echo "仅修改文档或项目说明文件，已跳过构建与单元测试。"
+      # 1. 拉取当前提交的代码。
+      - uses: actions/checkout@v6
+        if: needs.changes.outputs.run_check == 'true'
+      # 2. 按根目录 .node-version（单一事实来源）安装 Node 24.22.3，并开启 npm 下载缓存提速。
       - uses: actions/setup-node@v6
+        if: needs.changes.outputs.run_check == 'true'
         with:
           node-version-file: .node-version
           cache: npm
-      - run: npm install --global npm@11.19.1
-      - run: npm ci
-      - run: npm run check
+      # 3. 锁定与 package.json 一致的 npm 版本，再执行 npm ci 严格按锁文件还原依赖。
+      - if: needs.changes.outputs.run_check == 'true'
+        run: npm install --global npm@11.19.1
+      - if: needs.changes.outputs.run_check == 'true'
+        run: npm ci
+      # 4. 依次跑完：共享包编译 → 类型检查 → ESLint → 单元测试 → 后端/控制台构建 → 扩展 ZIP 打包核验。
+      - if: needs.changes.outputs.run_check == 'true'
+        run: npm run check
 
+  # ==================== 任务 2：后端生产 Docker 镜像冒烟验证 ====================
+  # 仅在后端、共享包、Dockerfile 或依赖变动时触发，防止重构后本地能跑但生产容器起不来。
   api-image:
+    needs: changes
+    if: needs.changes.outputs.run_api_image == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - run: docker build -t webguide-api:check -f deploy/trials/Dockerfile .
       - name: Check the server image and workspace imports
         run: |
+          # 在彻底断网（--network none）的成品容器里启动 Node，验证 workspace 软链接、静态目录和 /health 接口均正常。
           docker run --rm -i --network none webguide-api:check node --input-type=module - <<'JS'
           import assert from 'node:assert/strict';
           import { createApp } from './apps/api/dist/app.js';
@@ -42,11 +143,16 @@ jobs:
           }
           JS
 
+  # ==================== 任务 3：真实 Chromium 浏览器回归 + 可复现 Eval 归档 ====================
+  # 仅在三端源码、测试或构建配置变动时触发，避免纯文档/部署配置改动浪费 6 分钟容器耗时。
   browser:
+    needs: changes
+    if: needs.changes.outputs.run_browser == 'true'
     runs-on: ubuntu-latest
     container:
-      # 镜像版本与项目的 Playwright 版本一致，里面已安装 Chromium 和系统依赖。
+      # 直接使用与项目 Playwright 1.62.1 锁死同一版本的官方容器镜像（预装好 Chromium 及字体/图形库）。
       image: mcr.microsoft.com/playwright:v1.62.1@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      # 共享宿主机 /dev/shm，避免 Chromium 在默认 64M 容器共享内存下崩溃。
       options: --ipc=host
     steps:
       - uses: actions/checkout@v6
@@ -56,12 +162,14 @@ jobs:
           cache: npm
       - run: npm install --global npm@11.19.1
       - run: npm ci
+      # 构建扩展与控制台，再串行跑完 tests/e2e/ 下的 140+ 项真实 Chromium 端到端回归。
       - run: npm run test:e2e
       - name: Run the pinned Harness benchmark
         run: |
-          # Checkout is mounted into the container. Trust its exact path only for this process.
+          # 容器挂载宿主机目录时 Git 会提示属主不同；仅对本次命令临时信任当前工作目录并跑一轮固定基准评测。
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
             node scripts/run-eval.mjs --suite benchmark --output tmp/ci-eval.json
+      # 将本次评测生成的 JSON 报告作为 GitHub Actions 产物归档，便于下载对比不同版本的退化。
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && hashFiles('tmp/ci-eval.json') != '' }}
         with:

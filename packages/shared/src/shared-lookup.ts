@@ -3,14 +3,17 @@ import { hostedOrigin } from './hosted.js';
 import { interactionFields, interactionStepLimit, isLookupQuery, pointRoles } from './guide-protocol.js';
 import type { InteractionStep } from './guide-protocol.js';
 
-export const sharedLookupPath = '/api/v1/experience/lookups';
-export const sharedLookupUrl = hostedOrigin + sharedLookupPath;
-export const legacySharedLookupSite = 'www.python.org';
-export const sharedLookupLegacyVersion = 1;
-export const sharedLookupVersion = 2;
+export const governedExperiencePath = '/api/v2/experience';
+export const governedCatalogPath = governedExperiencePath + '/catalog';
+export const governedCandidatesPath = governedExperiencePath + '/candidates';
+export const governedDistributionsPath = governedExperiencePath + '/distributions';
+export const governedOutcomesPath = governedExperiencePath + '/outcomes';
+export const governedCatalogUrl = hostedOrigin + governedCatalogPath;
+export const governedCandidatesUrl = hostedOrigin + governedCandidatesPath;
+export const governedDistributionsUrl = hostedOrigin + governedDistributionsPath;
+export const governedOutcomesUrl = hostedOrigin + governedOutcomesPath;
 export const sharedLookupLimit = 30;
 export const sharedLookupLifetimeMs = 30 * 86_400_000;
-export const sharedInteractionCapability = 'state-routes';
 export const navigationStepLimit = 3;
 
 type LabelledRole = { role: string; label: string };
@@ -27,9 +30,10 @@ export type NavigationCompletion = 'state' | 'arrival-and-state';
 export type SharedNavigationInput = { kind: 'navigation'; site: string; key: string; navigation: SharedNavigationHop[];
   steps: SharedInteractionInput['steps']; completion?: NavigationCompletion };
 export type SharedExperienceInput = SharedLookupInput | SharedEntranceInput | SharedHeadingInput | SharedInteractionInput | SharedNavigationInput;
-export type SharedExperience = SharedExperienceInput & { id: string; expiresAt: number };
-export type SharedInteraction = SharedInteractionInput & { id: string; expiresAt: number };
-export type SharedNavigation = SharedNavigationInput & { id: string; expiresAt: number };
+export type SharedExperience = SharedExperienceInput & { id: string; expiresAt: number; versionId?: string };
+export type GovernedSharedExperience = SharedExperienceInput & { id: string; versionId: string; expiresAt: number };
+export type SharedInteraction = SharedInteractionInput & { id: string; expiresAt: number; versionId?: string };
+export type SharedNavigation = SharedNavigationInput & { id: string; expiresAt: number; versionId?: string };
 
 // 接口只按浏览器看到的主机名整理经验，不请求这些网站。
 export function isExperienceSite(value: unknown): value is string {
@@ -143,27 +147,23 @@ export function parseSharedExperience(value: unknown): SharedExperienceInput | u
   }
 }
 
-// v0.0.8 的客户端只认识带有这类表头的 Python 下载经验。
-export function isLegacyPythonLookup(entry: SharedExperience): boolean {
-  if ('kind' in entry || entry.panel.role !== 'table') return false;
-  const headers = entry.panel.label.split(' / ');
-  return headers.length >= 2 && headers.every(label =>
-    /^[\p{L}\p{N}][\p{L}\p{N} -]*(?: ×[2-9]\d*)?$/u.test(label) && label === label.trim());
-}
+const uuidV4Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-export function parseSharedExperienceCatalog(value: unknown, expectedSite: string): SharedExperience[] | undefined {
+/** 校验 `GET /api/v2/experience/catalog` 响应，确保每条在线经验都带有可核验的稳定 ID 与版本编号。 */
+export function parseGovernedExperienceCatalog(value: unknown, expectedSite: string): GovernedSharedExperience[] | undefined {
   if (!value || typeof value !== 'object') return;
-  const { version, site, entries } = value as { version?: unknown; site?: unknown; entries?: unknown };
-  if (version !== sharedLookupVersion || site !== expectedSite
+  const { site, generation, entries } = value as { site?: unknown; generation?: unknown; entries?: unknown };
+  if (site !== expectedSite || typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0
     || !Array.isArray(entries) || entries.length > sharedLookupLimit) return;
-  const catalog: SharedExperience[] = [];
+  const catalog: GovernedSharedExperience[] = [];
   for (const item of entries) {
     if (!item || typeof item !== 'object') return;
-    const { id, expiresAt, ...payload } = item as Partial<SharedExperience>;
+    const { id, versionId, expiresAt, ...payload } = item as Partial<GovernedSharedExperience>;
     const entry = parseSharedExperience(payload);
     if (entry?.site !== site || !isExperienceKey(id)
+      || typeof versionId !== 'string' || !uuidV4Pattern.test(versionId)
       || typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) return;
-    catalog.push({ ...entry, id, expiresAt });
+    catalog.push({ ...entry, id, versionId, expiresAt });
   }
   return catalog;
 }

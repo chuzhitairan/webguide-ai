@@ -146,7 +146,7 @@ flowchart LR
 2. **串行化站点锁与不可变发布**：[governance/catalog.ts](../apps/api/src/governance/catalog.ts) 对 `experience_sites` 加 `FOR UPDATE` 行锁，把同一站点的候选提交、审核、发布、停用和回滚串行化；发布／回滚必须核对 `expectedGeneration` 乐观锁防止多人覆盖，并在同一事务内写入不可变快照 `catalog_releases`、递增世代号、写审计表并投递 `experience_outbox` 事件。
 3. **单调世代热读缓存与防击穿**：[governance/directory-cache.ts](../apps/api/src/governance/directory-cache.ts) 用 Redis Lua 实现 `probe()` + `fill()`／`advance()` 双模式原子脚本，并以进程内 `inFlight` Map 做 Single-Flight 合并。一旦发生新发布或 Redis 重启，`epoch` 或站点 `generation` 单调前进，迟到的旧回源查询会被 Lua 拒绝写回，且全库受全局内存滞回水位与单模块预算约束。
 4. **独立进程 Outbox 消费与自愈**：[governance/worker.ts](../apps/api/src/governance/worker.ts) 作为独立 Docker 容器运行 [governance/outbox.ts](../apps/api/src/governance/outbox.ts)，以 `SKIP LOCKED` 认领待办事件入 Redis Stream，消费时在行锁下幂等累加每日命中／失配统计或失效目录缓存，完成后通过 Lua 原子执行 `XACK + XDEL` 回收流内存；每处理一批主动让出 100 ms CPU 时间片，每 60 秒旁路小批清理过期会话与 30 天前 Trace，并在 Redis 重启丢组后自动复位 `ready = false` 重建消费者组。
-5. **平滑兼容旧版与公共工具收敛**：早期 SQLite 经验与试用记录存储收纳在 [apps/api/src/legacy/](../apps/api/src/legacy/)，原运维入口 [apps/api/src/experience-admin.ts](../apps/api/src/experience-admin.ts) 保留为单行兼容转发脚本；路由层共用的请求收敛、恒定时间令牌比对与错误响应收口在 [apps/api/src/http-utils.ts](../apps/api/src/http-utils.ts)。
+5. **精简历史存储与公共工具收敛**：扩展与服务端已统一采用 `/api/v2/experience/*` 治理协议（含分发凭据与版本化核验）；[apps/api/src/legacy/](../apps/api/src/legacy/) 仅保留匿名到达线索 SQLite 存储/路由及历史备份导入辅助，路由层共用的请求收敛、恒定时间令牌比对与错误响应收口在 [apps/api/src/http-utils.ts](../apps/api/src/http-utils.ts)。
 
 ---
 

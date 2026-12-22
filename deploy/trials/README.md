@@ -95,7 +95,7 @@ docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f co
 docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f compose.hosted.yaml -f compose.console.yaml logs --tail=50 experience-worker
 ```
 
-- 切换到 MySQL 后，旧版扩展仍可按原格式读写 `/api/v1/experience/lookups`（读走已发布治理目录，写进入候选池等待审核）；到达线索与早期试用记录继续由 `records` 卷的 `trials.sqlite` 兼容提供。
+- 切换到 MySQL 后，扩展直接通过 `/api/v2/experience/*` 读取已发布治理目录、向候选池提交新经验，并携带短期分发凭据上报版本化核验结果；匿名到达线索继续由 `records` 卷的 `trials.sqlite` 提供。
 - **Redis 故障与积压自愈**：Redis 宕机期间，目录读自动回源 MySQL，新写入暂缓接收，已受理事件保留在 MySQL `experience_outbox`。排查积压时检查 `ready_at`、`attempts` 与 `failed_at`；故障解除后，清除需重试行的 `failed_at`，将 `attempts` 置 `0`、`lease_until` 置 `NULL`、`ready_at` 设为当前时间即可由 `experience-worker` 自动恢复消费（缓存与 Stream 均可从 MySQL 重建）。
 - **本机自动化集成验证**：准备独立的 MySQL `webguide_test` 库与 Redis 15 号库（测试会清空 15 号库），按需运行：
   - `WG_TEST_MYSQL_URL=... npm test -- apps/api/tests/mysql-governance.test.ts`
@@ -119,7 +119,7 @@ docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 ```
 
-5. **上线后抽查**：确认 `/`、`/console/`、`/console/trace`、`/console/eval`、`/healthz` 返回 `200`，响应头含控制台 CSP，缺失的 `/console/assets/missing.js` 返回 `404`，旧版 v1 与新版 v2 目录接口均正常可读。
+5. **上线后抽查**：确认 `/`、`/console/`、`/console/trace`、`/console/eval`、`/healthz` 返回 `200`，响应头含控制台 CSP，缺失的 `/console/assets/missing.js` 返回 `404`，`/api/v2/experience/catalog` 与到达线索接口均正常可读。
 
 ### 升级服务与回滚
 
@@ -160,7 +160,7 @@ docker compose exec -T webguide-trials node apps/api/dist/governance/admin.js pu
 docker compose exec -T webguide-trials node apps/api/dist/console/roles.js 197551309 maintainer ops "开通经验审核权限"
 ```
 
-> 扩展设置中的「导航诊断」使用独立 GitHub 会话开启，开启后的下一次引导才会上传阶段数据；控制台只展示当前登录账号的记录，关闭上传立即在本机生效，服务端记录保留 30 天。旧版单容器 SQLite 环境的 `experience-admin.js` 命令见文末附录。
+> 扩展设置中的「导航诊断」使用独立 GitHub 会话开启，开启后的下一次引导才会上传阶段数据；控制台只展示当前登录账号的记录，关闭上传立即在本机生效，服务端记录保留 30 天。
 
 ### 保存和发布评测
 
@@ -184,33 +184,18 @@ node scripts/publish-eval-demo.mjs tmp/eval/report.json tmp/eval/public.json
 [安装扩展](../../README.md#安装与使用)后，首次打开会询问是否开启「共享导航经验」，之后可随时在「经验共享」中修改，旧版升级会沿用原选择。
 
 - **经验内容与现场复核**：扩展可收发站点入口、查找词、主标题字号、同页状态路线与同站跨页路线。按站点拉取候选后，扩展都会在当前真实网页重新核对，共享数据仅含站点主机名、控件短标签、查找词、状态与页面匹配摘要。[共享状态路线](../../docs/design/WebGuideAI-经验模块设计.md#107-自动共享同页操作路线) · [共享跨页路线](../../docs/design/WebGuideAI-经验模块设计.md#109-自动共享跨页路线)
-- **采用结果回报**：已采用路线核对成功或明确失配时，扩展只提交站点、路线编号与结果（同一轮引导同一路线只计一次），服务端参考最近 30 天命中/失配排序；暂停或停止未出结果时不上报。[实际采用结果](../../docs/design/WebGuideAI-经验模块设计.md#108-用实际采用结果给共享路线排序)
+- **采用结果回报**：采用共享经验时，扩展异步向 `/api/v2/experience/distributions` 领取绑在匿名安装编号与条目版本上的短期凭据；核对成功或明确失配后，携带凭据向 `/api/v2/experience/outcomes` 上报版本化结果（单次凭据防重放，暂停或停止未出结果时不上报）。[实际采用结果](../../docs/design/WebGuideAI-经验模块设计.md#108-用实际采用结果给共享路线排序)
 - **到达线索独立贡献**：已核验的同站跳转会提交起点与目标的联合摘要、目的页摘要和区域类别，下次在相同起点做同类任务时优先搜索默认区域；不再自动上传完整任务经过，也不需要手工填写试用记录。
 
-## 附录：兼容旧版 SQLite 与早期试用记录
+## 附录：历史 SQLite 数据排查
 
-> 以下内容仅适用于尚未切换到 MySQL 治理的旧单容器部署（只跑 `compose.yaml`），或排查历史 `trials.sqlite` 兼容数据。生产环境已切换到 MySQL 治理目录后，日常经验维护请使用上文 `governance/admin.js` 或 `/console/` 控制台。
+> 线上共享经验目录已全部迁至 MySQL（`/api/v2/experience/*`），日常审核、发布与回滚请使用上文 `governance/admin.js` 或 `/console/` 控制台；以下仅用于查阅历史 `trials.sqlite` 归档数据。
 
-### 旧版单容器 SQLite 维护命令（`experience-admin.js`）
+- 早期单容器更新前快照保留于 `/opt/webguide-trials/.rollouts/state-routes-20261211/backup/`，旧镜像标记为 `webguide-trials:before-state-routes-20261211`。
 
-`apps/api/dist/experience-admin.js` 为兼容转发入口（实际代码位于 `apps/api/src/legacy/experience-admin.ts`），直接读取容器内 `WG_EXPERIENCE_DATABASE`（`experience.sqlite`）与 `WG_TRIAL_DATABASE`（`trials.sqlite`）：
+### 查阅历史 SQLite 归档记录（`node:sqlite`）
 
-```bash
-docker compose exec -T webguide-trials node apps/api/dist/experience-admin.js list www.openstreetmap.org
-```
-
-| 子命令 | 用途 |
-| --- | --- |
-| `list <站点>` | 查看该站点 SQLite 条目、状态与近 30 天命中/失配（按失配数降序，同查找摘要多目的页显示「冲突」） |
-| `show <编号>` | 按完整编号查看控件标签、操作步骤或到达线索 |
-| `pause <编号> "<原因>"` | 停止分发该条目，保留内容和原因，重复贡献不会解除停用 |
-| `resume <编号>` | 复验后恢复分发并重算有效期（文字线索仍需通过冲突检查） |
-
-- 早期单容器更新采用 `docker compose up -d --build --wait` 并保留 `webguide-trials_records` 卷；`2026-12-11` 历史更新前快照保留于 `/opt/webguide-trials/.rollouts/state-routes-20261211/backup/`，旧镜像标记为 `webguide-trials:before-state-routes-20261211`。
-
-### 查阅早期试用记录（`node:sqlite`）
-
-排查旧版 `/api/v1/trial-records` 历史数据时，可在 `deploy/trials/` 目录执行以下只读查询，查看最近 20 条记录（`progress` 为自动进度，`feedback` 为手工反馈）：
+排查历史 `trials.sqlite` 归档数据时，可在 `deploy/trials/` 目录执行只读查询（若旧表仍存在）：
 
 ```bash
 docker compose exec -T webguide-trials node --input-type=module - <<'JS'

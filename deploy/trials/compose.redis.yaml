@@ -1,9 +1,18 @@
+# 第 3 层叠加文件（Redis 缓存/限流/队列 + 独立后台消费者 Worker）。
+# 必须叠加在 compose.yaml 和 compose.mysql.yaml 之后使用。
 services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
+    # 给 Redis 进程留足系统与连接缓冲空间（容器 192M，数据区上限 96M）。
     cpus: 0.20
     mem_limit: 192m
+    # 关键参数设计说明：
+    # - `--save '' --appendonly no`：故意关闭 RDB 和 AOF 持久化（MySQL 保存全部真相与 Outbox，
+    #   Redis 重启后可全量恢复；关持久化既省磁盘 I/O，又彻底杜绝 RDB fork() 写时复制导致内存翻倍 OOM）；
+    # - `--maxmemory 96mb --maxmemory-policy noeviction`：数据区封顶 96M 且禁止自动乱踢键（保护限流和队列），
+    #   由业务 Lua 脚本自行做容量与内存水位背压控制；
+    # - `--requirepass`：强制密码认证。
     command: ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory', '96mb', '--maxmemory-policy', 'noeviction',
       '--requirepass', '${WG_GOVERNANCE_REDIS_PASSWORD:?Set WG_GOVERNANCE_REDIS_PASSWORD}']
     environment:
@@ -15,12 +24,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
   webguide-trials:
+    # 给构建产物固定镜像名，方便下方 experience-worker 直接复用同一镜像而无需编译两次。
     image: webguide-api:local
     environment:
       WG_GOVERNANCE_REDIS_URL: ${WG_GOVERNANCE_REDIS_URL:?Set WG_GOVERNANCE_REDIS_URL}
+      # 告知 Fastify 前方有一层可信反向代理（Caddy），按第一跳 X-Forwarded-For 识别真实来源 IP 限流。
       WG_GOVERNANCE_TRUST_PROXY: '1'
+
   experience-worker:
+    # 独立后台消费者进程：与 API 复用同一镜像，仅将启动命令改为 governance/worker.js。
+    # 负责搬运 MySQL Outbox 事件到 Redis Streams、聚合每日统计和定时清理过期明细，与在线 API 物理隔离资源。
     image: webguide-api:local
     command: ['node', 'apps/api/dist/governance/worker.js']
     restart: unless-stopped
@@ -34,5 +49,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # Worker 无需接外部请求，只挂在纯内网 governance 访问 MySQL 与 Redis。
     networks:
       - governance

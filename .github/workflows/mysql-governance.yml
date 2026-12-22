@@ -1,22 +1,28 @@
+# 后端数据库与缓存专项集成测试流水线（拉起真实 MySQL 8.4 + Redis 7.4 容器执行集成回归）。
+# 普通 PR 单测默认跳过真库测试以保速度，此处专门在改动后端/契约/部署相关文件时触发全套真实环境验证。
 name: Experience governance integration
 
 on:
   pull_request:
+    # 路径过滤：只改文档或纯前端扩展时不浪费 CI 资源启动 MySQL/Redis。
     paths:
       - '.github/workflows/mysql-governance.yml'
       - 'apps/api/**'
       - 'packages/shared/**'
       - 'package-lock.json'
       - 'deploy/trials/**'
+  # 同时支持在 GitHub Actions 页面手动点按钮触发。
   workflow_dispatch:
 
 jobs:
   integration:
     runs-on: ubuntu-latest
+    # services 会与当前测试任务并行拉起两个临时伴随容器，并将它们的 3306 / 6379 映射到本机随机端口。
     services:
       mysql:
         image: mysql:8.4
         env:
+          # 仅用于 CI 临时销毁容器的测试密码，与生产环境无关。
           MYSQL_ROOT_PASSWORD: integration-test-root
           MYSQL_DATABASE: webguide_test
           MYSQL_USER: webguide_test
@@ -40,17 +46,22 @@ jobs:
           cache: npm
       - run: npm install --global npm@11.19.1
       - run: npm ci
+      # 依次运行 4 组真库集成测试（注入上面 services 暴露出的动态本机端口号；Redis 选 15 号库避免污染默认 0 号库）：
+      # 1. MySQL 经验候选、审核、发布世代乐观锁与回滚测试
       - run: npm test -- apps/api/tests/mysql-governance.test.ts
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
+      # 2. Redis 目录缓存、Lua 限流、Outbox 恢复与内存水位背压测试
       - run: npm test -- apps/api/tests/redis-governance.test.ts
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
           WG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/15
+      # 3. 邀请制托管 AI 网关（OAuth 双层 PKCE、SSE 断连取消、备用模型切换与并发预算预留）测试
       - run: npm test -- apps/api/tests/hosted-gateway.test.ts
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test
           WG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/15
+      # 4. 控制台 RBAC 治理、CSRF 防护、端云 Trace 与 Eval 入库集成测试
       - run: npm test -- apps/api/tests/console.test.ts
         env:
           WG_TEST_MYSQL_URL: mysql://webguide_test:local_mysql_test_only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/webguide_test

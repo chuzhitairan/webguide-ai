@@ -1,5 +1,4 @@
 import { expect, mockModel, test } from './fixtures.js';
-import { trialRecordUrl } from '../../apps/api/src/legacy/trial-record.js';
 
 test.use({ showSharingPrompt: true });
 
@@ -37,7 +36,7 @@ test('沿用旧版共享选择，正常引导时不再发送试用记录', async
   await expect(panel.getByText('已开启。引导时会使用并贡献共享经验。')).toBeVisible();
   const context = panel.context();
   const legacyRequests: string[] = [];
-  await context.route(trialRecordUrl, route => {
+  await context.route('**/api/v1/trial-records', route => {
     legacyRequests.push(route.request().method());
     return route.abort();
   });

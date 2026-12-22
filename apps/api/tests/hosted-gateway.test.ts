@@ -112,7 +112,7 @@ describe.skipIf(!mysqlUrl || !redisUrl)('邀请制托管网关', () => {
     await vi.waitFor(() => expect(redis.command(['PING'])).resolves.toBe('PONG'));
     await redis.command(['FLUSHDB']);
     const hosted = createHostedService(config, database, redis, undefined, mockUpstream);
-    app = createApp(undefined, undefined, undefined, undefined, { hosted, catalog: createGovernedCatalog(database),
+    app = createApp(undefined, undefined, undefined, { hosted, catalog: createGovernedCatalog(database),
       outcomes: createGovernanceOutcomes(database), close: () => database.end() });
     const proxy = process.env.WG_TEST_CADDY_URL;
     if (proxy) {

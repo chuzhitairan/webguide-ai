@@ -28,9 +28,9 @@ flowchart LR
 | `@webguide/shared/decision` | 决策语义落地校验器 `checkDecision` / `validateDecision`（核验引用编号、终点证明并在不满足前提时做安全降级） | `extension`、`api` |
 | `@webguide/shared/experience-catalog` | 静态人工核验经验类型（`ExperienceEntry`/`ExperienceHint`/`VerifiedDestination`）与按站点筛选辅助 `experienceForSite`/`destinationsForSite` | `extension`、`api`、`model-client`、`e2e` |
 | `@webguide/shared/experience-catalog.json` | 仓库内置的静态站点经验目录 JSON 数据 | `extension`、`api` |
-| `@webguide/shared/shared-lookup` | 5 类共享经验结构（查找词、入口、标题字号、同页状态路线、跨页路线）、站点格式校验 `isExperienceSite` 与 `parseSharedExperience` | `extension`、`api`、`console`、`e2e` |
+| `@webguide/shared/shared-lookup` | 5 类共享经验结构（查找词、入口、标题字号、同页状态路线、跨页路线）、v2 治理端点常量、站点格式校验 `isExperienceSite` 及 `parseSharedExperience`/`parseGovernedExperienceCatalog` | `extension`、`api`、`console`、`e2e` |
 | `@webguide/shared/arrival-hint` | 同站跳转到达区域线索（`ArrivalEvidence`/`ArrivalHint`）及 64 位十六进制经验键校验 `isExperienceKey` | `extension`、`api`、`e2e` |
-| `@webguide/shared/experience-evidence` | 扩展上报核验命中/失配与到达证明的精简协议 `ExperienceEvidence` 及 `parseExperienceEvidence` | `extension`、`api`、`e2e` |
+| `@webguide/shared/experience-evidence` | 扩展上报匿名到达证明的精简协议 `ExperienceEvidence` 及 `parseExperienceEvidence` | `extension`、`api`、`e2e` |
 | `@webguide/shared/hosted` | 托管服务域名与接口常量（`hostedOrigin`/`hostedAuthPath`/`hostedGuidePath`）、SSE 帧类型 `HostedEvent` 及密钥/UUID 校验 `isHostedSecret`/`isHostedRequestId` | `extension`、`api`、`e2e` |
 | `@webguide/shared/navigation-trace` | 端云诊断 `TraceSpan`/`TraceBatch`/`TraceDetail`/`PublicTrace` 结构与校验器 `isTraceBatch`/`isPublicTrace` | `extension`、`api`、`console`、`scripts`、`e2e` |
 | `@webguide/shared/console` | 控制台路由与角色（`user`/`maintainer`/`admin`）、会话、目录状态及公开目录快照校验 `isPublicDirectory`/`exactObject` | `api`、`console`、`e2e` |

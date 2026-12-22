@@ -1,5 +1,8 @@
+// 专门用于类型检查后端源码、测试脚本与配置文件的 tsconfig（运行 `npm run typecheck` 时使用）。
+// 扩展（apps/extension）和控制台（apps/console）因使用浏览器打包器，各自有独立的 tsconfig.json。
 {
   "extends": "./tsconfig.base.json",
+  // noEmit: 只做静态类型体检，不真正输出 .js 编译产物。
   "compilerOptions": { "noEmit": true },
   "include": [
     "vitest.config.ts",

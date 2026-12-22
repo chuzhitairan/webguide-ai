@@ -53,8 +53,7 @@ WebGuide AI 采用 **TypeScript 全栈 Monorepo（npm workspaces）**，让浏�
 │  │     ├─ console/             Web 控制台会话、无状态 CSRF、RBAC 与只读聚合模型
 │  │     ├─ eval/                Harness Eval 评测报告校验与幂等入库
 │  │     ├─ trace/               端云拼接 Agent Trace 存储与跨账号归属校验
-│  │     ├─ legacy/              旧版 SQLite 经验存储、试用记录与 `/api/v1/experience/*` 兼容路由
-│  │     └─ experience-admin.ts  指向 `legacy/experience-admin.ts` 的 1 行兼容 CLI 入口
+│  │     └─ legacy/              匿名到达线索 SQLite 路由/存储与历史 SQLite 导入辅助
 │  └─ console/                   React + Vite 管理控制台与公开演示静态 JSON 快照（public/demo/）
 ├─ website/                      产品官网静态页（部署在站点根路径 `/`）
 ├─ tests/e2e/                    独立 Chromium 浏览器回归与 `@harness-eval` 评测套件
@@ -111,7 +110,7 @@ npm test -- apps/api/tests/mysql-governance.test.ts apps/api/tests/redis-governa
 WXT 默认关闭自动启动浏览器（见 [WXT 浏览器启动配置](https://wxt.dev/guide/essentials/config/browser-startup)），防止误入个人 Edge 配置；自动化浏览器回归统一使用 Playwright 配套 Chromium 与临时持久化上下文（见 [Playwright 扩展测试文档](https://playwright.dev/docs/chrome-extensions)）。
 
 **持续集成（CI）两条工作流**：
-- [Engineering checks](../../.github/workflows/check.yml)：每次推送 `main` 或发起 PR 时自动运行 3 个作业——① `check` 跑全量 `npm run check`；② `api-image` 构建 `deploy/trials/Dockerfile` 镜像并在无网容器中冒烟验证 `/health` 与内置经验目录解析；③ `browser` 在锁定镜像 `mcr.microsoft.com/playwright:v1.62.1` 中跑完 `npm run test:e2e` 与 1 轮固定 `harness-eval` 并上传 `harness-eval` 报告产物。
+- [Engineering checks](../../.github/workflows/check.yml)：每次推送 `main`、发起 PR 或手动触发时先运行轻量 `changes` 路径分流，再按需并行触发 3 个作业——① `check` 跑全量 `npm run check`（纯文档改动时秒级跳过耗时步骤并返回绿灯）；② `api-image` 仅在后端/共享包/Dockerfile/依赖变动时构建镜像并无网冒烟验证；③ `browser` 仅在三端源码/测试/配置变动时在锁定镜像 `mcr.microsoft.com/playwright:v1.62.1` 中跑完 `npm run test:e2e` 与 1 轮固定 `harness-eval` 并归档报告。
 - [Experience governance integration](../../.github/workflows/mysql-governance.yml)：当 PR 修改 `apps/api/**`、`packages/shared/**`、`deploy/trials/**` 或锁文件时自动触发（也支持手动 `workflow_dispatch`），拉起真实的 `mysql:8.4` 与 `redis:7.4-alpine` 服务容器，逐一运行治理、Redis 缓存/限流/Outbox、托管网关和控制台四套集成测试。
 
 ### 生成预览安装包
