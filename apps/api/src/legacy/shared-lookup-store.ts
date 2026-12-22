@@ -7,8 +7,9 @@ import type { SharedExperienceInput, SharedExperience } from '@webguide/shared/s
 import { sharedExperienceId } from '../experience-identity.js';
 
 /**
- * 旧版 v1 SQLite 共享经验目录存储（单机开发/未启用 Phase 2 MySQL 治理时的目录后端）。
- * 按站点保留最多 30 条活跃经验，并支持通过 CLI 停用/恢复条目。
+ * 旧版 SQLite 共享经验目录读写辅助库。
+ * 线上 HTTP 服务已全面升级为 Phase 2 MySQL 治理目录（`/api/v2/experience/*`），
+ * 本文件仅保留给历史 SQLite 备份导入（`governance/import-sqlite.ts`）、迁移单测与基线压测脚本使用。
  */
 
 type CatalogRow = { id: unknown; payload: unknown; updated_at: unknown; paused_reason?: unknown };

@@ -10,23 +10,7 @@ https://webguide.chuzhitairan.com {
 		}
 	}
 
-	# ==================== 1. 旧版 v1 兼容接口（供早期已发扩展包继续可用） ====================
-	@trialRecord {
-		path /api/v1/trial-records
-		method POST
-	}
-	handle @trialRecord {
-		reverse_proxy webguide-trials:43130
-	}
-
-	@sharedLookup {
-		path /api/v1/experience/lookups
-		method GET POST
-	}
-	handle @sharedLookup {
-		reverse_proxy webguide-trials:43130
-	}
-
+	# ==================== 1. 到达线索（Arrival Hint）SQLite 接口 ====================
 	@arrivalHint {
 		path /api/v1/experience/arrival-hint
 		method GET

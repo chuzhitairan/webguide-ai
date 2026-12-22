@@ -1,25 +1,54 @@
 import { browser } from 'wxt/browser';
-import { isExperienceSite, isSharedInteraction, isSharedNavigation, parseSharedExperience, parseSharedExperienceCatalog, sharedInteractionCapability, sharedLookupLimit, sharedLookupUrl,
-  sharedLookupVersion } from '@webguide/shared/shared-lookup';
-import type { SharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
+import { isExperienceKey } from '@webguide/shared/arrival-hint';
+import {
+  governedCandidatesUrl, governedCatalogUrl, governedDistributionsUrl, governedOutcomesUrl,
+  isExperienceSite, parseGovernedExperienceCatalog, parseSharedExperience, sharedLookupLimit,
+} from '@webguide/shared/shared-lookup';
+import type { GovernedSharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { sharedExperienceEnabled } from './sharing-preferences.js';
 
-const cacheKey = 'guide-shared-experience-cache-with-routes';
+/**
+ * 扩展端 v2 共享经验治理客户端：
+ * 1. 读目录：请求 `GET /api/v2/experience/catalog`（走后端 Redis 缓存），本地缓存 24 小时并按站点合并并发读；
+ * 2. 交候选：将本地核验过的新经验写入离线发件箱并提交 `POST /api/v2/experience/candidates`（进入候选池待审核）；
+ * 3. 领凭据与报核验：采用共享经验时异步向 `POST /api/v2/experience/distributions` 领取有时效的分发凭据，
+ *    完成或失配后再携带凭据上报 `POST /api/v2/experience/outcomes`，防止匿名伪造统计。
+ */
+
+const cacheKey = 'guide-shared-experience-cache-v2';
 const outboxKey = 'guide-shared-lookups-outbox';
+const installIdKey = 'guide-install-id';
 const cacheLifetimeMs = 86_400_000;
 const requestTimeMs = 2_000;
 const firstReadWaitMs = 650;
-type Cache = { checkedAt: number; entries: SharedExperience[] };
-const refreshing = new Map<string, Promise<SharedExperience[] | undefined>>();
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type Cache = { checkedAt: number; entries: GovernedSharedExperience[] };
+export type DistributionCredential = { credential: string; expiresAt: number };
+
+const refreshing = new Map<string, Promise<GovernedSharedExperience[] | undefined>>();
 let cacheWrites = Promise.resolve();
 let updates = Promise.resolve();
 let sending = Promise.resolve();
+let installIdPromise: Promise<string> | undefined;
+
+function getInstallId(): Promise<string> {
+  if (installIdPromise) return installIdPromise;
+  installIdPromise = (async () => {
+    const stored = (await browser.storage.local.get(installIdKey))[installIdKey];
+    if (typeof stored === 'string' && uuidV4.test(stored)) return stored;
+    const created = crypto.randomUUID();
+    await browser.storage.local.set({ [installIdKey]: created }).catch(() => {});
+    return created;
+  })().catch(() => crypto.randomUUID());
+  return installIdPromise;
+}
 
 async function readCache(): Promise<Record<string, Cache>> {
   return (await browser.storage.local.get(cacheKey))[cacheKey] as Record<string, Cache> | undefined ?? {};
 }
 
-function saveCache(site: string, entries: SharedExperience[]) {
+function saveCache(site: string, entries: GovernedSharedExperience[]) {
   const write = cacheWrites.then(async () => {
     const sites = await readCache();
     sites[site] = { checkedAt: Date.now(), entries };
@@ -30,17 +59,16 @@ function saveCache(site: string, entries: SharedExperience[]) {
   return write;
 }
 
-function refresh(site: string): Promise<SharedExperience[] | undefined> {
+function refresh(site: string): Promise<GovernedSharedExperience[] | undefined> {
   const pending = refreshing.get(site);
   if (pending) return pending;
   const request = (async () => {
-    const query = new URLSearchParams({ site, version: String(sharedLookupVersion), include: sharedInteractionCapability,
-      navigation: '1', redirects: '1', completion: '1' });
-    const reply = await fetch(sharedLookupUrl + '?' + query, {
+    const query = new URLSearchParams({ site });
+    const reply = await fetch(governedCatalogUrl + '?' + query, {
       credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(requestTimeMs),
     });
     if (!reply.ok) return;
-    const entries = parseSharedExperienceCatalog(await reply.json(), site);
+    const entries = parseGovernedExperienceCatalog(await reply.json(), site);
     if (entries) await saveCache(site, entries);
     return entries;
   })().catch(() => undefined).finally(() => { refreshing.delete(site); });
@@ -59,7 +87,7 @@ export function prepareSharedLookups(site: string) {
 export async function sharedExperienceFor(site: string, prefetched?: ReturnType<typeof prepareSharedLookups>) {
   if (!isExperienceSite(site) || !await sharedExperienceEnabled()) return [];
   const stored = (await readCache())[site];
-  const valid = (entries: SharedExperience[]) => entries.filter(entry => entry.expiresAt > Date.now());
+  const valid = (entries: GovernedSharedExperience[]) => entries.filter(entry => entry.expiresAt > Date.now());
   const cached = stored && Date.now() - stored.checkedAt < cacheLifetimeMs ? valid(stored.entries) : [];
   if (cached.length) return cached;
   // 首次没有站点缓存时只短等一次，慢网由后台填充缓存。
@@ -79,17 +107,15 @@ function updateOutbox(change: (entries: SharedExperienceInput[]) => SharedExperi
 }
 
 function flush() {
-  // 发送失败时保留队列，下次引导自动重试。
+  // 发送失败时保留队列，下次引导自动重试；仅 2xx（含 202 Accepted）或永久格式错误 400 出队。
   sending = sending.then(async () => {
     await updates;
     for (const entry of await readOutbox()) {
       if (!await sharedExperienceEnabled()) return;
-      const response = await fetch(sharedLookupUrl, {
+      const response = await fetch(governedCandidatesUrl, {
         method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entry), signal: AbortSignal.timeout(requestTimeMs),
       });
-      // 服务尚未升级时会从旧接口返回 400。保留已在本机校验的新路线，其他类型仍可提交。
-      if (response.status === 400 && (isSharedInteraction(entry) || isSharedNavigation(entry))) continue;
       if (!response.ok && response.status !== 400) return;
       const sent = JSON.stringify(entry);
       await updateOutbox(entries => entries.filter(item => JSON.stringify(item) !== sent));
@@ -104,4 +130,34 @@ export async function contributeSharedExperience(candidate: SharedExperienceInpu
   const contents = JSON.stringify(entry);
   await updateOutbox(entries => [...entries.filter(item => JSON.stringify(item) !== contents), entry].slice(-sharedLookupLimit));
   await flush();
+}
+
+/** 异步向服务端领取短期分发凭据，绑定当前匿名安装 ID 与具体条目版本；不阻塞网页高亮。 */
+export async function issueDistributionCredential(site: string, id: string, versionId: string): Promise<DistributionCredential | undefined> {
+  try {
+    if (!isExperienceSite(site) || !await sharedExperienceEnabled()) return;
+    const installId = await getInstallId();
+    const response = await fetch(governedDistributionsUrl, {
+      method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site, id, versionId, installId }), signal: AbortSignal.timeout(requestTimeMs),
+    });
+    if (!response.ok) return;
+    const body = await response.json() as { credential?: unknown; expiresAt?: unknown };
+    if (isExperienceKey(body.credential) && typeof body.expiresAt === 'number' && Number.isSafeInteger(body.expiresAt)) {
+      return { credential: body.credential, expiresAt: body.expiresAt };
+    }
+  } catch { /* 凭据签发失败不阻塞引导。 */ }
+}
+
+/** 携带先前领取的分发凭据上报版本化核验结果（matched / mismatch）。 */
+export async function reportGovernedOutcome(site: string, id: string, versionId: string, credential: string,
+  outcome: 'matched' | 'mismatch'): Promise<void> {
+  try {
+    if (!isExperienceSite(site) || !await sharedExperienceEnabled()) return;
+    const installId = await getInstallId();
+    await fetch(governedOutcomesUrl, {
+      method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site, id, versionId, installId, credential, outcome }), signal: AbortSignal.timeout(requestTimeMs),
+    });
+  } catch { /* 核验上报失败不影响当前引导结果。 */ }
 }

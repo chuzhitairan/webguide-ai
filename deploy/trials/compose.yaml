@@ -15,9 +15,8 @@ services:
     environment:
       # 监听容器内所有网卡（必须 0.0.0.0 才能让同网段的 Caddy 反代访问到）。
       WG_HOST: 0.0.0.0
-      # 旧版 v1 兼容接口与文字线索使用的 SQLite 数据文件（落盘在持久化卷 /data）。
+      # 到达线索（arrival-hint）使用的 SQLite 数据文件（落盘在持久化卷 /data）。
       WG_TRIAL_DATABASE: /data/trials.sqlite
-      WG_EXPERIENCE_DATABASE: /data/experience.sqlite
     volumes:
       # 挂载命名数据卷 records，保证容器重建更新时数据不丢失。
       - records:/data

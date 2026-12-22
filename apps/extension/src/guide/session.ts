@@ -71,6 +71,7 @@ export interface SessionOptions {
     recall(address: string): Promise<RecalledArrivalHint | undefined>;
     markUsed(id: string): void;
   };
+  markExperienceUsed?(id: string): void;
   reportExperienceOutcome?(id: string, outcome: SharedExperienceOutcome): void;
   entranceExperience?: {
     recallLocal?(site: string): Promise<ScopedEntrance[]>;
@@ -382,6 +383,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
       // 都从 `reads.slice(recalledCount)` 开始，避免把历史经验预读误当成模型本轮的新发现。
       let recalledCount = recall.reads.length;
       let sharedLookup = recall.sharedLookup;
+      if (sharedLookup) options.markExperienceUsed?.(sharedLookup.id);
       const recalledLookups = recall.lookups;
       const offeredSharedRoutes = recall.routes;
       let localHints = recall.hints;
@@ -470,6 +472,7 @@ export function createGuideSession(goal: string, options: SessionOptions) {
           addReads(recalled.reads);
           recalledCount = recalled.reads.length;
           sharedLookup = recalled.sharedLookup;
+          if (sharedLookup) options.markExperienceUsed?.(sharedLookup.id);
         }
         // 高亮复核需要刚找到的候选。重新执行这些查询，让模型能引用仍然有效的编号。
         feedback = hint;

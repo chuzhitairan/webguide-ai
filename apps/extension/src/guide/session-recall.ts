@@ -71,6 +71,7 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
       const link = await page.recallNavigation(hops[0]).catch(() => false as const);
       if (!link || typeof link !== 'object' || !current()) return;
       route = { from: document.id, hops, steps, sharedId: shared?.id, completion: shared?.completion };
+      if (shared) options.markExperienceUsed?.(shared.id);
       tryingInteraction = false;
       return highlight(link);
     }
@@ -296,7 +297,10 @@ export function createSessionRecall(goal: string, options: SessionOptions, reque
     choose(routeId: number, candidates: ReadonlyMap<number, string>) {
       tryingInteraction = true;
       const sharedId = candidates.get(routeId);
-      if (sharedId) sharedInteraction = { id: sharedId, completed: false };
+      if (sharedId) {
+        sharedInteraction = { id: sharedId, completed: false };
+        options.markExperienceUsed?.(sharedId);
+      }
     },
     reportCompletion(replayCompleted: boolean) {
       if (sharedInteraction && (sharedInteraction.completed || replayCompleted)) {

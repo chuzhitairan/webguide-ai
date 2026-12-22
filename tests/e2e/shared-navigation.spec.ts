@@ -1,11 +1,9 @@
 import type { Page } from '@playwright/test';
 import { createApp } from '../../apps/api/src/app.js';
-import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
-import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '@webguide/shared/shared-lookup';
+import { governedCatalogPath } from '@webguide/shared/shared-lookup';
 import type { SharedNavigation } from '@webguide/shared/shared-lookup';
-import { openSharedLookupStore } from '../../apps/api/src/legacy/shared-lookup-store.js';
-import { openExperienceEvidenceStore } from '../../apps/api/src/legacy/experience-evidence-store.js';
 import { expect, mockModel, test } from './fixtures.js';
+import { connectV2Directory, createInMemoryGovernance } from './v2-directory-helper.js';
 
 const host = 'workspace.example.test';
 const origin = 'https://' + host;
@@ -19,18 +17,16 @@ const changed = '设置页面的去向已经变化。';
 test.describe.configure({ mode: 'serial' });
 test.use({ showSharingPrompt: true });
 let directory: ReturnType<typeof createApp>;
-let trials: ReturnType<typeof openExperienceEvidenceStore>;
+let dirGov: ReturnType<typeof createInMemoryGovernance>;
 
 test.beforeAll(() => {
-  trials = openExperienceEvidenceStore(':memory:');
-  directory = createApp(undefined, undefined, trials, openSharedLookupStore(':memory:'));
+  dirGov = createInMemoryGovernance();
+  directory = createApp(undefined, undefined, undefined, dirGov.service);
 });
 test.afterAll(async () => { await directory?.close(); });
 
 async function catalog() {
-  const response = await directory.inject({ url: sharedLookupPath, query: {
-    site: host, version: String(sharedLookupVersion), include: sharedInteractionCapability, navigation: '1', completion: '1',
-  } });
+  const response = await directory.inject({ url: governedCatalogPath, query: { site: host } });
   return response.json().entries.filter((entry: SharedNavigation) => entry.kind === 'navigation') as SharedNavigation[];
 }
 
@@ -42,16 +38,7 @@ async function start(panel: Page, activate: (page: Page) => Promise<void>,
   const includesArrival = variant === 'arrival' || variant === 'arrival-offscreen';
   const arrival = '打开 Alpha settings，';
   const task = includesArrival ? arrival + goal : extraProof ? goal + '，并确认这是 Alpha settings。' : goal;
-  for (const endpoint of [sharedLookupUrl, experienceEvidenceUrl]) {
-    await context.route(endpoint + '*', async route => {
-      const request = route.request();
-      const url = new URL(request.url());
-      const payload = request.method() === 'POST' ? request.postDataJSON() : undefined;
-      const reply = await directory.inject({ method: payload ? 'POST' : 'GET', url: url.pathname + url.search,
-        ...(payload ? { payload } : {}) });
-      await route.fulfill({ status: reply.statusCode, contentType: 'application/json', body: reply.body });
-    });
-  }
+  await connectV2Directory(panel, directory);
   await panel.getByRole('button', { name: '开启经验共享' }).click();
   await context.route(origin + '/**', route => {
     const index = paths.indexOf(new URL(route.request().url()).pathname);
@@ -110,13 +97,28 @@ async function finish(page: Page, panel: Page, checkCalls: () => void = () => {}
   await expect(choice).toBeChecked();
 }
 
-test('第一份空配置走通后自动贡献两次换页及最终设置', async ({ extension: { panel, activate } }) => {
+async function pendingNavigationCandidates() {
+  const all = await dirGov.listCandidates(directory, host);
+  return all.filter(candidate => candidate.status === 'pending' && 'kind' in candidate.entry && candidate.entry.kind === 'navigation');
+}
+
+test('第一份空配置走通后自动提交两次换页及最终设置到候选池，审核发布后进入目录', async ({ extension: { panel, activate } }) => {
   const { page, closeMock, calls } = await start(panel, activate);
   try {
     for (const index of links.keys()) await followLink(page, index);
     await finish(page, panel);
     expect(calls()).toBe(4);
-    await expect.poll(catalog).toEqual([expect.objectContaining({ kind: 'navigation', completion: 'state',
+    await expect.poll(pendingNavigationCandidates).toMatchObject([{
+      status: 'pending',
+      entry: {
+        kind: 'navigation', completion: 'state',
+        navigation: links.map(label => expect.objectContaining({ control: { role: 'link', label } })),
+        steps: [expect.objectContaining({ field: 'checked', after: true })],
+      },
+    }]);
+    await dirGov.approveAndPublishAll(directory, host);
+    expect(await catalog()).toEqual([expect.objectContaining({
+      kind: 'navigation', completion: 'state', versionId: expect.any(String),
       navigation: links.map(label => expect.objectContaining({ control: { role: 'link', label } })),
       steps: [expect.objectContaining({ field: 'checked', after: true })],
     })]);
@@ -124,14 +126,14 @@ test('第一份空配置走通后自动贡献两次换页及最终设置', async
   } finally { await closeMock(); }
 });
 
-test('另一份配置逐页滚入屏外控件，现场核对完整结果后直接收尾', async ({ extension: { panel, activate } }) => {
+test('另一份配置逐页滚入屏外控件，现场核对完整结果后直接收尾并上报版本化命中', async ({ extension: { panel, activate } }) => {
   const [route] = await catalog();
   const { page, closeMock, calls } = await start(panel, activate, 'offscreen');
   try {
     for (const index of links.keys()) await followLink(page, index, () => expect(calls()).toBe(0));
     await finish(page, panel, () => expect(calls()).toBe(0), '已完成。「Compact view」已勾选。');
     expect(calls()).toBe(0);
-    await expect.poll(() => trials.experienceOutcomes(host).get(route.id)).toEqual({ matched: 1, mismatch: 0 });
+    await expect.poll(() => dirGov.outcomesFor(host).get(route.id)).toEqual({ matched: 1, mismatch: 0 });
   } finally { await closeMock(); }
 });
 
@@ -141,12 +143,14 @@ test('原证明还包含额外页面条件时仍只共享路线', async ({ exten
     for (const index of links.keys()) await followLink(page, index);
     await finish(page, panel);
     expect(calls()).toBe(4);
-    await expect.poll(async () => (await catalog()).length).toBe(2);
+    await expect.poll(async () => (await pendingNavigationCandidates()).length).toBe(1);
+    await dirGov.approveAndPublishAll(directory, host);
+    expect(await catalog()).toHaveLength(2);
     expect((await catalog()).filter(route => route.completion === undefined)).toHaveLength(1);
   } finally { await closeMock(); }
 });
 
-test('中间页的同名链接改址，回到实时观察并记录失配', async ({ extension: { panel, activate } }) => {
+test('中间页的同名链接改址，回到实时观察并记录版本化失配', async ({ extension: { panel, activate } }) => {
   const route = (await catalog()).find(entry => entry.completion === 'state')!;
   const { page, closeMock, calls } = await start(panel, activate, 'changed-link');
   try {
@@ -154,7 +158,7 @@ test('中间页的同名链接改址，回到实时观察并记录失配', async
     await expect(panel.getByRole('status')).toHaveText(changed);
     await expect(page.locator('.driver-active-element')).toHaveCount(0);
     expect(calls()).toBe(1);
-    await expect.poll(() => trials.experienceOutcomes(host).get(route.id)).toEqual({ matched: 1, mismatch: 1 });
+    await expect.poll(() => dirGov.outcomesFor(host).get(route.id)).toEqual({ matched: 1, mismatch: 1 });
   } finally { await closeMock(); }
 });
 
@@ -170,7 +174,7 @@ test('开关点击后立刻复位，不能按共享路线宣布完成', async ({
     await expect(choice).not.toBeChecked();
     await expect.poll(calls).toBe(1);
     await expect(panel.getByRole('status')).toHaveText('勾选紧凑视图。');
-    await expect.poll(() => trials.experienceOutcomes(host).get(route.id)).toEqual({ matched: 1, mismatch: 2 });
+    await expect.poll(() => dirGov.outcomesFor(host).get(route.id)).toEqual({ matched: 1, mismatch: 2 });
   } finally { await closeMock(); }
 });
 
@@ -180,7 +184,11 @@ test('带有到达条件的路线可以学习完整终点', async ({ extension: 
     for (const index of links.keys()) await followLink(page, index);
     await finish(page, panel, undefined, `已完成。已打开 Alpha settings，${result}。`);
     expect(calls()).toBe(4);
-    await expect.poll(async () => (await catalog()).some(entry => entry.completion === 'arrival-and-state')).toBe(true);
+    await expect.poll(async () => (await pendingNavigationCandidates()).some(
+      c => 'completion' in c.entry && c.entry.completion === 'arrival-and-state',
+    )).toBe(true);
+    await dirGov.approveAndPublishAll(directory, host);
+    expect((await catalog()).some(entry => entry.completion === 'arrival-and-state')).toBe(true);
   } finally { await closeMock(); }
 });
 

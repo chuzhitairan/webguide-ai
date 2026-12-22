@@ -8,7 +8,6 @@ import { ModelRequestError } from '@webguide/model-client/guide';
 import type { ModelFailure, ModelGuide } from '@webguide/model-client/guide';
 import { validateDecision } from '@webguide/shared/decision';
 import type { ExperienceEvidenceStore } from './legacy/experience-evidence-store.js';
-import type { SharedLookupStore } from './legacy/shared-lookup-store.js';
 import { registerExperienceRoutes } from './legacy/experience-routes.js';
 import { registerGovernanceRoutes } from './governance/routes.js';
 import type { GovernanceService } from './governance/routes.js';
@@ -21,7 +20,7 @@ import { matchBearerToken } from './http-utils.js';
  *
  * 路由挂载矩阵（全部按依赖是否配置按需挂载）：
  * - `/health`：存活探针，始终开启。
- * - `/api/v1/experience/*`、`/api/v1/trial-records`：旧版兼容层（SQLite 或透明桥接到治理目录）。
+ * - `/api/v1/experience/arrival-hint`、`/api/v1/experience/evidence`：到达线索（SQLite）读写接口。
  * - `/api/v2/experience/*`、`/api/v2/admin/experience/*`：Phase 2 经验治理公开/运维接口。
  * - `/api/v2/hosted/*`：Phase 2 邀请制托管登录与 SSE 引导网关。
  * - `/api/v2/console/*`、`/api/v2/trace/*`：Phase 3 Web 控制台与扩展诊断上传接口。
@@ -59,13 +58,13 @@ function allowOrigin(request: FastifyRequest, reply: FastifyReply, service: Guid
 
 // 将建服务和监听端口分开，测试可以直接向服务发请求。
 export function createApp(service?: GuideService, report?: (diagnostic: GuideDiagnostic) => void,
-  evidence?: ExperienceEvidenceStore, sharedLookups?: SharedLookupStore, governance?: GovernanceService): FastifyInstance {
+  evidence?: ExperienceEvidenceStore, governance?: GovernanceService): FastifyInstance {
   // 生产环境前置单层 Caddy 反代：`hop === 0` 表示只信任最外层代理写入的客户端 IP，防止伪造 X-Forwarded-For 绕过限流。
   const app = Fastify({ trustProxy: governance?.trustProxy ? (_address, hop) => hop === 0 : false });
   app.get('/health', async () => ({ status: 'ok' }));
 
   // 按模块配置装配路由矩阵，未启用的子系统不暴露端点。
-  registerExperienceRoutes(app, sharedLookups, evidence, governance?.catalog, governance?.admitWrite);
+  registerExperienceRoutes(app, evidence);
   if (governance) registerGovernanceRoutes(app, governance);
   if (governance?.hosted) registerHostedRoutes(app, governance.hosted);
   if (governance?.console) {

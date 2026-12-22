@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sharedLookupPath } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { createApp } from '../src/app.js';
 import { createGovernedCatalog, candidateLimit } from '../src/governance/catalog.js';
@@ -34,7 +33,7 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     await migrateGovernanceDatabase(database);
     const clock = () => time;
     catalog = createGovernedCatalog(database, clock);
-    api = createApp(undefined, undefined, undefined, undefined, { catalog, operator,
+    api = createApp(undefined, undefined, undefined, { catalog, operator,
       outcomes: createGovernanceOutcomes(database, clock), close: () => database.end() });
   });
   afterAll(async () => { if (api) await api.close(); else await database?.end(); });
@@ -55,21 +54,24 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     return post(admin + '/releases', { action: 'publish', site, expectedGeneration, candidateId, reason: '发布已核验经验' });
   }
 
-  it('旧版和新版提交归到同一候选，审核与发布分开', async () => {
+  it('重复提交归到同一候选，审核与发布分开且仅发布后进入在线目录', async () => {
     const site = testSite();
     const entry = lookup(site);
-    const legacy = await post(sharedLookupPath, entry);
-    expect(legacy.statusCode, legacy.body).toBe(200);
+    const first = await post(governancePath + '/candidates', entry);
+    expect(first.statusCode, first.body).toBe(202);
     const candidateId = await approve(entry);
+    expect(candidateId).toBe(first.json().candidateId);
     const duplicate = await post(governancePath + '/candidates', entry);
-    expect(duplicate.json()).toEqual({ id: legacy.json().id, candidateId, status: 'approved' });
+    expect(duplicate.json()).toEqual({ id: first.json().id, candidateId, status: 'approved' });
     expect((await catalog.read(site)).entries).toEqual([]);
     expect((await api.inject({ url: admin + '/candidates', query: { site } })).statusCode).toBe(401);
     expect((await publish(site, 0, candidateId)).statusCode).toBe(200);
-    const visible = await api.inject({ url: sharedLookupPath, query: { site, version: '2' } });
-    expect(visible.json()).toEqual({ version: 2, site, entries: [{ ...entry, id: legacy.json().id, expiresAt: expect.any(Number) }] });
-    expect((await api.inject({ url: governancePath + '/catalog', query: { site } })).json().entries[0])
-      .toMatchObject({ id: legacy.json().id, versionId: expect.any(String) });
+    const visible = await api.inject({ url: governancePath + '/catalog', query: { site } });
+    expect(visible.json()).toMatchObject({
+      site,
+      generation: 1,
+      entries: [{ ...entry, id: first.json().id, versionId: expect.any(String), expiresAt: expect.any(Number) }],
+    });
   });
 
   it('并发发布只有一个成功，回滚历史清单时仍排除已停用条目', async () => {

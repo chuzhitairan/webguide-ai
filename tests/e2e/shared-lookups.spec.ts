@@ -1,13 +1,12 @@
 import type { Page } from '@playwright/test';
 import { createApp } from '../../apps/api/src/app.js';
-import { experienceEvidencePath, experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
-import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
-import { openSharedLookupStore } from '../../apps/api/src/legacy/shared-lookup-store.js';
-import { openExperienceEvidenceStore } from '../../apps/api/src/legacy/experience-evidence-store.js';
-import { sharedInteractionCapability, sharedLookupPath, sharedLookupUrl, sharedLookupVersion } from '@webguide/shared/shared-lookup';
-import type { SharedInteraction } from '@webguide/shared/shared-lookup';
+import {
+  governedCandidatesPath, governedCatalogPath, governedOutcomesPath,
+} from '@webguide/shared/shared-lookup';
+import type { GovernedSharedExperience, SharedInteraction } from '@webguide/shared/shared-lookup';
 import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import { expect, mockModel, test } from './fixtures.js';
+import { connectV2Directory, createInMemoryGovernance } from './v2-directory-helper.js';
 
 const key = 'shared-lookups-test-key';
 const focusOption = 'Focus contrast';
@@ -18,29 +17,16 @@ const origin = 'https://' + site;
 const submitted: unknown[] = [];
 const sharedRequests: string[] = [];
 let server: ReturnType<typeof createApp>;
-
-function connectDirectory(panel: Page, directory: ReturnType<typeof createApp>, track?: (method: string, body?: unknown) => void) {
-  return panel.context().route(sharedLookupUrl + '*', async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const payload = request.postData() ?? undefined;
-    track?.(request.method(), payload && request.postDataJSON());
-    const reply = await directory.inject({
-      method: request.method() === 'POST' ? 'POST' : 'GET', url: url.pathname + url.search,
-      headers: payload ? { 'content-type': 'application/json' } : {}, payload,
-    });
-    await route.fulfill({ status: reply.statusCode, contentType: 'application/json', body: reply.body });
-  });
-}
+let serverGov: ReturnType<typeof createInMemoryGovernance>;
 
 async function prepare(panel: Page, calls: GuideRequest[]) {
   const context = panel.context();
   await panel.getByText('模型设置', { exact: true }).click();
   await expect(panel.getByRole('checkbox', { name: '使用导航经验' })).toBeChecked();
   await panel.getByText('模型设置', { exact: true }).click();
-  await connectDirectory(panel, server, (method, body) => {
-    sharedRequests.push(method);
-    if (method === 'POST') submitted.push(body);
+  await connectV2Directory(panel, server, (method, pathname, body) => {
+    sharedRequests.push(`${method} ${pathname}`);
+    if (pathname === governedCandidatesPath && method === 'POST') submitted.push(body);
   });
   await context.route(origin + '/downloads/release/**', route => {
     const pathname = new URL(route.request().url()).pathname;
@@ -60,8 +46,8 @@ async function prepare(panel: Page, calls: GuideRequest[]) {
     const requirements = [{ quote: input.goal, source: 'point', result: `找到 ${platform} 安装链接` }];
     if (target && input.goal.includes('31313') && calls.length === 1) {
       // 模型思考期间布局切换。表格和链接仍在，祖先区域有了新的现场编号。
-      const site = context.pages().find(page => page.url().endsWith('/python-31313/'))!;
-      await site.locator('main').evaluate(main => main.setAttribute('aria-label', 'Release information'));
+      const active = context.pages().find(page => page.url().endsWith('/python-31313/'))!;
+      await active.locator('main').evaluate(main => main.setAttribute('aria-label', 'Release information'));
     }
     return target ? { kind: 'point', targetId: target.id, scopeId: target.region, requirements }
       : { kind: 'observe', queries: [{ type: 'search', query: `${query} (${platform})` }], requirements };
@@ -77,19 +63,6 @@ async function setSharedExperience(panel: Page, enabled: boolean) {
   await expect(dialog).toBeHidden();
 }
 
-async function recordEvidence(panel: Page, directory?: ReturnType<typeof createApp>) {
-  const evidence: ExperienceEvidence[] = [];
-  await panel.context().route(experienceEvidenceUrl, async route => {
-    const payload = route.request().postDataJSON() as ExperienceEvidence;
-    evidence.push(payload);
-    if (!directory) return route.fulfill({ status: 204 });
-    const reply = await directory.inject({ method: 'POST', url: experienceEvidencePath, payload });
-    return route.fulfill({ status: reply.statusCode, body: reply.body });
-  });
-  await panel.getByRole('button', { name: '开启经验共享' }).click();
-  return evidence;
-}
-
 async function guide(panel: Page, activate: (page: Page) => Promise<void>, version: string, platform: string) {
   const page = await panel.context().newPage();
   await page.goto(`${origin}/downloads/release/python-${version}/`);
@@ -103,40 +76,59 @@ async function guide(panel: Page, activate: (page: Page) => Promise<void>, versi
   await page.close();
 }
 
-test.describe('两份独立的浏览器配置自动共享搜索经验', () => {
+test.describe('两份独立的浏览器配置通过 v2 治理目录共享搜索经验', () => {
   test.describe.configure({ mode: 'serial' });
   test.use({ showSharingPrompt: true });
-  test.beforeAll(() => { server = createApp(undefined, undefined, undefined, openSharedLookupStore(':memory:')); });
+  test.beforeAll(() => {
+    serverGov = createInMemoryGovernance();
+    server = createApp(undefined, undefined, undefined, serverGov.service);
+  });
   test.afterAll(async () => { await server.close(); });
 
-  test('A 找对安装包后自动提交目录条目', async ({ extension: { panel, activate } }) => {
+  test('A 找对安装包后自动提交候选池，审核发布后才进入在线目录', async ({ extension: { panel, activate } }) => {
     await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
     const closeMock = await prepare(panel, calls);
     try {
       await guide(panel, activate, '31310', 'x64');
       expect(calls).toHaveLength(2);
-      const list = () => server.inject(`${sharedLookupPath}?site=${site}&version=${sharedLookupVersion}`);
-      await expect.poll(async () => (await list()).json().entries).toMatchObject([{ term: query, query,
-        panel: { role: 'table', label: 'File / Platform / MD5' } }]);
+      const list = () => server.inject({ url: governedCatalogPath, query: { site } });
+      await expect.poll(() => serverGov.listCandidates(server, site)).toMatchObject([{
+        status: 'pending',
+        entry: { site, term: query, query, panel: { role: 'table', label: 'File / Platform / MD5' } },
+      }]);
+      // 未经审核发布前，公开目录不包含新提交候选。
+      expect((await list()).json().entries).toEqual([]);
       expect(submitted).toEqual([{ site, term: query, query, panel: { role: 'table', label: 'File / Platform / MD5' } }]);
-      const previous = (await list()).json().entries[0].id;
-      const retry = await server.inject({ method: 'POST', url: sharedLookupPath, payload: submitted[0] as object });
-      expect(retry.json()).toEqual({ id: previous });
-      expect((await list()).json().entries).toHaveLength(1);
+
+      const [pending] = await serverGov.listCandidates(server, site);
+      const retry = await server.inject({ method: 'POST', url: governedCandidatesPath, payload: submitted[0] as object });
+      expect(retry.statusCode).toBe(202);
+      expect(retry.json()).toEqual({ id: pending.experienceId, candidateId: pending.id, status: 'pending' });
+
+      await serverGov.approveAndPublishAll(server, site);
+      expect((await list()).json().entries).toMatchObject([{
+        id: pending.experienceId,
+        versionId: pending.versionId,
+        term: query,
+        query,
+        panel: { role: 'table', label: 'File / Platform / MD5' },
+      }]);
     } finally { await closeMock(); }
   });
 
-  test('B 自动命中，表头变化后回退，布局切换时重新应用查找方法', async ({ extension: { panel, activate } }) => {
-    const evidence = await recordEvidence(panel);
+  test('B 自动命中并携带分发凭据上报核验，表头变化后回退，布局切换时重新应用查找方法', async ({ extension: { panel, activate } }) => {
+    await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
     const closeMock = await prepare(panel, calls);
     try {
       await guide(panel, activate, '31311', 'ARM64');
       expect(calls).toHaveLength(1);
       expect(calls[0].reads[0]?.query).toMatchObject({ type: 'search', query, region: expect.any(Number) });
-      await expect.poll(() => evidence).toEqual([{ kind: 'outcome', site, outcome: 'matched',
-        id: expect.stringMatching(/^[a-f0-9]{64}$/), runId: expect.any(String) }]);
+      const [published] = (await server.inject({ url: governedCatalogPath, query: { site } })).json().entries as GovernedSharedExperience[];
+      await expect.poll(() => serverGov.outcomeLog).toEqual([expect.objectContaining({
+        site, id: published.id, versionId: published.versionId, outcome: 'matched',
+      })]);
       calls.length = 0;
       await guide(panel, activate, '31312', 'ARM64');
       expect(calls).toHaveLength(2);
@@ -165,25 +157,27 @@ test.describe('两份独立的浏览器配置自动共享搜索经验', () => {
   });
 });
 
-test.describe('两份独立浏览器配置自动共享状态路线', () => {
+test.describe('两份独立浏览器配置通过 v2 治理目录共享状态路线', () => {
   test.describe.configure({ mode: 'serial' });
   test.use({ showSharingPrompt: true });
   const host = 'portal.example.test';
   const base = 'https://' + host;
   const unchangedGoal = '把紧凑视图打开，然后收起外观偏好';
   let directory: ReturnType<typeof createApp>;
-  let trials: ReturnType<typeof openExperienceEvidenceStore>;
+  let dirGov: ReturnType<typeof createInMemoryGovernance>;
   let sharedId: string;
-  const catalog = () => directory.inject({ url: sharedLookupPath,
-    query: { site: host, version: String(sharedLookupVersion), include: sharedInteractionCapability } });
+  const catalog = () => directory.inject({ url: governedCatalogPath, query: { site: host } });
   test.beforeAll(() => {
-    trials = openExperienceEvidenceStore(':memory:');
-    directory = createApp(undefined, undefined, trials, openSharedLookupStore(':memory:'));
+    dirGov = createInMemoryGovernance();
+    directory = createApp(undefined, undefined, undefined, dirGov.service);
   });
   test.afterAll(async () => { await directory.close(); });
 
-  async function prepareRoute(panel: Page, calls: GuideRequest[], posted?: unknown[]) {
-    await connectDirectory(panel, directory, (method, body) => { if (method === 'POST') posted?.push(body); });
+  async function prepareRoute(panel: Page, calls: GuideRequest[], posted?: unknown[], reportedOutcomes?: unknown[]) {
+    await connectV2Directory(panel, directory, (method, pathname, body) => {
+      if (method === 'POST' && pathname === governedCandidatesPath) posted?.push(body);
+      if (method === 'POST' && pathname === governedOutcomesPath) reportedOutcomes?.push(body);
+    });
     await panel.context().route(base + '/**', route => {
       const path = new URL(route.request().url()).pathname;
       const workspace = path === '/changed' ? 'New workspace' : 'Workspace';
@@ -223,7 +217,6 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
       const choices = input.page.nodes.filter(node => node.role === 'checkbox');
       const choice = choices.find(node => node.label === label) ?? choices[0];
       const requirements = [{ quote: input.goal, source: 'page', result: `${viewName}已开启，设置已收起` }];
-      // 回退试次也会贡献经验。按本次任务中的选项目标选路线，目录顺序由服务自行决定。
       const candidate = input.reads.find(read => read.interaction?.steps.some(step => step.control.label === label));
       if (candidate) {
         expect(candidate.interaction?.steps).toHaveLength(3);
@@ -266,7 +259,7 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
     await page.close();
   }
 
-  test('A 核验操作结果后自动贡献步骤，不上传网页地址和目标', async ({ extension: { panel, activate } }) => {
+  test('A 核验操作结果后自动提交候选步骤，不上传网页地址和目标', async ({ extension: { panel, activate } }) => {
     await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
     const posted: unknown[] = [];
@@ -274,11 +267,17 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
     try {
       await followRoute(panel, activate, '/preferences-a', '开启紧凑视图，然后收起偏好设置');
       expect(calls).toHaveLength(4);
-      await expect.poll(async () => (await catalog()).json().entries).toMatchObject([{ kind: 'interaction', site: host, steps: [
-        { field: 'expanded', before: false, after: true },
-        { field: 'checked', before: false, after: true },
-        { field: 'expanded', before: true, after: false },
-      ] }]);
+      await expect.poll(() => dirGov.listCandidates(directory, host)).toMatchObject([{
+        status: 'pending',
+        entry: {
+          kind: 'interaction', site: host, steps: [
+            { field: 'expanded', before: false, after: true },
+            { field: 'checked', before: false, after: true },
+            { field: 'expanded', before: true, after: false },
+          ],
+        },
+      }]);
+      await dirGov.approveAndPublishAll(directory, host);
       sharedId = (await catalog()).json().entries[0].id;
       expect(posted).toEqual([{ kind: 'interaction', site: host, steps: expect.any(Array) }]);
       expect(JSON.stringify(posted)).not.toMatch(/preferences-a|开启紧凑视图|pageKey|aliases|goal/);
@@ -286,17 +285,18 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
   });
 
   test('B 在另一页复用路线，范围变更则回退，后续步骤失配不算命中', async ({ extension: { panel, activate } }) => {
-    const evidence = await recordEvidence(panel, directory);
+    await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
-    const closeMock = await prepareRoute(panel, calls);
+    const reportedOutcomes: unknown[] = [];
+    const closeMock = await prepareRoute(panel, calls, undefined, reportedOutcomes);
     try {
       const goal = '换成紧凑视图，再关上偏好面板';
       await followRoute(panel, activate, '/preferences-b', goal);
       expect(calls).toHaveLength(2);
       expect(calls[0].reads.some(read => read.interaction)).toBe(true);
-      const outcome = (result: 'matched' | 'mismatch') => expect.objectContaining({ kind: 'outcome', id: sharedId, outcome: result });
-      await expect.poll(() => evidence).toEqual([outcome('matched')]);
-      await expect.poll(() => trials.experienceOutcomes(host).get(sharedId)).toEqual({ matched: 1, mismatch: 0 });
+      const outcome = (result: 'matched' | 'mismatch') => expect.objectContaining({ id: sharedId, outcome: result });
+      await expect.poll(() => reportedOutcomes).toEqual([outcome('matched')]);
+      await expect.poll(() => dirGov.outcomesFor(host).get(sharedId)).toEqual({ matched: 1, mismatch: 0 });
       expect((await catalog()).json().entries).toMatchObject([{ id: sharedId }]);
 
       const stopGoal = '开紧凑显示并合上设置';
@@ -304,15 +304,15 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
       await expect(stopped.locator('#toggle')).toHaveClass(/driver-active-element/);
       await panel.getByRole('button', { name: '停止', exact: true }).click();
       await expect(panel.getByRole('status')).toHaveText('已停止引导。');
-      expect(evidence).toEqual([outcome('matched')]);
-      expect(trials.experienceOutcomes(host).get(sharedId)).toEqual({ matched: 1, mismatch: 0 });
+      expect(reportedOutcomes).toEqual([outcome('matched')]);
+      expect(dirGov.outcomesFor(host).get(sharedId)).toEqual({ matched: 1, mismatch: 0 });
       await stopped.close();
 
       const noEffect = await startRoute(panel, activate, '/no-effect', unchangedGoal);
       await expect(noEffect.locator('#toggle')).toHaveClass(/driver-active-element/);
       await noEffect.locator('#toggle').click();
       await expect(panel.getByRole('status')).toHaveText('设置面板未展开。');
-      await expect.poll(() => trials.experienceOutcomes(host).get(sharedId)).toEqual({ matched: 1, mismatch: 1 });
+      await expect.poll(() => dirGov.outcomesFor(host).get(sharedId)).toEqual({ matched: 1, mismatch: 1 });
       await noEffect.close();
 
       calls.length = 0;
@@ -324,15 +324,16 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
       const changedGoal = '启用紧凑视图后合上设置面板';
       await followRoute(panel, activate, '/changed-later', changedGoal);
       expect(calls).toHaveLength(4);
-      await expect.poll(() => evidence).toEqual([outcome('matched'), outcome('mismatch'), outcome('mismatch')]);
-      await expect.poll(() => trials.experienceOutcomes(host).get(sharedId)).toEqual({ matched: 1, mismatch: 2 });
+      await expect.poll(() => reportedOutcomes).toEqual([outcome('matched'), outcome('mismatch'), outcome('mismatch')]);
+      await expect.poll(() => dirGov.outcomesFor(host).get(sharedId)).toEqual({ matched: 1, mismatch: 2 });
     } finally { await closeMock(); }
   });
 
   test('已采用的路线接续屏外和稍后渲染的控件', async ({ extension: { panel, activate } }) => {
-    const evidence = await recordEvidence(panel, directory);
+    await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
-    const closeMock = await prepareRoute(panel, calls);
+    const reportedOutcomes: unknown[] = [];
+    const closeMock = await prepareRoute(panel, calls, undefined, reportedOutcomes);
     try {
       for (const [path, goal] of [
         ['/scroll', '打开紧凑视图，再合上偏好设置'],
@@ -342,30 +343,29 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
         await followRoute(panel, activate, path, goal);
         expect(calls).toHaveLength(2);
         expect(calls[0].reads.some(read => read.interaction)).toBe(true);
-        await expect.poll(() => evidence.at(-1)).toMatchObject({ id: sharedId, outcome: 'matched' });
-        evidence.length = 0;
+        await expect.poll(() => reportedOutcomes.at(-1)).toMatchObject({ id: sharedId, outcome: 'matched' });
+        reportedOutcomes.length = 0;
       }
     } finally { await closeMock(); }
   });
 
   test('本机相似路线和共享分支共用起点，按本次目标选择', async ({ extension: { panel, activate } }) => {
-    const evidence = await recordEvidence(panel, directory);
+    await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
-    const closeMock = await prepareRoute(panel, calls);
+    const reportedOutcomes: unknown[] = [];
+    const closeMock = await prepareRoute(panel, calls, undefined, reportedOutcomes);
     const shared = (await catalog()).json().entries as SharedInteraction[];
     const compact = shared.find(entry => entry.id === sharedId)!;
-    const dense = { kind: 'interaction', site: host, steps: compact.steps.map(step => step.control.label === 'Compact view'
+    const dense = { kind: 'interaction' as const, site: host, steps: compact.steps.map(step => step.control.label === 'Compact view'
       ? { ...step, control: { ...step.control, label: 'Dense view' } } : step) };
-    const saved = await directory.inject({ url: sharedLookupPath, method: 'POST', payload: dense });
-    expect(saved.statusCode).toBe(200);
-    const denseId = saved.json().id;
+    const denseId = await dirGov.submitAndPublish(directory, dense);
     try {
       await setSharedExperience(panel, false);
       await followRoute(panel, activate, '/branches', '开启紧凑视图并关闭偏好', 'Compact view');
       expect(calls).toHaveLength(4);
       await expect.poll(() => panel.evaluate(async () => {
-        const key = 'guide-experience-map-v2';
-        return (await Reflect.get(globalThis, 'chrome').storage.local.get(key))[key]?.interactions?.length;
+        const storageKey = 'guide-experience-map-v2';
+        return (await Reflect.get(globalThis, 'chrome').storage.local.get(storageKey))[storageKey]?.interactions?.length;
       })).toBe(1);
       await setSharedExperience(panel, true);
 
@@ -376,27 +376,27 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
       const routes = calls[0].reads.filter(read => read.interaction);
       expect(routes.map(read => read.interaction?.steps[1].control.label)).toEqual(['Compact view', 'Dense view']);
       expect(new Set(routes.map(read => read.query.type === 'inspect' && read.query.id)).size).toBe(1);
-      await expect.poll(() => evidence).toEqual([expect.objectContaining({ id: denseId, outcome: 'matched' })]);
+      await expect.poll(() => reportedOutcomes).toEqual([expect.objectContaining({ id: denseId, outcome: 'matched' })]);
     } finally { await closeMock(); }
   });
 
   test('三十条路线共用入口时，排在目录末尾的目标路线也能进入候选', async ({ extension: { panel, activate } }) => {
-    const evidence = await recordEvidence(panel, directory);
+    await panel.getByRole('button', { name: '开启经验共享' }).click();
     const calls: GuideRequest[] = [];
-    const closeMock = await prepareRoute(panel, calls);
+    const reportedOutcomes: unknown[] = [];
+    const closeMock = await prepareRoute(panel, calls, undefined, reportedOutcomes);
     try {
       const shared = (await catalog()).json().entries as SharedInteraction[];
       const compact = shared.find(entry => entry.id === sharedId)!;
+      // 停用先前的测试条目，腾出完整的 30 条活跃配额。
+      await dirGov.pauseAllActive(directory, host);
       async function saveVariant(label: string) {
         const steps = compact.steps.map(step => step.control.label === 'Compact view'
           ? { ...step, control: { ...step.control, label } } : step);
-        const saved = await directory.inject({ url: sharedLookupPath, method: 'POST', payload: { kind: 'interaction', site: host, steps } });
-        expect(saved.statusCode).toBe(200);
-        return saved.json().id as string;
+        return dirGov.submitAndPublish(directory, { kind: 'interaction', site: host, steps });
       }
       const focusId = await saveVariant(focusOption);
-      // 把其他路线排到前面。隔开写入时间，目录不会按哈希编号打破同一毫秒的并列。
-      await new Promise(resolve => setTimeout(resolve, 5));
+      // 后续发布的新条目会排在快照最前，使 focusId 自然落到第 30 位。
       for (let index = 1; index < 30; index++) await saveVariant(`Preset option ${index}`);
       const entries = (await catalog()).json().entries as SharedInteraction[];
       expect(entries).toHaveLength(30);
@@ -406,7 +406,7 @@ test.describe('两份独立浏览器配置自动共享状态路线', () => {
       expect(calls).toHaveLength(2);
       expect(calls[0].reads.flatMap(read => read.interaction ? [read.interaction.steps[1].control.label] : []))
         .toEqual([focusOption, ...entries.slice(0, 2).map(entry => entry.steps[1].control.label)]);
-      await expect.poll(() => evidence).toEqual([expect.objectContaining({ id: focusId, outcome: 'matched' })]);
+      await expect.poll(() => reportedOutcomes).toEqual([expect.objectContaining({ id: focusId, outcome: 'matched' })]);
     } finally { await closeMock(); }
   });
 });

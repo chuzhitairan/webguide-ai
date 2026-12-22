@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sharedLookupPath } from '@webguide/shared/shared-lookup';
+import { governedCandidatesPath, governedCatalogPath } from '@webguide/shared/shared-lookup';
 import { createApp } from '../src/app.js';
 import { createGovernedCatalog } from '../src/governance/catalog.js';
 import { migrateGovernanceDatabase, openGovernanceDatabase, rows } from '../src/governance/database.js';
@@ -41,7 +41,7 @@ describe.skipIf(!redisUrl || !databaseUrl)('Redis 目录、限流和 Outbox', ()
     return catalog.release(site, 0, { action: 'publish', candidateId: candidate.candidateId }, actor, '初次发布');
   }
 
-  it('冷读合并，热读不访问 MySQL，Redis 断开时回源且旧贡献正常返回 503', async () => {
+  it('冷读合并，热读不访问 MySQL，Redis 断开时读回源且写提交返回 503', async () => {
     const site = siteName();
     const release = await publish(site);
     let offline = false;
@@ -55,15 +55,16 @@ describe.skipIf(!redisUrl || !databaseUrl)('Redis 目录、限流和 Outbox', ()
     expect(read).toHaveBeenCalledTimes(1);
 
     offline = true;
-    const app = createApp(undefined, undefined, undefined, undefined, {
+    const app = createApp(undefined, undefined, undefined, {
       catalog: decorated, outcomes: createGovernanceOutcomes(database), admitWrite: createGovernanceWriteLimit(transport),
       close: async () => {},
     });
     try {
-      const legacy = await app.inject({ url: sharedLookupPath, query: { site, version: '2' } });
-      expect(legacy.json().entries).toHaveLength(1);
+      const fallback = await app.inject({ url: governedCatalogPath, query: { site } });
+      expect(fallback.statusCode).toBe(200);
+      expect(fallback.json().entries).toHaveLength(1);
       expect(read).toHaveBeenCalledTimes(2);
-      const denied = await app.inject({ method: 'POST', url: sharedLookupPath,
+      const denied = await app.inject({ method: 'POST', url: governedCandidatesPath,
         payload: { site, term: 'CSV', query: 'export CSV', panel: { label: 'Export', role: 'table' } } });
       expect(denied.statusCode).toBe(503);
     } finally {

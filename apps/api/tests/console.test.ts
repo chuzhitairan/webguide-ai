@@ -102,7 +102,7 @@ describe.skipIf(!databaseUrl || !redisUrl)('Web 控制台集成', () => {
     await vi.waitFor(() => expect(redis.command(['PING'])).resolves.toBe('PONG'));
     const catalog = withDirectoryCache(createGovernedCatalog(database), createDirectoryCache(redis));
     const console = createConsoleService(database, redis, { clientId: 'fixture', clientSecret: 'fixture' }, 100000, mocks);
-    app = createApp(undefined, undefined, undefined, undefined, { catalog, console, outcomes: createGovernanceOutcomes(database),
+    app = createApp(undefined, undefined, undefined, { catalog, console, outcomes: createGovernanceOutcomes(database),
       operator: { token, actor: 'local-cli' }, close: () => database.end() });
     for (const [role, id] of Object.entries(authorized)) await changeConsoleRole(database, String(id), role as ConsoleRole, 'fixture', '测试权限');
   });
