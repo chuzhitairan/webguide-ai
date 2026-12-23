@@ -1,9 +1,8 @@
-# 主工程 CI 质检流水线：每次向 main 推送或发起 PR 时，先快速识别改动范围，再按需并行运行质检任务。
+# 主工程 CI 质检流水线：每次发起 PR 或手动触发时先识别改动范围，再按需并行运行质检任务。
+# 合入 main 后不再重复跑全套测试，转由 deploy.yml 负责按路径自动部署。
 name: Engineering checks
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -71,10 +70,11 @@ jobs:
 
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
-            # 1. 非纯文档/元信息变更，就需要跑静态检查、单测与构建。
-            if [[ ! "$file" =~ ^(docs/|models/|research/|\.github/ISSUE_TEMPLATE/|.*\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$|CONTRIBUTING\.md$|AGENTS\.md$) ]]; then
-              run_check=true
+            # 1. 纯文档与元信息文件直接忽略，不触发任何构建、镜像或浏览器容器。
+            if [[ "$file" =~ ^(docs/|models/|research/|\.github/ISSUE_TEMPLATE/|.*\.md$|LICENSE$|THIRD_PARTY_NOTICES\.md$|CONTRIBUTING\.md$|AGENTS\.md$) ]]; then
+              continue
             fi
+            run_check=true
             # 2. 涉及后端代码、共享包、Dockerfile 或根级依赖/流水线配置时，验证生产 Docker 镜像。
             if [[ "$file" =~ ^(apps/api/|packages/|deploy/trials/Dockerfile|\.dockerignore$|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$|\.github/workflows/check\.yml$) ]]; then
               run_api_image=true
