@@ -1,0 +1,342 @@
+# 生产环境自动部署流水线（CD）：合入 main 后按改动路径精准上线，并自动清理旧版本防磁盘堆积。
+# - 只改文档或浏览器扩展：5 秒跳过，不碰服务器；
+# - 改后端/共享包/容器编排：纯净打包上传 → 零停机先构建再切流 → 自动保留当前与上一版（N 与 N-1）；
+# - 改官网、控制台或 Caddy 路由：仅同步对应部分，Caddy 先 validate 校验再零停机热重载；
+# - 支持 GitHub Actions 页面手动触发（默认 check-only，仅做只读连机与健康体检）。
+name: Production deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '部署范围（check-only 仅连机体检；auto 按最近提交路径；其余强制指定模块）'
+        required: true
+        default: check-only
+        type: choice
+        options:
+          - check-only
+          - auto
+          - all
+          - api
+          - website
+          - console
+          - caddy
+
+# 禁止并发部署互相踩踏；新推送排队等待当前发布完成，绝不中途强杀正在切流的部署。
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # ==================== 任务 0：变更路径分流（约 5 秒） ====================
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_api: ${{ steps.filter.outputs.deploy_api }}
+      deploy_website: ${{ steps.filter.outputs.deploy_website }}
+      deploy_console: ${{ steps.filter.outputs.deploy_console }}
+      deploy_caddy: ${{ steps.filter.outputs.deploy_caddy }}
+      check_only: ${{ steps.filter.outputs.check_only }}
+      has_work: ${{ steps.filter.outputs.has_work }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'auto' }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          write_outputs() {
+            echo "deploy_api=$1" >> "$GITHUB_OUTPUT"
+            echo "deploy_website=$2" >> "$GITHUB_OUTPUT"
+            echo "deploy_console=$3" >> "$GITHUB_OUTPUT"
+            echo "deploy_caddy=$4" >> "$GITHUB_OUTPUT"
+            echo "check_only=$5" >> "$GITHUB_OUTPUT"
+            echo "has_work=$6" >> "$GITHUB_OUTPUT"
+            echo "部署分流: api=$1, website=$2, console=$3, caddy=$4, check_only=$5, has_work=$6"
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$TARGET" in
+              check-only) write_outputs false false false false true true; exit 0 ;;
+              all)        write_outputs true  true  true  true  false true; exit 0 ;;
+              api)        write_outputs true  false false false false true; exit 0 ;;
+              website)    write_outputs false true  false false false true; exit 0 ;;
+              console)    write_outputs false false true  false false true; exit 0 ;;
+              caddy)      write_outputs false false false true  false true; exit 0 ;;
+              auto)
+                FILES="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+                ;;
+            esac
+          elif [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "$PUSH_BEFORE" "$HEAD_SHA")"
+          else
+            echo "无法确定基线提交，仅执行只读健康体检（如需全量发布请手动触发 target=all）。"
+            write_outputs false false false false true true
+            exit 0
+          fi
+
+          if [[ -z "${FILES:-}" ]]; then
+            echo "未检测到需要部署的文件改动，跳过服务器操作。"
+            write_outputs false false false false false false
+            exit 0
+          fi
+
+          echo "本次变更文件："
+          echo "$FILES"
+
+          deploy_api=false
+          deploy_website=false
+          deploy_console=false
+          deploy_caddy=false
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            # 忽略所有 Markdown 文档（含各子包 README.md），避免改文档触发生产发布。
+            [[ "$file" == *.md ]] && continue
+            if [[ "$file" =~ ^(apps/api/|packages/|deploy/trials/Dockerfile|deploy/trials/compose.*\.yaml$|\.dockerignore$|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$) ]]; then
+              deploy_api=true
+            fi
+            if [[ "$file" =~ ^website/ ]]; then
+              deploy_website=true
+            fi
+            if [[ "$file" =~ ^(apps/console/|packages/shared/|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$) ]]; then
+              deploy_console=true
+            fi
+            if [[ "$file" =~ ^deploy/trials/webguide\.caddy$ ]]; then
+              deploy_caddy=true
+            fi
+          done <<< "$FILES"
+
+          has_work=false
+          if [[ "$deploy_api" == "true" || "$deploy_website" == "true" || "$deploy_console" == "true" || "$deploy_caddy" == "true" ]]; then
+            has_work=true
+          fi
+          write_outputs "$deploy_api" "$deploy_website" "$deploy_console" "$deploy_caddy" false "$has_work"
+
+  # ==================== 任务 1：按需执行线上发布与自动瘦身 ====================
+  deploy:
+    needs: changes
+    if: needs.changes.outputs.has_work == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      SHORT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      # 配置严格主机指纹校验的 SSH 凭证（不落库、结束后统一清理）。
+      - name: Configure SSH access
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host prod
+            HostName ${DEPLOY_HOST}
+            User ${DEPLOY_USER}
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            ConnectTimeout 15
+          EOF
+          chmod 600 ~/.ssh/config
+
+      # 1. 后端 API 与 Worker 容器发布（零停机构建 + 断网冒烟 + 滚动保留 N 与 N-1 自动清理）
+      - name: Deploy API and Worker containers
+        if: needs.changes.outputs.deploy_api == 'true'
+        run: |
+          set -euo pipefail
+          SHORT="${SHORT_SHA:0:7}"
+          ARCHIVE="/tmp/webguide-src-${SHORT}.tar.gz"
+          git archive --format=tar.gz --output="$ARCHIVE" HEAD -- \
+            package.json package-lock.json tsconfig.base.json packages/ \
+            apps/api/package.json apps/api/tsconfig.json apps/api/src/ \
+            apps/extension/package.json apps/console/package.json deploy/trials/
+          scp "$ARCHIVE" "prod:/tmp/webguide-src-${SHORT}.tar.gz"
+          rm -f "$ARCHIVE"
+
+          ssh prod SHORT="$SHORT" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          STAMP="$(date +%Y%m%d-%H%M%S)"
+          NEW="/opt/webguide-trials/.rollouts/release-${STAMP}-${SHORT}"
+          mkdir -p -m 700 "$NEW/source"
+          tar -xzf "/tmp/webguide-src-${SHORT}.tar.gz" -C "$NEW/source"
+          rm -f "/tmp/webguide-src-${SHORT}.tar.gz"
+
+          # 复用固定位置的生产密钥文件（保留 600 权限）并生成本版本自包含启动脚本
+          cp -p /opt/webguide-trials/runtime.env "$NEW/runtime.env"
+          cat > "$NEW/compose-run" <<'WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          root="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+          deploy="$root/source/deploy/trials"
+          exec docker compose -p webguide-trials --env-file "$root/runtime.env" \
+            -f "$deploy/compose.yaml" -f "$deploy/compose.mysql.yaml" -f "$deploy/compose.redis.yaml" \
+            -f "$deploy/compose.hosted.yaml" -f "$deploy/compose.console.yaml" "$@"
+          WRAPPER
+          chmod 700 "$NEW/compose-run"
+
+          # 更新单指针回滚标签（覆盖旧 rollback 指针，避免历史标签越堆越多）
+          if docker image inspect webguide-api:local >/dev/null 2>&1; then
+            docker tag webguide-api:local webguide-api:rollback
+          fi
+
+          # 先构建并断网冒烟测试（期间旧容器持续服务零中断）
+          "$NEW/compose-run" build webguide-trials
+          docker run --rm --network none webguide-api:local node --input-type=module -e "
+            import assert from 'node:assert/strict';
+            import { createApp } from './apps/api/dist/app.js';
+            const app = createApp();
+            const r = await app.inject('/health');
+            assert.equal(r.statusCode, 200);
+            await app.close();
+            console.log('Offline image smoke test OK');
+          "
+
+          # 切换 API 与 Worker 容器并等待健康探针变绿（MySQL 与 Redis 保持运行不重启）
+          "$NEW/compose-run" up -d --wait
+          ln -sfn "$NEW" /opt/webguide-trials/.rollouts/current
+
+          # 自动瘦身：仅保留最近 2 个发布目录（当前版 N 与上一稳定版 N-1），清理过期镜像与缓存
+          CURRENT_REAL="$(readlink -f /opt/webguide-trials/.rollouts/current)"
+          kept=0
+          for dir in $(ls -1dt /opt/webguide-trials/.rollouts/*/ 2>/dev/null || true); do
+            dir="${dir%/}"
+            [ -L "$dir" ] && continue
+            real="$(readlink -f "$dir")"
+            if [ "$real" = "$CURRENT_REAL" ] || [ "$kept" -lt 2 ]; then
+              kept=$((kept + 1))
+              continue
+            fi
+            echo "清理过期发布目录: $dir"
+            rm -rf "$dir"
+          done
+          docker image prune -f
+          docker builder prune -f
+          REMOTE
+
+      # 2. 官网静态文件同步（website/）
+      - name: Sync homepage static files
+        if: needs.changes.outputs.deploy_website == 'true'
+        run: |
+          set -euo pipefail
+          ssh prod "mkdir -p /tmp/webguide-homepage-staging"
+          scp website/index.html website/styles.css website/motion.js website/demo.js prod:/tmp/webguide-homepage-staging/
+          ssh prod 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          chmod 644 /tmp/webguide-homepage-staging/*
+          mv -f /tmp/webguide-homepage-staging/* /opt/https-gateway/caddy/public/webguide/
+          rmdir /tmp/webguide-homepage-staging
+          REMOTE
+
+      # 3. Web 控制台构建与静态资源零白屏同步（apps/console/）
+      - name: Setup Node for console build
+        if: needs.changes.outputs.deploy_console == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Build and sync console static bundle
+        if: needs.changes.outputs.deploy_console == 'true'
+        run: |
+          set -euo pipefail
+          npm install --global npm@11.19.1
+          npm ci
+          npm run build:console
+          tar -czf /tmp/console-dist.tar.gz -C apps/console/dist .
+          scp /tmp/console-dist.tar.gz prod:/tmp/console-dist.tar.gz
+          rm -f /tmp/console-dist.tar.gz
+          ssh prod 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          TARGET="/opt/https-gateway/caddy/public/webguide/console"
+          STAGING="/tmp/webguide-console-staging"
+          rm -rf "$STAGING"
+          mkdir -p "$STAGING" "$TARGET/assets" "$TARGET/demo"
+          tar -xzf /tmp/console-dist.tar.gz -C "$STAGING"
+          rm -f /tmp/console-dist.tar.gz
+
+          # 先放置指纹化静态资源与演示快照，再原子替换 index.html，避免切换瞬间出现 404 白屏
+          cp -a "$STAGING/assets/." "$TARGET/assets/"
+          if [ -d "$STAGING/demo" ]; then
+            cp -a "$STAGING/demo/." "$TARGET/demo/"
+          fi
+          mv -f "$STAGING/index.html" "$TARGET/index.html"
+
+          # 清理已不再被新版 index.html 引用的历史指纹文件，防止静态目录堆积
+          for existing in "$TARGET/assets/"*; do
+            [ -e "$existing" ] || continue
+            name="$(basename "$existing")"
+            if [ ! -e "$STAGING/assets/$name" ]; then
+              rm -f "$existing"
+            fi
+          done
+          rm -rf "$STAGING"
+          REMOTE
+
+      # 4. Caddy 网关路由同步（先 validate 校验，失败自动回滚，通过后零停机热重载）
+      - name: Validate and hot-reload Caddy
+        if: needs.changes.outputs.deploy_caddy == 'true'
+        run: |
+          set -euo pipefail
+          scp deploy/trials/webguide.caddy prod:/tmp/webguide.caddy.new
+          ssh prod 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          DST="/opt/https-gateway/caddy/sites/webguide.caddy"
+          cp -p "$DST" /tmp/webguide.caddy.bak
+          mv -f /tmp/webguide.caddy.new "$DST"
+          chmod 644 "$DST"
+
+          cd /opt/https-gateway
+          if ! docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile; then
+            echo "Caddy 配置校验失败，已自动还原上一版配置。"
+            mv -f /tmp/webguide.caddy.bak "$DST"
+            exit 1
+          fi
+          docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+          rm -f /tmp/webguide.caddy.bak
+          REMOTE
+
+      # 5. 收尾全链路 HTTPS 与容器体检（包含 check-only 模式）
+      - name: Verify production health and resources
+        run: |
+          set -euo pipefail
+          ssh prod 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          BASE="https://webguide.chuzhitairan.com"
+          for path in "/healthz" "/" "/console/" "/api/v2/experience/catalog?site=www.python.org"; do
+            code="$(curl -sS -o /dev/null -w "%{http_code}" "${BASE}${path}")"
+            echo "GET ${path} -> HTTP ${code}"
+            [ "$code" = "200" ]
+          done
+          echo "=== CONTAINERS ==="
+          docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
+          echo "=== DISK & MEMORY ==="
+          df -h /
+          free -h
+          REMOTE
+
+      - name: Clean up temporary SSH key
+        if: always()
+        run: rm -rf ~/.ssh/id_deploy ~/.ssh/config ~/.ssh/known_hosts

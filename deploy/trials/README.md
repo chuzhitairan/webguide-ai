@@ -121,11 +121,12 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 
 5. **上线后抽查**：确认 `/`、`/console/`、`/console/trace`、`/console/eval`、`/healthz` 返回 `200`，响应头含控制台 CSP，缺失的 `/console/assets/missing.js` 返回 `404`，`/api/v2/experience/catalog` 与到达线索接口均正常可读。
 
-### 升级服务与回滚
+### 升级服务、自动部署与回滚
 
-- **常规升级**：拉取目标提交进入 `deploy/trials/`，执行 5 层 Compose `up -d --build --wait`；若涉及数据库表增量变更，先执行 `migrate.js schema` 再重启应用。`webguide-trials_records` 与 `governance_mysql` 数据卷默认保留。
+- **自动部署（推荐）**：PR 通过检查并合并进 `main` 后，[Production deploy](../../.github/workflows/deploy.yml) 会按改动路径自动上线对应模块（改后端则零停机先构建再切流，改官网/控制台则同步静态产物，改 `webguide.caddy` 则先 `validate` 再热重载），并自动滚动只保留当前与上一版（N 与 N-1）目录及单个 `webguide-api:rollback` 镜像标签，清理废弃缓存避免小磁盘堆积；也支持在 GitHub Actions 页面手动触发（默认 `check-only` 只读连机体检）。
+- **手工常规升级**：若需手工执行，将纯净源码解压到新的 `.rollouts/<版本>/source/`，复用 `/opt/webguide-trials/runtime.env`，先 `build` 再执行 5 层 Compose `up -d --wait`；若涉及数据库表增量变更，先执行 `migrate.js schema` 再重启应用。`webguide-trials_records` 与 `governance_mysql` 数据卷默认保留。
 - **经验目录回滚**：若某次目录发布异常，无需重启容器，直接在控制台或用 `governance/admin.js rollback` 回滚到上一稳定发布编号。
-- **静态站点与镜像回滚**：主页与 `/console/` 可独立恢复旧静态文件；若需回退 API 镜像甚至回到旧 SQLite，请先冻结写入、导出切换后的变更记录，再按 [Phase 2 迁移方案](../../docs/design/WebGuideAI-Phase2-端云与经验治理提案.md#5-部署迁移与回退) 与 [线上验收清单](上线验收清单.md) 中的回退点恢复。
+- **静态站点与镜像回滚**：主页与 `/console/` 可独立恢复旧静态文件；后端容器可直接用 `docker tag webguide-api:rollback webguide-api:local` 后在上一版本目录运行 `./compose-run up -d --wait` 快速回退。
 
 ## 怎么查数据
 
