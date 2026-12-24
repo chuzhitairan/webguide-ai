@@ -1,6 +1,12 @@
 /**
- * 模型服务商预设清单与设置校验器。
- * 内置 17 个国内外常见模型预设（DeepSeek、OpenAI、Gemini、通义、智谱等）以及自定义/托管选项的默认地址与恢复逻辑。
+ * 【它是干什么的】
+ * 模型服务商预设清单与设置恢复/校验工具，统一管理 17 家国内外常见模型服务以及「自定义」和「托管」选项的默认参数。
+ * 【谁会用到它】
+ * `controller.ts` 在启动引导前恢复并拼装模型配置；`control-messages.ts` 复用 `ModelSettings` 类型；设置界面读取预设分组和联网支持说明。
+ * 【核心做的事】
+ * - 预设目录与分组：定义 `modelProviders`（DeepSeek、同济校内、OpenAI、通义、智谱等 17 个预设）、`modelProviderGroups`、`hostedPreset` 与 `defaultSettings`。
+ * - 向下兼容恢复（`restoreModelSettings`）：从已保存设置还原配置，自动把老版本仅存接口地址或旧开关 `useDeepSeekSearch` 的记录匹配回对应预设。
+ * - 配置拼装与联网检测（`configureSelectedModel` / `modelSearchNote`）：把地址、模型名和 API（接口）密钥转成传输配置（为同济/OpenAI 补齐推理档位），并检测该接口是否支持原生联网。
  */
 import { modelEndpoint, parseModelAddress } from '@webguide/model-client/model-endpoint';
 import { configureModel } from '@webguide/model-client/model-transport';

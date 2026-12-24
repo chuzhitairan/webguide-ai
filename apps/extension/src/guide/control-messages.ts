@@ -1,6 +1,14 @@
 /**
- * 扩展内部「UI 界面 ↔ 后台总控」的消息协议与存储键总表。
- * 统一定义控制指令（开始/停止/收起/提交回答）、状态广播、浮窗同步事件和本地存储键名。
+ * 【它是干什么的】
+ * 扩展内部「界面外壳 ↔ 后台总控 ↔ 浮窗宿主」的统一通信字典与存储键总表，让两端用完全一致的格式收发消息和读写缓存。
+ *
+ * 【谁会用到它】
+ * 被前端 `src/sidepanel/App.tsx`、`entrypoints/dock/main.tsx`，网页宿主 `entrypoints/dock-page.ts`、`entrypoints/guide-page.ts`，以及后台 `entrypoints/background.ts`、`controller.ts`、`window-dock.ts`、`browser-link.ts` 共同引用。
+ *
+ * 【核心做的事】
+ * - 定义所有内部消息通道名、原生侧栏长连接前缀，以及模型设置、会话密钥和目标草稿在浏览器存储中的键名。
+ * - 声明前端发往后台的 `GuideControl`（控制指令类型）、后台下发浮窗宿主的 `DockPageUpdate`（浮窗更新指令）与 `CompactState`（紧凑状态球状态）。
+ * - 提供主界面视图状态 `GuideViewState` 及其初始默认状态 `initialGuideView` / `initialStatus`。
  */
 import type { GuideStatus } from './session.js';
 import type { ModelSettings } from './model-providers.js';

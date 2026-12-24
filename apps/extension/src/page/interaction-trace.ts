@@ -1,6 +1,12 @@
 /**
- * 网页端用户操作轨迹捕捉器。
- * 监听用户在当前页面的真实点击与开关状态变更，等下一次观察复验状态确实生效后，把有效步骤交给后台学习。
+ * 【它是干什么的】
+ * 网页端用户交互轨迹记录与路线复现跟踪器：捕捉带开关/展开/选中状态控件的真实点击变化，并在终点确认后提炼可复用的操作步骤。
+ * 【谁会用到它】
+ * `entrypoints/guide-page.ts`（在用户点击、表单操作、新一轮观察刷新、复现历史路线和任务完成核验时调用）。
+ * 【核心做的事】
+ * - 点击暂存与状态结算（`clicked`、`otherAction`、`settle`）：先记下点击前状态，等下一轮观察核实同一控件确实改变后再记为有效步骤。
+ * - 历史路线复现校验（`start`、`shown`、`waitingOn`、`remaining`、`replayCompleted`、`replayMismatch`）：推进已学步骤，状态未变或走偏即退回常规引导。
+ * - 可学习路线提纯（`learned`）：终点核验通过后，反向截取出真正促成结果的一段连续步骤交给后台保存，剔除无关手动点击。
  */
 import { interactionStepLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';

@@ -1,6 +1,12 @@
 /**
- * 同标签页多跳导航轨迹追踪器。
- * 在一次引导会话中串联用户的链接点击与页面跳转，核验走通后沉淀为可复用的跨页路线或到达线索。
+ * 【它是干什么的】
+ * 同标签页多跳跨页跳转的「轨迹追踪与配对器」，把用户点链接的动作和浏览器实际打开的新文档一一配对，走通后拼成可复用路线。
+ * 【谁会用到它】
+ * `session-recall.ts` 创建实例并透传给 `session.ts`，在换页（`attach`）、用户点击（`acted`）、采样（`observe`）和收尾（`learned`）时驱动。
+ * 【核心做的事】
+ * - 核对真实跳页（`acted` / `attach`）：仅当同标签页通过链接直达或末尾斜杠服务端重定向（自动补/去末尾 `/` 的跳转）落到目标地址时，才确认这跳有效。
+ * - 记录标题并回调到达（`observe`）：等新页读取到正文证据和标题后记录该跳标题，同时通知上层（`reportArrival`）上报经核验的到达事件。
+ * - 拼装跨页经验（`learned`）：在终页完成交互并核对最后一跳落点与终页指纹一致后，把起点指纹与全部跳转步骤合成完整的跨页路线经验。
  */
 import { interactionKeys, navigationStepLimit, verifiedNavigation } from './interaction-experience.js';
 import type { InteractionExperience, NavigationClick } from './interaction-experience.js';

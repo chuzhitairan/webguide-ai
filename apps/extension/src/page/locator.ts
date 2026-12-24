@@ -1,7 +1,29 @@
 /**
- * 底层 DOM 几何、可见性、垂直滚入与隐私安全文本提取工具集。
- * 被 `snapshot.ts`、`page-semantics.ts` 和 `guide-page.ts` 共同复用，
- * 负责穿透开放 Shadow DOM 与 `<slot>`、定位最内层滚动容器，并守住“表单输入内容绝不外发”的隐私边界。
+ * 【它是干什么的】
+ * 底层 DOM（文档对象模型，浏览器把网页结构表示成的节点树）几何、可见性、垂直滚入与隐私安全取词工具库，
+ * 负责统一处理普通网页与组件封装树里的父子关系、滚动裁剪和对外可见文案。
+ *
+ * 【上下游关系】
+ * - 上游：被 `snapshot.ts`、`page-semantics.ts`、`completion-proof.ts`、`panel-disclosure.ts`、`site-state.ts`
+ *   以及 `entrypoints/guide-page.ts` 共同复用。
+ * - 下游：仅调用浏览器内置的 DOM 与样式计算接口（`getComputedStyle`、`getBoundingClientRect`、`TreeWalker`），无其他项目模块依赖。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 穿透组件边界的层级溯源（`pageParent`、`insidePageScope`）：
+ *    依次沿 `<slot>`（网页组件的插槽分发点）、普通父节点与开放 Shadow DOM（影子 DOM，组件内部独立子树）的宿主 `host` 向上查找，
+ *    让裁剪检查和归属判断在自定义组件里同样准确。
+ * 2. 裁剪判断与最小范围滚入（`clipsOverflow`、`fitsClientRange`、`verticalScrollRange`、`revealVertically`）：
+ *    识别横纵溢出裁剪并容忍 1 像素取整误差；把纵向屏外目标居中滚入视口（当前可见窗口）时，只滚动最先裁住它的最内层容器。
+ * 3. 可见性与可用性核查（`isVisibleTarget`、`isEnabledTarget`、`isAvailableTarget`、`hasEmptyClip`）：
+ *    逐层排查节点是否仍在文档中、宽高是否为零、是否被 `display: none` / 透明度为 0 / 空 `clip`（区域裁剪）/ `aria-hidden`（无障碍隐藏）
+ *    或禁用与 `inert`（惰性不可交互属性）遮蔽，同时排除扩展自身的高亮遮罩。
+ * 4. 隐私安全的文本与控件取名（`publicText`、`listEntryLabel`、`controlLabel`）：
+ *    用 `TreeWalker`（浏览器节点树遍历器）收集公开文本，按无障碍名称属性（`aria-labelledby`/`aria-label`）、关联标签、文本与 `title` 顺序起名，
+ *    列表行模式下还会自动剥离行内操作按钮和嵌套条目。
+ *
+ * 【关键防坑与边界】
+ * - 隐私红线：`privateContent` 明确屏蔽输入框、文本域、富文本编辑区、下拉框及脚本/样式/模板，确保密码、表单草稿和源码绝不外发。
+ * - 防卡顿与防误滚：`publicText` 最多读 240 字符与 120 个节点；`revealVertically` 避开横向出界、固定定位（`position: fixed`）与不可滚容器。
  */
 
 /**

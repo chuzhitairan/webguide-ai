@@ -1,6 +1,22 @@
 /**
- * 注入到普通网页的浮窗宿主脚本（Content Script，由后台按需注入）。
- * 在网页顶层创建 Shadow DOM 容器以隔离页面样式，内部承载跨源 `dock.html` iframe、悬浮球拖拽与 CSP 降级提示。
+ * 【它是干什么的】
+ * 按需注入到普通网页的浮窗宿主脚本，属于 Content Script（内容脚本，能直接向目标网页挂载界面元素）。
+ * 它负责在网页最顶层撑起一个隔离容器，在「展开浮窗卡片 / 悬浮球 / 降级小窗提示」几种外观之间平滑切换，并支持鼠标与键盘拖拽定位。
+ *
+ * 【上下游关系】
+ * - 上游触发：由后台 `src/guide/window-dock.ts` 在需要展示浮窗或悬浮球时按需注入，并通过 `dockMessage` 指令远程驱动。
+ * - 下游协作：内部通过 `iframe`（网页内嵌子窗口）加载 `dock.html`（`entrypoints/dock/main.tsx`），调用 `src/page/dock-layout.ts`、`dock-drag.ts`、`dock-motion.ts`、`dock-ball.ts` 完成定位、拖拽与动画，并把用户点击事件发回 `entrypoints/background.ts`。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 创建隔离容器：向网页插入自定义标签并挂载 Shadow DOM（影子文档树，把扩展样式与原网页样式彻底隔开），构建 `iframe` 卡片、降级提示框、悬浮球与标题栏拖拽热区（`grip`）。
+ * 2. 一次性凭据交接：等待 `iframe` 加载完毕后，用 `postMessage`（跨窗口安全传话机制）把随机登记口令只发给扩展自身源（即本扩展专属协议与标识），避免口令暴露在网页可见的 `iframe` 网址属性里。
+ * 3. 拖拽与位置记忆：把拖拽事件同时绑定到标题栏热区和悬浮球，位置变更写入 `storage.local`（浏览器本地持久存储）并在多标签页间同步。
+ * 4. 界面形态切换与过渡（`resolveSurface`、`render`）：根据折叠态、加载态以及页面是否存在紧凑状态球（由 `MutationObserver`（网页节点变动监听器）监测），切换当前可见元素并播放过渡动画、维护键盘焦点。
+ * 5. 承接后台指令（`runtime.onMessage`）：响应展开、收起、同步高度与热区（`size`）、更新跨标签暂停状态、探活检查（`check-card`）以及隐藏/关闭清理。
+ *
+ * 【关键防坑与边界】
+ * - CSP（内容安全策略，网站限制外部子窗口嵌入的安全规则）降级兜底：卡片加载 2 秒仍未回报尺寸时自动切到降级提示框，引导用户一键改开独立小窗口。
+ * - 防脚本伪造与拖拽漂移：只响应 `event.isTrusted`（真实用户触发）的点击和加载事件，并监控卡片是否被意外跳转；拖拽热区放在外层容器而非 `iframe` 内部，避免移动卡片时指针坐标系跟着漂移。
  */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';

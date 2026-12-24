@@ -1,6 +1,26 @@
 /**
- * 本机经验记忆库的数据结构与匹配算法（纯逻辑，不直接读写存储）。
- * 负责给字号偏好、页面入口、查找词、同页状态路线等记忆做归一化匹配与分数排序，供会话召回使用。
+ * 【它是干什么的】
+ * 本机经验记忆库的「数据结构定义、纯计算存取规则与文本匹配算法库」（不直接读写浏览器存储，也不发网络请求）。
+ * 它决定新学到的字号、入口、查找词怎么合并去重、保留多久、怎样从用户原话里匹配关键词并泛化成可复用经验。
+ *
+ * 【上下游关系】
+ * - 上游：`learned-experience.ts` 用它做本机经验表的增删查与容量裁剪；`session.ts`、`session-recall.ts`、`session-experience.ts`、
+ *   `interaction-experience.ts`、`arrival-experience.ts` 及网页侧召回逻辑复用它的词法匹配与提示生成函数。
+ * - 下游：仅依赖协议校验函数 `isLookupQuery` 和浏览器内置的 `Intl.Segmenter`（中文分词器），无其他运行时副作用。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 表结构与配额裁剪（`ExperienceMap` / `limitBySite`）：定义 v2 经验表中的字号、入口、查词与交互四类记录结构，
+ *    并提供按「每站上限 + 总量上限」公平截断的通用函数（默认每站 30 条、全局 200 条）。
+ * 2. 主标题字号经验维护（`recordHeadingSize` / `headingSizesAt` / `isDirectHeadingSizeGoal` / `headingSizeHints`）：
+ *    区分未复核（留 30 天）与跨页复核（留 120 天、90 天内高优先），合并同一起始字号观测次数，并把经验转成文字提示。
+ * 3. 对象泛化与分词提炼（`mentionsSubject` / `inferLookupTerm` / `scopedLabel` / `experienceWords` / `entranceIntent`）：
+ *    通过 `NFKC`（统一全角/半角字形的文本标准化）和中文分词过滤常见动词/泛词，把对象名替换为 `{object}`，提炼短意图词或技术缩写查词。
+ * 4. 具名入口与查词管理（`appliesScopedEntrance` / `recordScopedEntrance` / `scopedEntrancesAt` / `recordScopedLookup` / `scopedLookupsAt`）：
+ *    按 30 天窗口去重保存，并对意图词组做极小集合裁剪（已有更短词组覆盖同一入口时不再保留多余长组合）。
+ *
+ * 【关键防坑与边界】
+ * - 纯函数与正则安全：写表前先深拷贝避免原地改坏状态；生成正则表达式（文本模式匹配规则）前自动转义括号、点号等特殊符号，防止站点文案导致匹配崩溃。
+ * - 隐私清洗与宁缺毋滥：提取意图词前先抹除网址与邮箱防隐私进入记忆；`isDirectHeadingSizeGoal` 严格收窄快速高亮的触发句式，避免误伤复杂需求。
  */
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import { isLookupQuery } from '@webguide/shared/guide-protocol';

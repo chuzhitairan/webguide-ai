@@ -1,6 +1,11 @@
 /**
- * 悬浮球与浮窗卡片之间平滑变形过渡动画控制器。
- * 遵循系统无障碍设置（`prefers-reduced-motion`），在关闭动态效果的设备上自动跳过动画直接切换。
+ * 【它是干什么的】
+ * 浮窗状态切换过渡动画控制器：负责主浮窗初次淡入，以及在“悬浮球”与“展开卡片”之间平滑变形过渡。
+ * 【谁会用到它】
+ * `entrypoints/dock-page.ts`（切换展开/收起状态时调用 `createDockMotion`）与 `dock-drag.ts`（复用无障碍动效检测条件 `dockMotion`）。
+ * 【核心做的事】
+ * - 遵循无障碍偏好（`dockMotion`）：监听系统 `prefers-reduced-motion`（减少动态效果设置），开启该选项时自动跳过或取消动画。
+ * - 平滑进场与变形（`enter`、`between`）：用浏览器原生 Web Animations API（网页动画接口）实现卡片裁剪展开、悬浮球轻弹收起与淡入过渡。
  */
 import { clamp } from './dock-layout.js';
 

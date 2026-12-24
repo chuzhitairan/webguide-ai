@@ -1,6 +1,11 @@
 /**
- * 「共享导航经验」用户偏好开关的持久化读写工具。
- * 统一读取用户是否开启共享，并无缝兼容早期版本的旧存储键名。
+ * 【它是干什么的】
+ * 「共享导航经验」用户隐私开关的本地读写工具，统一判断当前用户是否同意拉取与贡献共享经验。
+ * 【谁会用到它】
+ * `shared-lookups.ts`、`arrival-experience.ts`、`experience-evidence-client.ts` 用它做发送前检查；设置界面调用它读取、保存并监听开关变化。
+ * 【核心做的事】
+ * - 统一存取开关：通过 `sharedExperienceEnabled` 和 `saveSharingPreference` 读写 `browser.storage.local`（扩展本地持久存储）里的开关状态。
+ * - 向下兼容旧版（`sharingPreference`）：新键（`guide-shared-lookups-enabled`）优先；若只有旧版试用同意键（`webguide-trial-consent`），沿用当时默认开启的语义。
  */
 import { browser } from 'wxt/browser';
 

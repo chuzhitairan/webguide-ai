@@ -1,6 +1,12 @@
 /**
- * 扩展端脱敏导航诊断（Agent Trace）采集与批量上报器。
- * 仅记录枚举阶段名称、相对毫秒耗时与节点计数（不采集网页文本和目标原句），按批提交到个人控制台排查。
+ * 【它是干什么的】
+ * 扩展端脱敏导航诊断（Agent Trace，记录各阶段耗时与结果的轨迹日志）采集与批量上报器，供开发者在个人控制台排查慢点与卡点。
+ * 【谁会用到它】
+ * `controller.ts` 在每次引导开始时调用 `beginNavigationTrace` 创建记录器，透传给 `session.ts`、`model-round.ts` 与 `session-experience.ts` 埋点。
+ * 【核心做的事】
+ * - 严控隐私与容量：未开启诊断登录时直接跳过；仅上报阶段名、结果状态、耗时毫秒数、数量与 `requestId`，绝不含网页文字或任务原句，并受事件条数与总时长上限约束。
+ * - 合并节流发包（`flush`）：满批或收到最终 `result` 立即上传，平时延时 750 毫秒合并批量提交；服务端 5xx 错误最多重试 1 次，4xx 错误直接停止本轮上报。
+ * - 实时核对登出状态：每次发送前都重查 `loadTraceSession()` 的通行证（Token）未变更，用户关闭诊断或切换账号后立即清空队列停止上传。
  */
 import { hostedOrigin } from '@webguide/shared/hosted';
 import { maxTraceEvents, maxTraceMs, traceBatchPath, traceBatchSize } from '@webguide/shared/navigation-trace';

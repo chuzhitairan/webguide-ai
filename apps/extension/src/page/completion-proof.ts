@@ -1,13 +1,28 @@
 /**
- * 内容脚本侧的终点真值核验器（对抗模型幻觉的最后一道防线）。
- * 与后台完成规划器（`apps/extension/src/guide/completion.ts`）成对工作：
- * 模型只能声称某个条件已完成并给出 `checks`，本模块会在真实网页里逐条重读实时 DOM 属性，
- * 并按 4 类条件分别校验语义充分性，防止“只看到按钮/导航链接就谎称已完成”：
- * - `point`：目标控件必须可用、具备可操作角色、匹配 `label`，且通过同名消歧 `provesScope`；
- * - `arrival`：编辑器到达需核对同内容区标题 + `editable:true`；定义到达需核对同组 `term` + `text`；
- *   普通界面到达需核对标题/区域 + 同内容区的正文/非链接控件或同页头当前页自指标签；
- * - `page`：核对真实的 `checked`/`selected`/字号变化/`unchanged`、收起态摘要控件或状态提示/正文声明；
- * - `disclosure`：核对折叠控件或受控面板的 `expanded` 状态。
+ * 【它是干什么的】
+ * 网页侧的终点真值核验器（防止 AI 大模型“凭空宣称任务已完成”的最后一道防线）：
+ * 当 AI 给出完成依据（`checks`）时，本模块会到真实网页里逐条重读实时状态，确认结果确实成立后才放行。
+ *
+ * 【上下游关系】
+ * - 上游：`entrypoints/guide-page.ts`（在每轮判定终点或复现历史路线时调用 `verifyPageProof` 和 `verifiesArrivalControl`）。
+ * - 下游：调用 `@webguide/shared/guide-protocol` 的单条断言匹配、`../guide/completion.ts` 的归属范围解析，
+ *   以及 `locator.ts`（范围包含判定）和 `page-semantics.ts`（术语与定义归属校验）。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 实时状态重读与门槛检查（`matchesProof`）：
+ *    逐条按编号重查真实 DOM（文档对象模型，浏览器里的网页节点树）与站点扩展状态，核对字段值与预期完全吻合且满足可见性要求。
+ * 2. 四类完成条件的充分性校验（`verifyPageProof`）：
+ *    - `point`（指向控件）：目标控件必须可用、属可操作类型、名称匹配，且通过同名控件范围消歧（`provesScope`）。
+ *    - `disclosure`（面板展开/收起）：必须核实折叠按钮或受控面板的真实展开态（`expanded`）。
+ *    - `arrival`（到达目标界面，`verifyArrival`、`arrivalScope`、`isCurrentPageTab`、`provesScopedContent`）：
+ *      编辑器需核对同内容区标题 + 可编辑区；术语页需核对同组词条 + 解释；普通界面需核对标题/区域 + 同内容区的正文、非链接控件或同页头当前页标签。
+ *    - `page`（页面状态变更，`verifyState`）：核对真实的勾选、选中、字号变化、状态未变（`unchanged`）、收起态下拉摘要或结果提示。
+ * 3. 已确认路线的到达复验（`verifiesArrivalControl`）：
+ *    复用历史路线时，允许正文标题已滚出视口（当前可见窗口），只要视口内同内容区的操作控件真实可用即可确认到达。
+ *
+ * 【关键防坑与边界】
+ * - 对抗模型幻觉：仅看到导航菜单里的链接或按钮文字不能算“已到达该页面”，必须同时在同一内容区内查到真实正文、编辑器或当前页自指标签。
+ * - 隐藏状态严格受限：`stateOnly`（收起后仅剩状态可读、不在视口的证据）只在勾选、未变动、受控面板展开态等限定场景放行，绝不冒充可见控件。
  */
 import { matchesEvidenceCheck, pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';

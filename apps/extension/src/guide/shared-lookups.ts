@@ -1,9 +1,28 @@
 /**
- * 扩展端 v2 共享经验治理客户端：
- * 1. 读目录：请求 `GET /api/v2/experience/catalog`（走后端 Redis 缓存），本地缓存 24 小时并按站点合并并发读；
- * 2. 交候选：将本地核验过的新经验写入离线发件箱并提交 `POST /api/v2/experience/candidates`（进入候选池待审核）；
- * 3. 领凭据与报核验：采用共享经验时异步向 `POST /api/v2/experience/distributions` 领取有时效的分发凭据，
- *    完成或失配后再携带凭据上报 `POST /api/v2/experience/outcomes`，防止匿名伪造统计。
+ * 【它是干什么的】
+ * 扩展端对接「v2 共享经验治理服务」的网络与本地缓存客户端。它负责拉取云端已审核的站点导航经验、把本机新学到
+ * 的经验排队贡献给审核池，并在真正采用共享经验时走「领凭据 → 报核验」闭环，保证共享目录持续迭代且不被刷脏。
+ *
+ * 【上下游关系】
+ * - 上游：`session-experience.ts` 在会话预拉、召回、保存和收尾上报阶段统一调用本模块导出的 5 个函数。
+ * - 下游：用 `sharing-preferences.ts` 检查用户是否开启共享；用 `browser.storage.local`（扩展长期本地存储）持久化缓存与发件箱；
+ *   经 HTTP（网络通信协议）对接后端 `/api/v2/experience/{catalog,candidates,distributions,outcomes}` 四个治理接口。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 匿名安装号与目录缓存（`getInstallId` / `readCache` / `saveCache`）：生成并保存本机随机 UUID（全局唯一编号），
+ *    按站点缓存云端经验 24 小时并按最近检查时间保留上限条数。
+ * 2. 目录拉取与限时首读（`refresh` / `prepareSharedLookups` / `sharedExperienceFor`）：同站并发拉取自动合并为一次请求；
+ *    优先命中未过期缓存，首次无缓存时最多等待 650 毫秒，超时先返回空数组让后台慢慢落盘，不拖慢当前引导。
+ * 3. 离线发件箱与候选提交（`updateOutbox` / `flush` / `contributeSharedExperience`）：经格式校验的新经验先去重入队，
+ *    再顺序 POST 提交到候选池；仅收到 2xx 成功或 400 永久格式错才出队，断网时保留到下次引导自动补发。
+ * 4. 分发凭据与结果核验（`issueDistributionCredential` / `reportGovernedOutcome`）：采用共享经验时异步领取绑定
+ *    `installId` 与版本编号 `versionId` 的短期凭据，结束后携凭据上报 `matched` 或 `mismatch`。
+ *
+ * 【关键防坑与边界】
+ * - 隐私开关与无阻断网络：所有操作均先检查 `sharedExperienceEnabled()` 和站点白名单；请求一律不带 Cookie（浏览器登录凭证）、
+ *   禁自动跳转、限 2 秒超时并静默吞错，绝不影响主流程。
+ * - 防并发覆盖与防刷统计：缓存写（`cacheWrites`）、发件箱写（`updates`）与发送（`sending`）各自走串行队列防止多窗口互相覆盖；
+ *   结果上报必须出示服务端先前签发的有时效分发凭据，避免匿名伪造核验数据。
  */
 import { browser } from 'wxt/browser';
 import { isExperienceKey } from '@webguide/shared/arrival-hint';

@@ -1,5 +1,11 @@
 /**
- * 浮窗折叠态「品牌悬浮球」的共享 CSS 样式片段（供 `dock-page.ts` 与 `compact-guide.ts` 的 Shadow DOM 复用）。
+ * 【它是干什么的】
+ * 品牌悬浮球的共享 CSS（层叠样式表，控制界面外观的样式代码）片段，用于统一主浮窗折叠球与引导状态球的视觉样式。
+ * 【谁会用到它】
+ * `compact-guide.ts` 和 `entrypoints/dock-page.ts`——它们会把这段样式注入各自的 Shadow DOM（影子 DOM，隔离网页样式的封装容器）中。
+ * 【核心做的事】
+ * - 复用主题颜色变量（`theme.css`）与 `ballSize`，定义圆形渐变底座、悬停光晕、拖拽光标和键盘聚焦外框。
+ * - 绘制品牌双圆角方块徽标，按状态属性切换待确认/暂停/完成配色，并在系统允许动态效果时提供按压与拖拽缩放反馈。
  */
 import { ballSize } from './dock-layout.js';
 import theme from '../ui/theme.css?raw';

@@ -1,6 +1,25 @@
 /**
- * 扩展端托管网关与诊断 OAuth 客户端。
- * 实现 GitHub 双层 PKCE 授权登录、会话持久化，以及消费后端 `/api/v2/guide/stream` 的 SSE 流式引导与断连取消。
+ * 【它是干什么的】
+ * 扩展端对接「WebGuide 托管网关」与「诊断日志服务」的认证和流式通信客户端。它负责让用户通过 GitHub
+ * 安全登录并保存短期登录态，以及在托管模式下接收后端实时推送的引导进度和最终决策。
+ *
+ * 【上下游关系】
+ * - 上游：`model-client.ts` 调用 `chooseHosted` 发起托管推理；`controller.ts` 和 `trace-recorder.ts` 读取登录态；设置页触发登录/退出函数。
+ * - 下游：调用 `browser.storage.session`（浏览器关闭即清空的临时存储）与弹窗标签 API（浏览器窗口接口），并经 HTTP/SSE（服务器事件流）连接托管后端。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 双套会话管理（`loadHostedSession` / `loadTraceSession`）：分别读写「托管引导」和「诊断轨迹」两份独立会话，
+ *    每次读取都会校验通行证（Token）格式合法且尚未过期。
+ * 2. GitHub PKCE（防授权码被截获的一次性校验机制）弹窗登录与登出（`signInHosted` / `signInTrace` / `signOutHosted` / `signOutTrace`）：
+ *    生成随机校验码和 SHA-256（不可逆哈希摘要）挑战值，用独立小窗打开授权页并轮询 `/exchange` 换取会话，取消或超时自动关窗并通知 `/cancel`。
+ * 3. SSE 流式事件解析（`readHostedEvents`）：持续解码服务器推送的数据块，按 `\n\n` 切分事件帧，逐条核对 `requestId`、
+ *    连续序号 `sequence` 和状态机顺序（`accepted` → `progress` → `decision` → `done`/`error`）。
+ * 4. 托管推理入口（`chooseHosted`）：生成随机 `requestId`、套上 22 秒总超时向托管接口发请求，处理 401 失效/429 繁忙/422 脱敏拒收并透传阶段进度。
+ *
+ * 【关键防坑与边界】
+ * - 通信与登录安全：所有请求不携带浏览器 Cookie（登录状态凭证，`credentials: 'omit'`）且禁用自动重定向（`redirect: 'error'`）；
+ *   弹窗前严格核对授权地址必须属于官方 `hostedOrigin` 且匹配当前 `loginId`；关闭诊断上传时立刻清除本机会话，不依赖远端登出结果。
+ * - 流式与并发边界：SSE 文本缓冲上限 196,608 字节防撑爆内存，并在 `finally` 中释放流锁；遇 401 删除会话前先比对当前通行证是否一致，避免误删用户刚重新登录的新会话。
  */
 import { browser } from 'wxt/browser';
 import { hostedAuthPath, hostedErrors, hostedGuidePath, hostedOrigin, hostedProgress, isHostedSecret } from '@webguide/shared/hosted';

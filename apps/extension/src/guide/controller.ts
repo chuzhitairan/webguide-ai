@@ -1,7 +1,22 @@
 /**
- * 单窗口引导生命周期控制器（位于后台 Service Worker 与纯状态机 `GuideSession` 之间）。
- * 职责划分：本模块负责与浏览器外壳强相关的状态——MV3 休眠恢复检查点、跨标签页返回、
- * 模型配置与托管登录校验、侧栏/浮窗/悬浮球紧凑态同步；纯导航推理循环则完全委托给 `GuideSession`。
+ * 【它是干什么的】
+ * 单个浏览器窗口的引导任务总管家，运行在 MV3（Chrome 第三代扩展规范）后台 Service Worker（后台服务脚本）与纯推理状态机 `session.ts` 之间。
+ * 它专门处理「与浏览器外壳强相关」的脏活累活——比如后台休眠后恢复进度、跨标签页回到原任务、校验模型配置与托管登录、同步侧栏与悬浮球状态，把纯推理逻辑交给 `session.ts`（引导推理状态机）。
+ *
+ * 【上下游关系】
+ * - 上游调用：由 `entrypoints/background.ts` 为每个打开的浏览器窗口按需创建并转发用户控制指令。
+ * - 下游调度：向下驱动 `browser-link.ts`（连接网页）、`session.ts`（引导推理状态机）、`model-client.ts` & `model-providers.ts`（模型配置与请求）、`hosted-client.ts`（托管登录检查）、`session-experience.ts`（加载导航经验）与 `trace-recorder.ts`（记录诊断数据）。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 检查点恢复与串行保存（`ready`、`save`、`syncSavedTaskTab`）：后台被浏览器唤醒时从 `storage.session`（会话级存储）认回未完成的目标、已用额度和原标签页，写入时排进串行 `Promise`（异步任务）队列防止乱序覆盖。
+ * 2. 视图状态与状态球同步（`update`、`refreshCompact`、`setCompact`）：更新并广播窗口级界面状态，并在浮窗/侧栏收起时把当前状态同步给网页内的紧凑状态球。
+ * 3. 启动任务与组装依赖（`start`）：校验自配 API（应用程序接口）密钥或托管会话，保存普通设置到 `storage.local`（本地存储）、密钥仅存 `storage.session`，随后加载经验与诊断记录器，组装引导会话并用 `bindGuide` 连上标签页。
+ * 4. 暂停、停止与跨标签返回（`pause`、`resumePaused`、`stop`、`returnToTask`）：支持随时暂停/恢复；切到别的标签页后点击「回到原页继续」可激活原标签，甚至在后台休眠后核对配置自动续跑。
+ * 5. 控制指令分发与收尾清理（`control`、`detach`、`dispose`）：统一承接前端发来的 `GuideControl`（前端控制指令）；任务完成后延迟几秒再断开页面连接，让用户看清最后一个高亮提示，关窗时彻底释放资源。
+ *
+ * 【关键防坑与边界】
+ * - 单调代次防串台（`action` 计数器）：每当新开任务、停止或关窗时 `action` 自增，所有异步流程醒来后都核对代次是否一致，立即作废过期的加载、连接或状态回调。
+ * - 密钥隐私与首请重试保护：模型 API 密钥绝不落盘到持久化 `storage.local`，关闭浏览器即清空；若第 1 次请求因密钥/权限报错暂停，改好后继续会重置已用次数以保留首轮联网搜索机会。
  */
 import { browser } from 'wxt/browser';
 import type { ModelConfig } from '@webguide/model-client/guide';

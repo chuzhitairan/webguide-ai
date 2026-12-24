@@ -1,6 +1,12 @@
 /**
- * 单轮模型思考的「补看证据去重与增量读取」辅助模块。
- * 记录本轮已向网页查询过的控件/关键词，防止模型反复补看同一元素浪费请求额度，并保持证据总量在上限内。
+ * 【它是干什么的】
+ * 单轮引导的「页面证据池与补看去重器」，统一管理当前快照里的元素编号和增量补看记录，避免模型反复查询同一区域浪费额度。
+ * 【谁会用到它】
+ * `session.ts` 在每轮观察中用 `createRoundEvidence` 和 `queryKey` 管理证据；`model-round.ts` 复用其实例执行纠错补看。
+ * 【核心做的事】
+ * - 查询归一化去重：通过 `queryKey` 规范化 `search`/`region`/`inspect` 三类查询，`newQueries` 过滤已查项并限制单次最多 3 条且不超总上限。
+ * - 统一管理节点与补看记录：把首次快照和后续补看结果合并进 `nodes` 映射表，供核验与决策按编号查找控件。
+ * - 支持取消与换页重置：读取前后检查 `AbortSignal`（异步取消信号），失败的查询同样登记防重复试探，重采快照时用 `reset` 彻底清空旧代次数据。
  */
 import { guideReadLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';

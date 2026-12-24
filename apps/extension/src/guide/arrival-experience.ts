@@ -1,6 +1,12 @@
 /**
- * 同站跳转「到达线索（Arrival Hint）」客户端。
- * 用匿名哈希查询或上报“从哪个页面出发、点同名链接后会落到哪个区域”，帮助下次优先搜索正确区域。
+ * 【它是干什么的】
+ * 同站跨页「到达线索（Arrival Hint）」的脱敏证据构造与查询工具，帮大模型在首轮就知道应优先去哪个页面区域找目标链接。
+ * 【谁会用到它】
+ * `session-experience.ts` 调用 `recallArrivalHint` 预查线索并用 `arrivalEvidence` 生成上报证据；`session.ts` 与 `model-round.ts` 复用返回类型。
+ * 【核心做的事】
+ * - 构造脱敏到达证据（`arrivalEvidence`）：仅在开启共享、HTTPS（加密网页）同源（协议/域名/端口一致）跳转且目标提及链接名时，产出仅含哈希（不可逆指纹）与区域类别的证据。
+ * - 限时查询历史线索（`recallArrivalHint`）：凭站点和匿名哈希发 650 毫秒超时的无凭证请求，避免慢网拖累首轮引导。
+ * - 组装模型提示文案：把后端返回的区域代码（正文区、导航区、侧栏、网页内）包装成标准提示（`ExperienceHint`），仍由当前网页现场核对。
  */
 import { arrivalHintUrl, parseArrivalHint } from '@webguide/shared/arrival-hint';
 import type { ArrivalEvidence } from '@webguide/shared/arrival-hint';

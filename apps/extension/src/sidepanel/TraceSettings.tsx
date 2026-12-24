@@ -1,6 +1,14 @@
 /**
- * 「导航诊断（Trace）」开关与独立登录管理组件。
- * 使用独立于托管模式的 GitHub 会话，用户开启后才将脱敏后的阶段耗时上传到个人控制台查看。
+ * 【它是干什么的】
+ * 「导航诊断（Trace，链路阶段耗时记录）」的折叠开关与独立登录组件，用于控制是否把脱敏后的引导阶段数据上传到个人控制台。
+ *
+ * 【谁会用到它】
+ * 渲染在主界面 `src/sidepanel/App.tsx` 的任务表单下方，方便需要排查耗时与失败原因的用户按需开启。
+ *
+ * 【核心做的事】
+ * - 挂载时调用 `src/guide/hosted-client.ts` 的 `loadTraceSession` 检查独立的诊断 GitHub（代码托管平台）登录态。
+ * - 点击按钮切换开启/关闭诊断上传（调用 `signInTrace` / `signOutTrace`），并用 `AbortController`（异步取消控制器）支持随时取消登录。
+ * - 明确向用户说明上传内容仅含阶段、耗时和结果，不含任务原文、网页正文与截图。
  */
 import { useEffect, useRef, useState } from 'react';
 import { loadTraceSession, signInTrace, signOutTrace } from '../guide/hosted-client.js';

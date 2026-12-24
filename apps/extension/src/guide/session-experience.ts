@@ -1,6 +1,25 @@
 /**
- * 单次引导会话的「本机经验 + 云端共享经验」统一调度桥梁。
- * 会话启动时预拉站点 v2 治理目录、合并本地与云端召回结果，并在采用共享经验时异步领取分发凭据与上报核验。
+ * 【它是干什么的】
+ * 单次引导会话的「本机经验 + 云端共享经验」统一调度桥梁。它在任务启动时把各类经验的读取、合并、保存、
+ * 凭据领取与结果回传打包成标准接口，让主状态机不用关心数据究竟来自本地存储还是云端目录。
+ *
+ * 【上下游关系】
+ * - 上游：`controller.ts` 在开启或恢复引导时调用 `loadSessionExperience`，把返回的经验能力注入 `session.ts` 与 `session-recall.ts`。
+ * - 下游：本地存储读写走 `learned-experience.ts`；云端目录与治理上报走 `shared-lookups.ts`；到达线索走 `arrival-experience.ts`
+ *   与 `experience-evidence-client.ts`；跨页脱敏转换走 `interaction-experience.ts`。
+ *
+ * 【文件内部主要干哪几件事】
+ * 1. 按站点缓存共享目录（`sharedCatalog`）：会话启动即预拉起始站点目录，同一会话内同站复用一次请求，并登记每条经验对应的站点与版本号（`versionId`）。
+ * 2. 分发凭据与结果回传（`ensureCredential` / `markExperienceUsed` / `reportExperienceOutcome`）：采用共享经验时异步（后台不卡界面地）领取短期凭据，
+ *    核验结束或失配后携凭据上报，每条经验在单次会话里只领一次、只报一次。
+ * 3. 到达线索接入（`arrivalExperience` / `verifiedArrival`）：预查同站历史跳转线索并记住命中的 `hintId`，真正确认跨页到达后异步上报匿名到达证据。
+ * 4. 多类经验读写封装：统一装配 `interactionExperience`（交互与跨页路线）、`entranceExperience`（入口与查词）和 `headingExperience`（主标题字号），
+ *    读时合并本机与云端，存时先落本机再视规则贡献共享候选池。
+ *
+ * 【关键防坑与边界】
+ * - 隐私裁剪防泄密：含具名对象（`object`）或局部面板（`panel`）的交互步、入口本机快捷定位（`repeats`）都只存本地不外传；跨页跳转先经
+ *   `sharedNavigationHop` 转为哈希摘要（不可逆指纹）再贡献。
+ * - 过期任务拦截与静默容错：上报前先用 `isCurrent()` 确认任务仍在进行中，且所有云端共享/核验异常都静默吸收，绝不影响当前页面引导。
  */
 import { isSharedInteraction, isSharedNavigation } from '@webguide/shared/shared-lookup';
 import type { GovernedSharedExperience } from '@webguide/shared/shared-lookup';

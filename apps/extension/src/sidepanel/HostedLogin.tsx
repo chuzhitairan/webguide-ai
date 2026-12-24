@@ -1,6 +1,13 @@
 /**
- * 「托管模式」GitHub 登录卡片组件（嵌入在主界面设置区）。
- * 负责发起邀请制托管 OAuth 登录、展示登录态与退出登录，不触碰模型推理细节。
+ * 【它是干什么的】
+ * 「WebGuide 托管模式」的 GitHub（代码托管平台）账号登录卡片组件，用来完成邀请制托管服务的登录、状态展示与退出。
+ *
+ * 【谁会用到它】
+ * 当用户在主界面 `src/sidepanel/App.tsx` 中将模型服务切换为「WebGuide 托管」时自动渲染。
+ *
+ * 【核心做的事】
+ * - 调用 `src/guide/hosted-client.ts` 的 `signInHosted` 发起外部 OAuth（开放授权登录）流程，并用 `AbortController`（浏览器异步取消控制器）支持中途点击「取消登录」或组件卸载时自动中止。
+ * - 展示当前登录状态与错误/超时提示，点击「退出托管」后调用 `signOutHosted` 并通知主界面暂停正在进行的引导任务。
  */
 import { useEffect, useRef, useState } from 'react';
 import { signInHosted, signOutHosted } from '../guide/hosted-client.js';

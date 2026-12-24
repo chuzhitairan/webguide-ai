@@ -1,6 +1,12 @@
 /**
- * 本机浏览器存储（`browser.storage.local`）中的经验持久化读写层。
- * 负责将扩展在本机学到的入口、查找词、主标题字号及操作路线序列化保存、按站点召回和容量裁剪。
+ * 【它是干什么的】
+ * 本机经验库的浏览器存储读写层，负责把扩展学到的字号、入口、查词和交互路线安全存进本机，并支持按站点读回。
+ * 【谁会用到它】
+ * `session-experience.ts` 调用这里的全部读写函数；`session.ts` 与 `page-messages.ts` 复用导出的字号经验类型。
+ * 【核心做的事】
+ * - 串行队列与旧版迁移（`withMap` / `loadMap`）：在 `browser.storage.local`（扩展本地持久存储）读写 `v2` 经验表时排队串行执行，防止多窗口互相覆盖，并自动迁移 `v1` 旧数据。
+ * - 四类经验存取与意图识别：结合 `experience-map.ts` 和 `interaction-experience.ts` 读写字号、入口、查找词、交互路线，并用 `headingSizeDirection` 判断目标是要调大还是调小标题字号。
+ * - 加盐复核与实验模式（`saveHeadingSize` / `readExperienceComparison`）：在临时会话存储里保存加盐 SHA-256（加随机数的不可逆指纹）样本，确认跨两篇不同文章都生效才晋升为已复核经验。
  */
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';

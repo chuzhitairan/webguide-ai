@@ -1,6 +1,14 @@
 /**
- * 「共享导航经验」首次引导弹窗与设置开关组件。
- * 让用户显式开启或关闭经验共享（默认询问，绝不静默上报），并将选择同步到本机存储。
+ * 【它是干什么的】
+ * 「共享导航经验」的首次知情弹窗与后续设置管理组件，确保用户先明确同意才会参与经验共享，绝不静默上传。
+ *
+ * 【谁会用到它】
+ * 渲染在主界面 `src/sidepanel/App.tsx` 底部，由主界面传入当前共享开关状态与变更回调。
+ *
+ * 【核心做的事】
+ * - 首次使用（开关状态未决定）时自动打开原生 `<dialog>`（模态弹窗）说明分享字段与隐私边界，直接关闭弹窗会默认保存为「暂不开启」。
+ * - 非首次使用时折叠成底部「经验共享」设置区，用户可随时重新打开弹窗切换开关。
+ * - 调用 `src/guide/sharing-preferences.ts` 的 `saveSharingPreference` 持久化选择，并防止保存期间重复点击。
  */
 import { useEffect, useRef, useState } from 'react';
 import { saveSharingPreference } from '../guide/sharing-preferences.js';

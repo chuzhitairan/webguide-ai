@@ -1,6 +1,14 @@
 /**
- * 浮窗卡片与独立小窗口的前端挂载入口（对应 `dock.html`）。
- * 安全门禁：先向后台完成 `dockRegister` 一次性口令登记，只有后台校验通过后才渲染 React `<App dock />`。
+ * 【它是干什么的】
+ * 浮窗卡片与独立小窗口的前端启动入口（对应 `dock.html`），负责在通过后台安全验明正身后挂载主界面。
+ *
+ * 【谁会用到它】
+ * 会被两种外壳加载：一是网页宿主脚本 `entrypoints/dock-page.ts` 嵌入的 `iframe`（网页内嵌子窗口），二是降级时由 `src/guide/window-dock.ts` 弹出的独立小窗口。
+ *
+ * 【核心做的事】
+ * - 从网址查询参数解析目标浏览器窗口编号（`windowId`），确保关联到正确的引导窗口。
+ * - 内嵌模式通过 `postMessage`（跨窗口安全传话机制）接收一次性登记口令，独立小窗模式则轮询重试向后台发起 `dockRegister` 登记。
+ * - 只有后台校验通过后，才用 React（前端界面框架）渲染 `<App dock />`（`src/sidepanel/App.tsx`），防止恶意网页直接打开扩展页操控引导。
  */
 import { createRoot } from 'react-dom/client';
 import { browser } from 'wxt/browser';
