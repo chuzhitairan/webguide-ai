@@ -1,3 +1,7 @@
+/**
+ * 扩展后台调用大模型的统一客户端入口。
+ * 自动整合内置静态站点经验、按用户配置切换「自带 API Key 直连」或「托管 SSE 网关」，并执行响应校验与错误分类。
+ */
 import catalog from '@webguide/shared/experience-catalog.json';
 import { createModelGuide, ModelRequestError, requestsWebSearch } from '@webguide/model-client/guide';
 import type { ModelConfig } from '@webguide/model-client/guide';

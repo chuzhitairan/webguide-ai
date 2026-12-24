@@ -1,3 +1,7 @@
+/**
+ * 悬浮球与浮窗标题栏的指针拖拽、键盘方向键微调及点击区分交互封装。
+ * 通过移动阈值区分“单击展开”与“拖拽换位”，松手后自动吸边并持久化停靠位置。
+ */
 import { ballTravel, clamp, dockGutter, dockPositionFrom } from './dock-layout.js';
 import type { DockPosition } from './dock-layout.js';
 import { dockMotion } from './dock-motion.js';

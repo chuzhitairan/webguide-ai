@@ -1,3 +1,7 @@
+/**
+ * 浮窗与悬浮球的屏幕坐标计算、视口安全边界夹紧及响应式重排工具。
+ * 负责窗口缩放时自动防出界、记住用户偏好的左右侧停靠比例，避免浮窗跑出屏幕外。
+ */
 export const dockPositionKey = 'webguide-dock-position';
 export const guideLayoutChanged = 'webguide-guide-layout';
 export const dockGutter = 12;

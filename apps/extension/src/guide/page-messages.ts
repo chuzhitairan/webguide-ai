@@ -1,3 +1,7 @@
+/**
+ * 扩展内部「后台会话 ↔ 网页观察脚本（guide-page）」的长连接通信协议定义。
+ * 约定页面观察、按需补看、高亮渲染、点击事件上报与浮窗自定义标签名称（供过滤自身 UI 使用）。
+ */
 import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { CompactState } from './control-messages.js';
 import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';

@@ -1,3 +1,7 @@
+/**
+ * 浮窗卡片与独立小窗口的前端挂载入口（对应 `dock.html`）。
+ * 安全门禁：先向后台完成 `dockRegister` 一次性口令登记，只有后台校验通过后才渲染 React `<App dock />`。
+ */
 import { createRoot } from 'react-dom/client';
 import { browser } from 'wxt/browser';
 import { dockRegister } from '../../src/guide/control-messages.js';

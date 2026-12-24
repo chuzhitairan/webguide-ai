@@ -1,3 +1,7 @@
+/**
+ * 本机浏览器存储（`browser.storage.local`）中的经验持久化读写层。
+ * 负责将扩展在本机学到的入口、查找词、主标题字号及操作路线序列化保存、按站点召回和容量裁剪。
+ */
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';
 import type { ExperienceMap, HeadingSizeExperience, ScopedEntrance, ScopedLookup, SizeDirection } from './experience-map.js';

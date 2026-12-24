@@ -1,3 +1,7 @@
+/**
+ * 扩展内部「UI 界面 ↔ 后台总控」的消息协议与存储键总表。
+ * 统一定义控制指令（开始/停止/收起/提交回答）、状态广播、浮窗同步事件和本地存储键名。
+ */
 import type { GuideStatus } from './session.js';
 import type { ModelSettings } from './model-providers.js';
 

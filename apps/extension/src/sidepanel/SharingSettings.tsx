@@ -1,3 +1,7 @@
+/**
+ * 「共享导航经验」首次引导弹窗与设置开关组件。
+ * 让用户显式开启或关闭经验共享（默认询问，绝不静默上报），并将选择同步到本机存储。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { saveSharingPreference } from '../guide/sharing-preferences.js';
 

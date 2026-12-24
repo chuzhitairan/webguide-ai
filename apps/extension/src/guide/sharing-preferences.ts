@@ -1,3 +1,7 @@
+/**
+ * 「共享导航经验」用户偏好开关的持久化读写工具。
+ * 统一读取用户是否开启共享，并无缝兼容早期版本的旧存储键名。
+ */
 import { browser } from 'wxt/browser';
 
 const sharingKey = 'guide-shared-lookups-enabled';

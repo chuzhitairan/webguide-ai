@@ -1,3 +1,7 @@
+/**
+ * 本机经验记忆库的数据结构与匹配算法（纯逻辑，不直接读写存储）。
+ * 负责给字号偏好、页面入口、查找词、同页状态路线等记忆做归一化匹配与分数排序，供会话召回使用。
+ */
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import { isLookupQuery } from '@webguide/shared/guide-protocol';
 import type { LookupSuggestion } from '@webguide/shared/guide-protocol';

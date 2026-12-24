@@ -1,3 +1,7 @@
+/**
+ * 联网搜索结果网址筛选与安全过滤模块。
+ * 在模型附带联网搜索来源时，按目标相关度排序并校验公开网址格式，交给用户确认是否打开外部网页。
+ */
 import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
 
 const markdownSuffix = /\.(?:md|markdown)$/i;

@@ -1,3 +1,7 @@
+/**
+ * 网页端用户操作轨迹捕捉器。
+ * 监听用户在当前页面的真实点击与开关状态变更，等下一次观察复验状态确实生效后，把有效步骤交给后台学习。
+ */
 import { interactionStepLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';
 import { observedStep, sameInteraction, sameInteractionScope } from '../guide/interaction-experience.js';

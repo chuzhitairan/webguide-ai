@@ -1,3 +1,7 @@
+/**
+ * 扩展端托管网关与诊断 OAuth 客户端。
+ * 实现 GitHub 双层 PKCE 授权登录、会话持久化，以及消费后端 `/api/v2/guide/stream` 的 SSE 流式引导与断连取消。
+ */
 import { browser } from 'wxt/browser';
 import { hostedAuthPath, hostedErrors, hostedGuidePath, hostedOrigin, hostedProgress, isHostedSecret } from '@webguide/shared/hosted';
 import type { HostedError, HostedProgress } from '@webguide/shared/hosted';

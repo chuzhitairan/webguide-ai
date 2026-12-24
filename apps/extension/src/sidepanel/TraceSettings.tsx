@@ -1,3 +1,7 @@
+/**
+ * 「导航诊断（Trace）」开关与独立登录管理组件。
+ * 使用独立于托管模式的 GitHub 会话，用户开启后才将脱敏后的阶段耗时上传到个人控制台查看。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { loadTraceSession, signInTrace, signOutTrace } from '../guide/hosted-client.js';
 

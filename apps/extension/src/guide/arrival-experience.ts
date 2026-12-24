@@ -1,3 +1,7 @@
+/**
+ * 同站跳转「到达线索（Arrival Hint）」客户端。
+ * 用匿名哈希查询或上报“从哪个页面出发、点同名链接后会落到哪个区域”，帮助下次优先搜索正确区域。
+ */
 import { arrivalHintUrl, parseArrivalHint } from '@webguide/shared/arrival-hint';
 import type { ArrivalEvidence } from '@webguide/shared/arrival-hint';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';

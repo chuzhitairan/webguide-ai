@@ -1,3 +1,7 @@
+/**
+ * 同页多步状态操作与跨页导航路线的抽象模型与脱敏转换器。
+ * 将用户实际验证过的点击/勾选轨迹提炼成不含 URL 和隐私输入的可复用步骤，并在目标页核对每一跳摘要。
+ */
 import { interactionFields } from '@webguide/shared/guide-protocol';
 import type { Evidence, InteractionStep } from '@webguide/shared/guide-protocol';
 import type { NavigationCompletion, SharedNavigationHop } from '@webguide/shared/shared-lookup';

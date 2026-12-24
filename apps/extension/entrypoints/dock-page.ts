@@ -1,3 +1,7 @@
+/**
+ * 注入到普通网页的浮窗宿主脚本（Content Script，由后台按需注入）。
+ * 在网页顶层创建 Shadow DOM 容器以隔离页面样式，内部承载跨源 `dock.html` iframe、悬浮球拖拽与 CSP 降级提示。
+ */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { dockClose, dockFallback, dockMessage, dockRegister, dockRestore } from '../src/guide/control-messages.js';

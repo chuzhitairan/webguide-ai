@@ -1,3 +1,7 @@
+/**
+ * 「托管模式」GitHub 登录卡片组件（嵌入在主界面设置区）。
+ * 负责发起邀请制托管 OAuth 登录、展示登录态与退出登录，不触碰模型推理细节。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { signInHosted, signOutHosted } from '../guide/hosted-client.js';
 

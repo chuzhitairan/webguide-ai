@@ -1,3 +1,7 @@
+/**
+ * 同标签页多跳导航轨迹追踪器。
+ * 在一次引导会话中串联用户的链接点击与页面跳转，核验走通后沉淀为可复用的跨页路线或到达线索。
+ */
 import { interactionKeys, navigationStepLimit, verifiedNavigation } from './interaction-experience.js';
 import type { InteractionExperience, NavigationClick } from './interaction-experience.js';
 

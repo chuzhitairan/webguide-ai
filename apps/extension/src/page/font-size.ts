@@ -1,3 +1,7 @@
+/**
+ * 网页主标题字号测量工具（专用于「调大/调小字体」类任务的确定性效果核验）。
+ * 在用户点击前后测量同一 DOM 文字节点的真实计算字号（px），确认字号确实按目标方向发生变化。
+ */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 
 type TextIdentity = Pick<Evidence, 'role' | 'label'>;

@@ -1,3 +1,7 @@
+/**
+ * 网页目标元素高亮框与文字气泡渲染器（基于 Driver.js）。
+ * 只负责在真实元素上画出醒目蓝框与操作提示，绝不替用户代点，把点击和键盘控制权完整留给用户。
+ */
 import { driver } from 'driver.js';
 import { guideLayoutChanged } from './dock-layout.js';
 

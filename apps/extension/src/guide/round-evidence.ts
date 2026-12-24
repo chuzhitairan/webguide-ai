@@ -1,3 +1,7 @@
+/**
+ * 单轮模型思考的「补看证据去重与增量读取」辅助模块。
+ * 记录本轮已向网页查询过的控件/关键词，防止模型反复补看同一元素浪费请求额度，并保持证据总量在上限内。
+ */
 import { guideReadLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';
 

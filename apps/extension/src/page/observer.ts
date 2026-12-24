@@ -1,3 +1,7 @@
+/**
+ * 网页实时变化监听器（DOM 变动、点击、表单提交、路由切换与页面隐藏）。
+ * 过滤掉扩展自身浮窗产生的变动，只在真实网页发生变化后通知后台刷新观察或判定下一步。
+ */
 import { isGuideUi } from '../guide/page-messages.js';
 
 type PageEvent = 'page-left' | 'page-route' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';

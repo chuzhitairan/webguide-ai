@@ -1,3 +1,7 @@
+/**
+ * 模型服务商预设清单与设置校验器。
+ * 内置 17 个国内外常见模型预设（DeepSeek、OpenAI、Gemini、通义、智谱等）以及自定义/托管选项的默认地址与恢复逻辑。
+ */
 import { modelEndpoint, parseModelAddress } from '@webguide/model-client/model-endpoint';
 import { configureModel } from '@webguide/model-client/model-transport';
 import type { ModelConfig } from '@webguide/model-client/model-transport';

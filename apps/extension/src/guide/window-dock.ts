@@ -1,3 +1,7 @@
+/**
+ * 后台按浏览器窗口管理的「浮窗卡片 / 独立小窗 / 悬浮球」状态机与安全登记中心。
+ * 负责 MV3 后台休眠后的 `storage.session` 恢复、一次性 `registration` 口令与 `documentId` 鉴权、以及切标签自动跟随。
+ */
 import { browser } from 'wxt/browser';
 import type { Browser } from 'wxt/browser';
 import { isWebAddress } from './browser-link.js';

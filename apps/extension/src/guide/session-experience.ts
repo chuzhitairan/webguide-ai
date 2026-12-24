@@ -1,3 +1,7 @@
+/**
+ * 单次引导会话的「本机经验 + 云端共享经验」统一调度桥梁。
+ * 会话启动时预拉站点 v2 治理目录、合并本地与云端召回结果，并在采用共享经验时异步领取分发凭据与上报核验。
+ */
 import { isSharedInteraction, isSharedNavigation } from '@webguide/shared/shared-lookup';
 import type { GovernedSharedExperience } from '@webguide/shared/shared-lookup';
 import { arrivalEvidence, recallArrivalHint } from './arrival-experience.js';

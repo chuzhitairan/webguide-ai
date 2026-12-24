@@ -1,3 +1,7 @@
+/**
+ * 引导中断异常（`GuideInterrupted`）与单次请求诊断结果类型定义。
+ * 区分用户切标签、页面跳转、用户主动停止等正常中断与真正的模型/网络故障，避免误报错误。
+ */
 import type { ModelFailure } from '@webguide/model-client/guide';
 import type { DecisionRejection } from '@webguide/shared/decision';
 

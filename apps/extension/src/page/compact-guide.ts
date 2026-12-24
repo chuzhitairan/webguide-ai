@@ -1,3 +1,7 @@
+/**
+ * 网页内极简状态条与悬浮球 UI（引导进行中收起主卡片后显示在页面边缘）。
+ * 用 Shadow DOM 隔离样式，只展示当前指引提示、展开/暂停/停止按钮，不遮挡用户操作网页。
+ */
 import { browser } from 'wxt/browser';
 import { compactGuideTag } from '../guide/page-messages.js';
 import type { CompactState } from '../guide/control-messages.js';

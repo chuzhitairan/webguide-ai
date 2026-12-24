@@ -1,3 +1,7 @@
+/**
+ * 「使用指南」弹出说明对话框组件。
+ * 向首次使用或需要查阅的用户展示扩展的基本用法、快捷操作与隐私边界说明。
+ */
 import { useRef } from 'react';
 
 export function QuickGuide() {

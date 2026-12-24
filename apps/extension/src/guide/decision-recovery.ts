@@ -1,3 +1,7 @@
+/**
+ * 模型决策被本地校验拒收后的「纠错话术与自动补看策略」。
+ * 当模型返回无效编号、漏写证明或张冠李戴时，生成 500 字内的纠错提示并推算需要向网页补查的证据。
+ */
 import type { DecisionRejection } from '@webguide/shared/decision';
 import { pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, GuideRequest, InvalidDecisionShape, ReadQuery } from '@webguide/shared/guide-protocol';

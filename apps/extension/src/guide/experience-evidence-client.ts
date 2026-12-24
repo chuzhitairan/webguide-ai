@@ -1,3 +1,7 @@
+/**
+ * 到达线索证据的轻量 HTTP 上报封装（POST `/api/v1/experience/evidence`）。
+ * 仅在用户开启经验共享时静默发送，任何网络超时或失败都会吞掉错误，绝不阻塞当前引导。
+ */
 import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
 import type { ExperienceEvidence } from '@webguide/shared/experience-evidence';
 import { isExperienceSite } from '@webguide/shared/shared-lookup';

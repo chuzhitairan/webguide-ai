@@ -1,3 +1,6 @@
+/**
+ * 浮窗折叠态「品牌悬浮球」的共享 CSS 样式片段（供 `dock-page.ts` 与 `compact-guide.ts` 的 Shadow DOM 复用）。
+ */
 import { ballSize } from './dock-layout.js';
 import theme from '../ui/theme.css?raw';
 

@@ -1,3 +1,7 @@
+/**
+ * 扩展端脱敏导航诊断（Agent Trace）采集与批量上报器。
+ * 仅记录枚举阶段名称、相对毫秒耗时与节点计数（不采集网页文本和目标原句），按批提交到个人控制台排查。
+ */
 import { hostedOrigin } from '@webguide/shared/hosted';
 import { maxTraceEvents, maxTraceMs, traceBatchPath, traceBatchSize } from '@webguide/shared/navigation-trace';
 import type { TraceBatch, TraceEvent, TraceMode, TraceOutcome, TraceStage } from '@webguide/shared/navigation-trace';

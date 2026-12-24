@@ -1,3 +1,10 @@
+/**
+ * 扩展端 v2 共享经验治理客户端：
+ * 1. 读目录：请求 `GET /api/v2/experience/catalog`（走后端 Redis 缓存），本地缓存 24 小时并按站点合并并发读；
+ * 2. 交候选：将本地核验过的新经验写入离线发件箱并提交 `POST /api/v2/experience/candidates`（进入候选池待审核）；
+ * 3. 领凭据与报核验：采用共享经验时异步向 `POST /api/v2/experience/distributions` 领取有时效的分发凭据，
+ *    完成或失配后再携带凭据上报 `POST /api/v2/experience/outcomes`，防止匿名伪造统计。
+ */
 import { browser } from 'wxt/browser';
 import { isExperienceKey } from '@webguide/shared/arrival-hint';
 import {
@@ -6,14 +13,6 @@ import {
 } from '@webguide/shared/shared-lookup';
 import type { GovernedSharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { sharedExperienceEnabled } from './sharing-preferences.js';
-
-/**
- * 扩展端 v2 共享经验治理客户端：
- * 1. 读目录：请求 `GET /api/v2/experience/catalog`（走后端 Redis 缓存），本地缓存 24 小时并按站点合并并发读；
- * 2. 交候选：将本地核验过的新经验写入离线发件箱并提交 `POST /api/v2/experience/candidates`（进入候选池待审核）；
- * 3. 领凭据与报核验：采用共享经验时异步向 `POST /api/v2/experience/distributions` 领取有时效的分发凭据，
- *    完成或失配后再携带凭据上报 `POST /api/v2/experience/outcomes`，防止匿名伪造统计。
- */
 
 const cacheKey = 'guide-shared-experience-cache-v2';
 const outboxKey = 'guide-shared-lookups-outbox';

@@ -1,3 +1,7 @@
+/**
+ * 悬浮球与浮窗卡片之间平滑变形过渡动画控制器。
+ * 遵循系统无障碍设置（`prefers-reduced-motion`），在关闭动态效果的设备上自动跳过动画直接切换。
+ */
 import { clamp } from './dock-layout.js';
 
 export type DockSurface = { element: HTMLElement; shape: 'ball' | 'card' | 'status' };

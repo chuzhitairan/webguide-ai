@@ -1,3 +1,7 @@
+/**
+ * WXT 浏览器扩展构建与 Manifest V3 清单配置。
+ * 声明扩展图标、核心权限（侧栏/按需注入/存储/导航监听）、网页访问权限与浮窗可嵌入资源 `dock.html`。
+ */
 import { defineConfig } from 'wxt';
 
 export default defineConfig({

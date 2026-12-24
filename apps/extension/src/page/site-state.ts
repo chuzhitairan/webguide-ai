@@ -1,3 +1,7 @@
+/**
+ * 特定站点的扩展语义状态读取器（如 OpenStreetMap 图层抽屉等无标准 ARIA 结构的面板）。
+ * 仅在当前文档内读取可见 UI 状态，不提取页面网址或用户坐标隐私。
+ */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 import { isVisibleTarget } from './locator.js';
 import type { PanelForControl } from './panel-disclosure.js';
