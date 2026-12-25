@@ -160,7 +160,7 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 | 周次 | 教师检查内容与仓库入口 |
 | --- | --- |
-| **第 15 周 · 详细设计与迭代计划** | [两个 Export，应该指向哪一个？](docs/course/week15/README.md) · [验收计划](docs/course/week15/验收计划.md) |
+| **第 15 周 · 详细设计与迭代计划** | [WebGuide AI 如何在网页上指路](docs/course/week15/README.md) · [验收计划](docs/course/week15/验收计划.md) |
 | 第 14 周 · 概要设计 | [架构、数据与接口](docs/course/week14/README.md) · [API 契约](docs/course/week14/API契约.md) |
 | 第 13 周 · 分析模型讲解 | [分析模型与追溯矩阵](docs/course/week12/README.md) · [课后定稿与下次检查](docs/course/课程任务与时间节点.md#第-5-课讲解与检查) |
 | 第 12 周 · 分析建模 | [分析建模成果](docs/course/week12/README.md) · [类图、状态图、顺序图及源码](models/README.md) · [追溯矩阵 v1](docs/course/week12/追溯矩阵-v1.md) |
