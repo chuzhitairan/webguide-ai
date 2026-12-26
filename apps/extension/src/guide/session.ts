@@ -1,8 +1,13 @@
 /**
- * 导航引导的核心纯状态机（不直接依赖 Chrome 标签页/窗口 API，所有页面读写经由 `GuidePage` 接口完成）。
- * 负责编排单任务的完整闭环：
- * 采集页面快照 → 本地复验已保留证明 → 经验优先召回（`session-recall.ts`）→
- * 模型推理与局部补看循环（`model-round.ts`）→ 现场 DOM 真值核验与收尾/高亮交付。
+ * 单次网页引导任务的核心状态机，运行于扩展后台，经抽象 `GuidePage` 通道协调页面读取、核验与高亮全流程。
+ *
+ * 协作关系：`controller.ts`、`browser-link.ts` → 本模块 → `session-recall.ts`、`model-round.ts`、`round-evidence.ts`、`completion.ts`、`GuidePage`
+ * 核心职责：
+ * 1. 状态与两级证明（`saveProgress`/`cancel`/`halt`）：维护任务进度、暂停状态，以及单轮有效证明 `proofs` 与同文档跨步保留证明 `retainedProofs`。
+ * 2. 刷新主循环（`refresh`）：串行执行 DOM（页面文档结构）快照、具名定义直达、保留证明复验、经验召回、多轮模型推理与补看（`reread`/`readArrivalContent`）及入口复核。
+ * 3. 核验与收尾交付（`settleCompletion`）：由 `completion.ts` 规划展示顺序并经页面实测真值，分步高亮入口、触发用户确认或收尾沉淀各类经验。
+ * 4. 外部生命周期控制：暴露 `attach`、`invalidate`、`detach`、`pause`/`resume`、`reply` 与 `confirm`，响应换页、点击、路由变更及用户确认。
+ * 约束边界：借助 `AbortController`（请求取消控制器）、版本号 `revision` 与 `softPending` 排队拦截过期回包；换页清空旧证明防编号错位，软刷新禁止开页或滚动视口，额度耗尽仍优先放行本地保留证明复验。
  */
 import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';

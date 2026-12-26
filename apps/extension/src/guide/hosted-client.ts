@@ -1,3 +1,14 @@
+/**
+ * 扩展后台对接 WebGuide 托管网关与诊断日志服务的鉴权及流式通信客户端。
+ *
+ * 协作关系：`model-client.ts`、`controller.ts`、`trace-recorder.ts`、设置界面 → 本模块 → `browser.storage.session`、弹窗标签接口、托管网关服务
+ * 核心职责：
+ * 1. 双套会话管理（`loadHostedSession`/`loadTraceSession`）：在 `browser.storage.session`（会话级临时存储）分别维护托管引导与诊断上报会话，并校验密钥格式及有效期。
+ * 2. GitHub 登录登出（`signInHosted`/`signInTrace`/`signOutHosted`/`signOutTrace`）：基于 PKCE（授权码防截获校验）与 SHA-256（单向哈希摘要）弹窗授权并轮询 `/exchange`，异常或取消自动关窗并通知 `/cancel`。
+ * 3. SSE（服务端推送流）解析（`readHostedEvents`）：按空行切分事件帧，逐条核对 `requestId`、连续序号 `sequence` 与 `accepted`/`progress`/`decision`/`done`/`error` 状态机顺序。
+ * 4. 托管推理入口（`chooseHosted`）：带随机 `requestId` 与 22 秒超时发起流式请求，分类处理 401 失效、429 繁忙与 422 脱敏拒收并透传进度回调。
+ * 约束边界：全部请求禁用 Cookie（浏览器登录凭证）与重定向，弹窗前核对授权地址归属 `hostedOrigin`；SSE 缓冲上限 196,608 字节且 `finally` 必释锁，401 清理前核对令牌一致防误删新会话，登出诊断立即本地生效。
+ */
 import { browser } from 'wxt/browser';
 import { hostedAuthPath, hostedErrors, hostedGuidePath, hostedOrigin, hostedProgress, isHostedSecret } from '@webguide/shared/hosted';
 import type { HostedError, HostedProgress } from '@webguide/shared/hosted';

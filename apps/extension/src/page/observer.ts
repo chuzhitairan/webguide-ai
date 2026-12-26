@@ -1,3 +1,9 @@
+/**
+ * 网页实时变化总监听器，统一捕获真实用户交互、DOM（文档对象模型）变动、路由跳转与页面显隐事件以驱动重观察。
+ *
+ * 调用方：entrypoints/guide-page.ts
+ * 核心能力：导出 watchPage，过滤非 isTrusted（浏览器真实交互）与扩展自身界面事件并放行常规输入，借助 MutationObserver（节点变动监听器）穿透开放 Shadow DOM（组件隔离子树）监控变更与提交，兼容 Navigation API（单页路由接口）并由 AbortController（事件统一中止控制器）一键注销。
+ */
 import { isGuideUi } from '../guide/page-messages.js';
 
 type PageEvent = 'page-left' | 'page-route' | 'page-hidden' | 'page-visible' | 'user-action' | 'user-click';

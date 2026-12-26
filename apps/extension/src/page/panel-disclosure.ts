@@ -1,3 +1,9 @@
+/**
+ * 控件与受控面板的关联及展开态解析器，为未标注标准展开属性的按钮补齐抽屉、菜单或弹窗归属。
+ *
+ * 调用方：snapshot.ts、site-state.ts
+ * 核心能力：导出 linkedPanel 与 panelExpanded，优先依据 popovertarget（原生弹出层目标）或 aria-controls（受控元素编号）在文档或 Shadow DOM（组件隔离子树）内定位面板并提取名称，未命中时回退站点适配器，并结合 isVisibleTarget 判定真实展开态。
+ */
 import { controlLabel, isVisibleTarget } from './locator.js';
 
 export type LinkedPanel = { element: Element; label: string };

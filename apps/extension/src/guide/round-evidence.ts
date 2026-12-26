@@ -1,3 +1,9 @@
+/**
+ * 单轮引导的页面证据池与增量补看去重管理器。
+ *
+ * 调用方：`session.ts`（创建实例并维护观察节点）、`model-round.ts`（复用实例执行纠错补看）。
+ * 核心能力：以 `queryKey` 规范化 `search`/`region`/`inspect` 查询并限制单次最多 3 条且不超总量上限，合并快照与补看节点至只读 `nodes` 映射表；读取前后校验 `AbortSignal`（异步取消信号），失败查询同样登记防重，换页或重采时通过 `reset` 清空旧代次数据。
+ */
 import { guideReadLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';
 

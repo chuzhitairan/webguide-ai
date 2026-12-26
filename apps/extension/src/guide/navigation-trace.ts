@@ -1,3 +1,9 @@
+/**
+ * 同标签页多跳跨页导航的轨迹追踪与点击-文档配对器。
+ *
+ * 调用方：`session-recall.ts`（创建 `createNavigationTrace` 实例）、`session.ts`（在换页、点击、采样与收尾阶段驱动）。
+ * 核心能力：在 `acted` 与 `attach` 间核验同标签页链接直达或末尾斜杠服务端重定向；`observe` 待新页取得标题与正文证据后回填标题并触发 `reportArrival`，`learned` 校验末跳落点与终页指纹一致后合成跨页经验，未衔接或发生路由偏移时自动截断防错拼。
+ */
 import { interactionKeys, navigationStepLimit, verifiedNavigation } from './interaction-experience.js';
 import type { InteractionExperience, NavigationClick } from './interaction-experience.js';
 

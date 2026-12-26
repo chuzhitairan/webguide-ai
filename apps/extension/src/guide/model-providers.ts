@@ -1,3 +1,9 @@
+/**
+ * 模型服务商预设目录及配置的恢复、校验与传输参数拼装工具。
+ *
+ * 调用方：`controller.ts`（启动前还原模型配置）、`control-messages.ts`（复用 `ModelSettings` 类型）、设置界面。
+ * 核心能力：维护 17 家模型服务商预设、分组及托管项；`restoreModelSettings` 兼容旧版仅存地址与 `useDeepSeekSearch` 开关的记录，`configureSelectedModel` 结合 API（应用程序接口）密钥生成传输配置并补齐特定预设推理档位，`modelSearchNote` 给出原生联网支持说明。
+ */
 import { modelEndpoint, parseModelAddress } from '@webguide/model-client/model-endpoint';
 import { configureModel } from '@webguide/model-client/model-transport';
 import type { ModelConfig } from '@webguide/model-client/model-transport';

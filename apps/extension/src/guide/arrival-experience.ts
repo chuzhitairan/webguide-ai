@@ -1,3 +1,9 @@
+/**
+ * 同站跨页到达线索（Arrival Hint）的脱敏证据构造与限时查询工具。
+ *
+ * 调用方：`session-experience.ts`（调用 `recallArrivalHint` 与 `arrivalEvidence`）、`session.ts` 与 `model-round.ts`（复用 `RecalledArrivalHint`）。
+ * 核心能力：`arrivalEvidence` 仅在开启共享、HTTPS（加密网页协议）同源跳转且目标提及链接名时，生成仅含哈希与页面区域类别的匿名证据；`recallArrivalHint` 发 650 毫秒超时、无凭证且禁跳转请求获取历史线索并转为 `ExperienceHint`，具体链接仍由当前页面现场核对。
+ */
 import { arrivalHintUrl, parseArrivalHint } from '@webguide/shared/arrival-hint';
 import type { ArrivalEvidence } from '@webguide/shared/arrival-hint';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';

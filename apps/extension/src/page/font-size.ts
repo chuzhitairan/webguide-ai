@@ -1,3 +1,9 @@
+/**
+ * 网页标题与正文计算像素字号测量器，用于字体缩放类任务的确定性前后对比核验。
+ *
+ * 调用方：entrypoints/guide-page.ts、snapshot.ts
+ * 核心能力：导出 createFontSizeMeasurements（watch/evidence/pixels/beforeClick/clear），跨轮次绑定最多 3 个 DOM（文档对象模型）文字节点记录点击前后字号；当视口尺寸或 devicePixelRatio（设备像素比）变化时自动作废旧基线以防误判。
+ */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 
 type TextIdentity = Pick<Evidence, 'role' | 'label'>;

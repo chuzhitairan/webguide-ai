@@ -1,3 +1,9 @@
+/**
+ * 浮窗初次淡入与悬浮球/展开卡片形态切换的过渡动画控制器。
+ *
+ * 调用方：entrypoints/dock-page.ts、dock-drag.ts
+ * 核心能力：导出 dockMotion 媒体查询条件与 createDockMotion（enter/between/clear），基于 Web Animations API（浏览器原生动画接口）实现淡入、卡片裁剪展开与悬浮球回弹；遵循系统 prefers-reduced-motion（减少动效偏好）并在偏好变更时立即取消动画。
+ */
 import { clamp } from './dock-layout.js';
 
 export type DockSurface = { element: HTMLElement; shape: 'ball' | 'card' | 'status' };

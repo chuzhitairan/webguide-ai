@@ -1,3 +1,9 @@
+/**
+ * 托管模式的 GitHub 账号登录卡片组件，负责邀请制托管服务的登录、状态展示与退出。
+ *
+ * 调用方：由 `src/sidepanel/App.tsx` 在选中「WebGuide 托管」模型服务时渲染。
+ * 核心能力：导出 `HostedLogin`，调用 `src/guide/hosted-client.ts` 的 `signInHosted` / `signOutHosted` 执行外部 OAuth（开放授权登录）并在退出时触发 `onLogout`；使用 `AbortController`（异步取消控制器）在手动取消或组件卸载时中止未完成登录。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { signInHosted, signOutHosted } from '../guide/hosted-client.js';
 

@@ -1,3 +1,9 @@
+/**
+ * 主界面顶部的「使用指南」触发按钮与原生 `<dialog>`（模态弹窗）说明组件。
+ *
+ * 调用方：由 `src/sidepanel/App.tsx` 头部操作栏在原生侧边栏与浮窗模式下共同渲染。
+ * 核心能力：导出 `QuickGuide`，通过 `showModal()` 展示扩展入门步骤，说明 API（应用程序接口）密钥/托管登录配置、目标输入、跟随高亮及本机与共享经验机制。
+ */
 import { useRef } from 'react';
 
 export function QuickGuide() {

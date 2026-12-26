@@ -1,3 +1,9 @@
+/**
+ * 引导流程的中断原因枚举、中断异常类与单次模型请求诊断指标定义。
+ *
+ * 调用方：`src/guide/controller.ts`、`src/guide/browser-link.ts` 及引导会话与模型请求模块。
+ * 核心能力：定义 14 种合法中断类型 `Interruption`、继承 `DOMException`（标准文档异常）并标记 `AbortError`（主动取消错误）的 `GuideInterrupted` 异常类，以及记录结果与耗时的 `RequestResult` / `RequestDiagnostic`。
+ */
 import type { ModelFailure } from '@webguide/model-client/guide';
 import type { DecisionRejection } from '@webguide/shared/decision';
 

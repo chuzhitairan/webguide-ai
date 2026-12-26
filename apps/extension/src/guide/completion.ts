@@ -1,10 +1,8 @@
 /**
- * 后台会话侧的终点完成规划器（纯逻辑，不直接碰 DOM）。
- * 与内容脚本侧的防幻觉现场核验器（`apps/extension/src/page/completion-proof.ts`）分工配合：
- * - 本模块负责把模型提交的 `RequirementProof` 转为发往页面的 `PageProof`、检测冲突的 `point` 目标、
- *   判定哪些证明可跨操作保留（`canRetainProof`），并在全部条件齐备后决定展示顺序
- *   （多个入口先逐个标出 → 再请用户确认 `user`/到达确认 → 最后正式完成）；
- * - 真正对抗模型幻觉的 DOM 属性/作用域/正文到达真值检查全部在页面侧 `completion-proof.ts` 完成。
+ * 后台会话侧的终点证明整理与完成展示规划器，仅执行纯计算而不直接访问 DOM（页面文档结构）。
+ *
+ * 调用方：`session.ts`（整理模型提交证明、归并任务条件及规划 `settleCompletion` 收尾顺序）。
+ * 核心能力：通过 `resolveSubmittedProof`、`conflictingPointTargets`、`canRetainProof`、`requestedDefinition` 与 `remapArrivalConfirmation` 完成证明转换、入口冲突拦截、同文档保留筛选与下标修正，并由 `planCompletion` 按「多入口逐一标出 → 用户确认 → 汇总完成」输出收尾方案。
  */
 import { goalContent, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { Decision, Requirement, RequirementProof } from '@webguide/shared/guide-protocol';

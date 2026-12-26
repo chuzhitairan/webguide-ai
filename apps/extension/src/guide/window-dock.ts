@@ -1,3 +1,15 @@
+/**
+ * 单窗口浮窗形态管理器与安全登记中心（`createWindowDock`），运行于后台 Service Worker（后台事件脚本），统一调度内嵌卡片、降级独立小窗与悬浮球。
+ *
+ * 协作关系：`entrypoints/background.ts` → 本模块 → `entrypoints/dock-page.ts`、`dock.html`（`entrypoints/dock/main.tsx`）、`storage.session`（会话级存储）
+ * 核心职责：
+ * 1. 休眠恢复与缓存（`getDock`、`rememberDock`、`current`）：按窗口维护停靠状态，后台唤醒后从 `storage.session` 恢复既有卡片或小窗口记录。
+ * 2. 身份校验与登记握手（`matchesDock`、`registerDock`、`authorizedDock`）：核验 `MessageSender`（消息发送方身份）的扩展编号、来源地址、`frameId`（框架编号）及随机 `registration` 口令，并绑定 `documentId`（文档唯一编号）。
+ * 3. 网页浮窗渲染与按需注入（`renderDockPage`、`sendPage`）：向活跃标签顶层文档下发显示或折叠指令，未挂载宿主时自动注入 `dock-page.js` 后重发。
+ * 4. 展开、降级、折叠与跟随（`showDock`、`showDockWindow`、`foldDock`、`followDock`）：展开前探活防篡改、嵌入失败降级为独立小窗、收起折成悬浮球并随标签切换自动迁移。
+ * 5. 关闭与窗口销毁联动（`closeDock`、`windowRemoved`）：统一清理停靠记录与目标草稿，并在用户关闭独立小窗时结束对应引导任务。
+ * 约束边界：顶层 `parentDocumentId` 随整页刷新变化时立即轮换 `registration` 口令并作废旧 `documentId`；小窗归属映射同步写入 `storage.session`，确保后台休眠后关闭小窗仍能准确回收原窗口任务。
+ */
 import { browser } from 'wxt/browser';
 import type { Browser } from 'wxt/browser';
 import { isWebAddress } from './browser-link.js';

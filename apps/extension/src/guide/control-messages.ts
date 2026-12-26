@@ -1,3 +1,9 @@
+/**
+ * 扩展内部控制通道的消息常量、存储键名与状态类型定义表。
+ *
+ * 调用方：`src/sidepanel/App.tsx`、`entrypoints/dock/main.tsx`、`entrypoints/dock-page.ts`、`entrypoints/guide-page.ts` 及后台控制模块。
+ * 核心能力：统一导出消息名、原生侧栏端口前缀 `nativePanelPort` 与存储键（含 `goalDraftKey`），定义 `GuideControl`、`DockPageUpdate`、`CompactState` 及初始视图状态 `initialGuideView` / `initialStatus`。
+ */
 import type { GuideStatus } from './session.js';
 import type { ModelSettings } from './model-providers.js';
 

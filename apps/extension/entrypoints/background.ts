@@ -1,7 +1,14 @@
 /**
- * 扩展 MV3 后台 Service Worker 入口。
- * 采用按浏览器窗口（`windowId`）隔离的拓扑：每个窗口各自持有一份引导控制器（`controllers`）、
- * 原生侧栏连接集合（`nativePanels`）和浮窗/悬浮球状态（`dockUi`），并在这里作为所有消息通道的信任边界。
+ * 扩展后台入口，运行于 Manifest V3（第三代扩展规范）的 Service Worker（后台事件脚本），按 `windowId` 隔离调度各窗口引导与消息鉴权。
+ *
+ * 协作关系：工具栏/标签页/窗口事件及侧栏·浮窗消息 → 本模块 → `src/guide/controller.ts`、`window-dock.ts`、`browser-link.ts`
+ * 核心职责：
+ * 1. 工具栏可用性同步（`updateToolbar`）：仅在普通网页启用扩展图标，非网页标签自动禁用并更新提示文案。
+ * 2. 窗口级状态管理（`getController`、`dockUi`）：按需创建引导控制器并广播 `guideUpdate`，同步跨标签暂停状态至悬浮球。
+ * 3. 三路消息鉴权与分发（`runtime.onMessage`、`handleDockPageAction`、`handleControlCommand`）：校验并路由浮窗页面动作、`dockRegister` 登记握手与前端控制指令，收起时保存目标草稿至 `storage.session`（会话级存储）。
+ * 4. 原生侧栏连接登记（`runtime.onConnect`）：追踪 `nativePanelPort` 在场连接，决定点击图标时打开原生侧栏或网页浮窗。
+ * 5. 浏览器生命周期联动：监听侧栏关闭、标签切换/更新与窗口关闭，驱动浮窗跟随当前标签并在关窗时释放控制器资源。
+ * 约束边界：基于 `MessageSender`（消息发送方身份）校验扩展编号、来源地址、`frameId`（框架编号）与登记凭据防伪造；`showPanel` 同步调用 `sidePanel.open()` 保留用户手势，收起前先回传状态避免提前销毁 `iframe`（网页内嵌子窗口）。
  */
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';

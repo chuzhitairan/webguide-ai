@@ -1,7 +1,14 @@
 /**
- * 单窗口引导生命周期控制器（位于后台 Service Worker 与纯状态机 `GuideSession` 之间）。
- * 职责划分：本模块负责与浏览器外壳强相关的状态——MV3 休眠恢复检查点、跨标签页返回、
- * 模型配置与托管登录校验、侧栏/浮窗/悬浮球紧凑态同步；纯导航推理循环则完全委托给 `GuideSession`。
+ * 单窗口引导任务控制器（`createGuideController`），运行于后台 Service Worker（后台事件脚本），衔接浏览器宿主状态与纯推理状态机 `session.ts`。
+ *
+ * 协作关系：`entrypoints/background.ts` → 本模块 → `browser-link.ts`、`session.ts`、`model-client.ts`、`hosted-client.ts`、`session-experience.ts`、`trace-recorder.ts`
+ * 核心职责：
+ * 1. 检查点持久化与恢复（`ready`、`save`、`syncSavedTaskTab`）：唤醒时从 `storage.session`（会话级存储）恢复未完成任务与原标签页，写入经串行 Promise（异步任务）队列防乱序覆盖。
+ * 2. 视图与紧凑状态球同步（`update`、`refreshCompact`、`setCompact`）：维护窗口级 `GuideViewState` 并推送至前端，收起态同步更新网页内紧凑状态球。
+ * 3. 任务启动与依赖装配（`start`）：校验自配 API（应用程序接口）密钥或托管会话，分离存储常规配置与会话密钥，装配经验库、诊断记录器、`createGuideSession` 与 `bindGuide`。
+ * 4. 启停控制与跨标签恢复（`pause`、`resumePaused`、`stop`、`returnToTask`）：管理暂停、继续与终止，支持切回原标签并在后台休眠后按匹配配置自动续跑。
+ * 5. 指令分发与延迟收尾（`control`、`detach`、`dispose`）：统一响应 `GuideControl` 指令，任务完成后延迟断开页面连接保留最终提示，关窗时彻底清理资源。
+ * 约束边界：以单调递增 `action` 代次拦截过期异步回调防竞态；API 密钥仅存 `storage.session` 不写入持久化 `storage.local`（本地持久存储），首轮鉴权失败续跑时重置已用次数保留联网搜索机会。
  */
 import { browser } from 'wxt/browser';
 import type { ModelConfig } from '@webguide/model-client/guide';

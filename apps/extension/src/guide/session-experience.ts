@@ -1,3 +1,14 @@
+/**
+ * 单次引导会话的本机与云端共享经验统一调度层，将各类经验读写与治理上报封装为标准 `SessionOptions` 经验接口。
+ *
+ * 协作关系：`controller.ts` → 本模块（`loadSessionExperience`）→ `learned-experience.ts`、`shared-lookups.ts`、`arrival-experience.ts`、`experience-evidence-client.ts`、`interaction-experience.ts`
+ * 核心职责：
+ * 1. 按站缓存共享目录（`sharedCatalog`）：会话启动预拉起始站点目录，同会话内同站复用单次请求，并索引条目所属站点与版本号 `versionId`。
+ * 2. 凭据领取与结果回传（`ensureCredential`/`markExperienceUsed`/`reportExperienceOutcome`）：采用共享经验时异步领取短期凭据，结束后携凭据上报核验结果，单会话每条目至多领报一次。
+ * 3. 到达线索接入（`arrivalExperience`/`verifiedArrival`）：预查同站历史跳转线索并追踪 `hintId`，核验跨页到达后异步上报匿名到达证据。
+ * 4. 多类经验读写装配：统一封装交互与跨页路线、入口与查词、标题字号三类经验，读时合并本机与云端，存时先写本机再按条件贡献共享候选池。
+ * 约束边界：含具名对象（`object`）或面板（`panel`）的交互步及本机快捷定位（`repeats`）严禁外传，跨页跳点经 `sharedNavigationHop` 脱敏为摘要；所有云端上报均经 `isCurrent()` 守卫且静默容错。
+ */
 import { isSharedInteraction, isSharedNavigation } from '@webguide/shared/shared-lookup';
 import type { GovernedSharedExperience } from '@webguide/shared/shared-lookup';
 import { arrivalEvidence, recallArrivalHint } from './arrival-experience.js';

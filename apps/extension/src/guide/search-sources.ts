@@ -1,3 +1,9 @@
+/**
+ * 原生联网搜索来源的文档链接去重与阅读页升级工具。
+ *
+ * 调用方：`model-client.ts`（清洗模型联网返回的候选来源 `webSources`）。
+ * 核心能力：仅在查找文档且未索要 Markdown（纯文本标记文档）源码时介入，经 `webSourceKey` 剥离普通章节锚点保留路由片段去重；对公开域名的 `.md`/`.markdown` 链接至多发 2 次 1.5 秒超时的无凭证禁跳转 `HEAD`（仅查响应头）请求，返回 `text/html` 即替换为网页阅读页。
+ */
 import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
 
 const markdownSuffix = /\.(?:md|markdown)$/i;

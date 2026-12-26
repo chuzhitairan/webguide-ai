@@ -1,7 +1,14 @@
 /**
- * 浏览器标签页与内容脚本之间的连接桥（运行在 MV3 后台 Service Worker 中）。
- * 负责把同一引导任务跨文档、跨同源跳转及同窗关联新标签页的生命周期事件统一转给 `GuideSession`，
- * 并以浏览器颁发的 `documentId` 为锚点隔离脚本注入、样式写入、Port RPC 与授权开页。
+ * 后台标签页连接桥（`bindGuide`），运行于 Service Worker（后台事件脚本），将跨跳转与跨标签页的浏览器事件统一粘合至单个引导会话。
+ *
+ * 协作关系：`src/guide/controller.ts`、`entrypoints/background.ts`、`window-dock.ts` → 本模块 → `entrypoints/guide-page.ts`（`guidePort` 长连接）、`src/guide/session.ts`
+ * 核心职责：
+ * 1. 地址校验与长连接封装（`isWebAddress`、`readActiveBinding`、`connectPage`）：校验 `http/https` 网页地址，在端口上基于递增序号实现 RPC（远程过程调用）并分流 `PageSignal` 页面信号。
+ * 2. 按文档精确注入与重连（`attach`、`queueReconnect`、`disconnectPage`）：注入 `guide-page.js` 后按 `documentId`（文档唯一编号）插入样式并建立端口连接，断线后自动调度重连。
+ * 3. 安全开页闸门（`open`）：执行权限检查、源地址一致性核对及重复/同路径防冲刷校验后，才通过 `tabs.update` 触发页面跳转。
+ * 4. 信号分流与防抖刷新（`onSignal`、`queueRefresh`）：合并高频页面变动并避开整页导航过渡窗口，防止在即将销毁的文档上触发无效读取。
+ * 5. 导航与关联新标签追踪（`onActivated`、`onCreatedNavigationTarget`、`onBeforeNavigate`、`onCommitted`、`dispose`）：处理切页、关页、同窗口新开关联标签与重定向记录，结束时卸载全部监听器。
+ * 约束边界：以 `generation` 代次与 `documentId` 双重锁校验每次异步注入与连接，仅响应 `frameId === 0`（顶层主文档）导航避免 `iframe`（网页内嵌子窗口）干扰；端口断开时立即拒绝全部在途请求防挂起。
  */
 import { browser } from 'wxt/browser';
 import type { RecentClick } from '@webguide/shared/guide-protocol';

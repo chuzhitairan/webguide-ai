@@ -1,3 +1,14 @@
+/**
+ * 本机经验库的数据模型、纯函数存取淘汰规则与文本词法匹配算法库（无存储与网络副作用）。
+ *
+ * 协作关系：`learned-experience.ts`、`session*.ts`、`interaction-experience.ts`、`arrival-experience.ts`、页面召回逻辑 → 本模块 → `@webguide/shared/guide-protocol`、`Intl.Segmenter`
+ * 核心职责：
+ * 1. 表结构与限额淘汰（`ExperienceMap`/`limitBySite`）：定义 v2 经验表四类记录模型，提供按单站上限与全局上限裁剪的通用算法。
+ * 2. 标题字号管理（`recordHeadingSize`/`headingSizesAt`/`isDirectHeadingSizeGoal`/`headingSizeHints`）：区分未复核（30 天）与跨页复核（120 天、90 天内优先）有效期，并转换文字提示。
+ * 3. 泛化与分词提炼（`mentionsSubject`/`inferLookupTerm`/`scopedLabel`/`experienceWords`/`entranceIntent`）：经 NFKC（字符形态标准化）和 `Intl.Segmenter`（内置分词器）去泛词、将对象替换为 `{object}` 并提取意图词或缩写查词。
+ * 4. 入口与查词存取（`appliesScopedEntrance`/`recordScopedEntrance`/`scopedEntrancesAt`/`recordScopedLookup`/`scopedLookupsAt`）：按 30 天窗口去重存储，并对意图词组执行极小集合裁剪。
+ * 约束边界：写操作先 `structuredClone` 深拷贝避免原地污染，动态正则转义全部元字符；提取意图词前剔除 URL（网页地址）与邮箱防隐私泄漏，`isDirectHeadingSizeGoal` 仅匹配窄范围直达句式。
+ */
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';
 import { isLookupQuery } from '@webguide/shared/guide-protocol';
 import type { LookupSuggestion } from '@webguide/shared/guide-protocol';

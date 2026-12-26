@@ -1,3 +1,9 @@
+/**
+ * 浏览器扩展的 WXT（浏览器扩展工程框架）构建与 Manifest V3（第三代扩展清单）配置。
+ *
+ * 调用方：开发调试与打包阶段由 WXT 构建工具自动加载。
+ * 核心能力：启用 React（前端界面框架）模块、配置产物输出与安装包命名，声明扩展权限、全站点网页访问范围及可嵌入资源 `dock.html`。
+ */
 import { defineConfig } from 'wxt';
 
 export default defineConfig({

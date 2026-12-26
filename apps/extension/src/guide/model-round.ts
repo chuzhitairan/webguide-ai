@@ -1,9 +1,8 @@
 /**
- * 模型调用的双层预算与纠错重试控制器。
- * 采用“任务级 + 回合级”双预算约束，防止单任务失控消耗费用或卡死页面：
- * - 任务级预算：`guideRequestLimit = 12` 次模型请求，贯穿暂停、换页与续跑，由调用方持久化；
- * - 回合级预算：每轮最多 `maxJudgments = 3` 次判断、总耗时不超过 `roundTimeMs = 45_000` ms
- *   （仅计模型等待与本地核对耗时，不计用户阅读与操作的时间）。
+ * 大模型调用的双层预算限流、请求装配与分级纠错重试控制器。
+ *
+ * 调用方：`session.ts`（通过 `createModelBudget` 发起每轮判断）、`controller.ts`（引用 `guideRequestLimit`）。
+ * 核心能力：实施任务级（12 次）与回合级（3 次判断/45 秒）限流并按 `formatGuideFeedback` 裁剪反馈，触顶自动切为仅凭现有证据收尾（`finishOnly`）；权限/超时/联网故障直接抛出，普通异常或 `RejectedGuideDecision`（协议拒收错误）每轮至多经 `decision-recovery.ts` 补看重试一次。
  */
 import { guideFeedbackLimit } from '@webguide/shared/guide-protocol';
 import type { Decision, GuideRequest } from '@webguide/shared/guide-protocol';

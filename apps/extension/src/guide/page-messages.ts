@@ -1,3 +1,9 @@
+/**
+ * 后台连接桥与网页执行脚本间的长连接通信协议及扩展 DOM（文档对象模型）节点标识定义。
+ *
+ * 调用方：`src/guide/browser-link.ts`、`entrypoints/guide-page.ts`、`entrypoints/dock-page.ts` 及 `src/page/` 相关模块。
+ * 核心能力：导出端口名 `guidePort`、自定义标签常量（`compactGuideTag`、`dockGuideTag`）与过滤函数 `isGuideUi`；定义下发指令 `PageCommand`、请求/响应包 `PageRequest`/`PageResponse`、页面事件 `PageSignal` 及终点核验与经验召回数据结构。
+ */
 import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { CompactState } from './control-messages.js';
 import type { HeadingSizeExperience, HeadingSizeSample, RecalledHeadingSize, SizeDirection } from './learned-experience.js';

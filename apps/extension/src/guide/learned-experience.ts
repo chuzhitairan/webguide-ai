@@ -1,3 +1,9 @@
+/**
+ * 本机经验库的浏览器存储持久化读写层，提供四类经验存取、旧版迁移与跨页复核晋升能力。
+ *
+ * 调用方：`session-experience.ts`（调用全部读写函数）、`session.ts` 与 `page-messages.ts`（复用导出类型）。
+ * 核心能力：以串行队列 `withMap` 读写 `browser.storage.local`（扩展本地持久存储）中的 v2 经验表防并发覆盖并自动迁移 v1 记录，结合 `experience-map.ts` 与 `interaction-experience.ts` 存取字号、入口、查词和交互路线；`saveHeadingSize` 在会话存储用加盐 SHA-256（单向哈希摘要）核验跨两篇不同文章生效后才标记已复核，另导出 `headingSizeDirection` 与 `readExperienceComparison`。
+ */
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';
 import type { ExperienceMap, HeadingSizeExperience, ScopedEntrance, ScopedLookup, SizeDirection } from './experience-map.js';

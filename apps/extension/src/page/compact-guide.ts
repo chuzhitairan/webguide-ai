@@ -1,3 +1,14 @@
+/**
+ * 运行于网页 Content Script（网页注入脚本）的引导态极简悬浮球与快捷操作菜单，在主浮窗收起后常驻页边反馈进度。
+ *
+ * 协作关系：entrypoints/guide-page.ts → 本模块 → dock-ball.ts、dock-drag.ts、dock-layout.ts、wxt/browser
+ * 核心职责：
+ * 1. 样式隔离挂载（createCompactGuide）：创建自定义标签并挂载开放 Shadow DOM（样式隔离容器）置于顶层，内置无障碍状态播报、悬浮球与控制卡。
+ * 2. 状态驱动渲染（show）：根据 CompactState 的 7 种阶段切换图标、加载动效与操作按钮，收到空状态时撤销监听并卸载节点。
+ * 3. 防遮挡布局与菜单展开（layout / placeControls / setOpen）：调用 placeDock 避让高亮框，按左右余量自适应展开方向，支持点击外部或按 Escape 收起。
+ * 4. 拖拽与停靠持久化（wireDockDrag）：支持指针拖移与方向键微调，松手吸边并将停靠坐标写入扩展本地存储。
+ * 约束边界：所有按钮交互均校验 event.isTrusted（浏览器真实交互标记）以防宿主伪造；暂停撤除高亮时保持原位防误触，关闭菜单时以 AbortController（事件统一中止控制器）释放监听。
+ */
 import { browser } from 'wxt/browser';
 import { compactGuideTag } from '../guide/page-messages.js';
 import type { CompactState } from '../guide/control-messages.js';

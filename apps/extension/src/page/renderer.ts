@@ -1,3 +1,9 @@
+/**
+ * 基于 Driver.js（网页高亮引导库）的目标元素高亮与提示气泡渲染器，仅提供视觉引导而不代为操作。
+ *
+ * 调用方：entrypoints/guide-page.ts
+ * 核心能力：导出 createRenderer（show/clear），以纯文本渲染防注入并保留原控件焦点，借助 MutationObserver（节点变动监听器）与 ResizeObserver（尺寸变化监听器）检测侧栏遮挡，且不改写宿主 ARIA（无障碍语义属性）与滚动样式。
+ */
 import { driver } from 'driver.js';
 import { guideLayoutChanged } from './dock-layout.js';
 

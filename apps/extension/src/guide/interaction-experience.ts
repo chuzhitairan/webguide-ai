@@ -1,3 +1,14 @@
+/**
+ * 同页多步交互与跨页导航路线的抽象数据模型、隐私脱敏转换及匹配排序库。
+ *
+ * 协作关系：`learned-experience.ts`、`navigation-trace.ts`、`session-recall.ts`、`session-experience.ts`、`arrival-experience.ts`、页面脚本 → 本模块 → `experience-map.ts`、`crypto.subtle`
+ * 核心职责：
+ * 1. 匿名指纹计算（`sha256Hex`/`interactionPageKey`/`interactionKeys`/`verifiedNavigation`/`navigationScopeKey`）：经 `crypto.subtle`（浏览器加密接口）为 URL（网页地址）、归一化目标、标题和作用域生成 SHA-256（单向哈希摘要），重定向同时记录 `linkKey` 与 `destinationKey`。
+ * 2. 步态提取与脱敏（`observedStep`/`interactionControl`/`navigationScope`/`sharedNavigationHop`）：仅当单次点击恰好翻转唯一布尔状态字段时提取步骤；共享跳点将区域与对象转为哈希 `scopeKey`。
+ * 3. 控件与路线核对（`matchesNavigation`/`matchesInteractionControl`/`sameInteraction`/`sameRoute`）：比对控件角色、标签、作用域及状态跃迁，兼容本地明文与共享摘要作用域校验。
+ * 4. 候选排序与归档（`rankInteractionRoutes`/`collectInteractions`/`recordInteraction`）：按完整标签命中数与稀缺词分值排列改述分支；归档合并同路线至多 7 个目标别名摘要，按 30 天与单站 30/全局 120 条限额裁剪。
+ * 约束边界：通过 `privateLabelPattern` 拦截超 80 字符或含网址、`@`、5 位以上连续数字的敏感标签；单次点击引起多项状态变化时放弃沉淀，读取旧版单跳结构自动转为数组兼容。
+ */
 import { interactionFields } from '@webguide/shared/guide-protocol';
 import type { Evidence, InteractionStep } from '@webguide/shared/guide-protocol';
 import type { NavigationCompletion, SharedNavigationHop } from '@webguide/shared/shared-lookup';

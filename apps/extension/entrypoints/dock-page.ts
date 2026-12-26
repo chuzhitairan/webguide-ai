@@ -1,3 +1,15 @@
+/**
+ * 按需注入普通网页的浮窗宿主 Content Script（页面内容脚本），负责在隔离容器中管理浮窗卡片、悬浮球与降级提示三种形态。
+ *
+ * 协作关系：`src/guide/window-dock.ts`（`dockMessage` 驱动） → 本模块 → `dock.html`（`entrypoints/dock/main.tsx`）、`src/page/dock-*.ts`、`entrypoints/background.ts`
+ * 核心职责：
+ * 1. 隔离容器构建：挂载自定义节点与 Shadow DOM（样式隔离容器），组装 `iframe`（网页内嵌子窗口）卡片、降级提示框、悬浮球及外层标题栏拖拽热区（`grip`）。
+ * 2. 一次性凭据交接：监听 `iframe` 加载完成事件，通过 `postMessage`（跨窗口通信机制）仅向本扩展源传递随机 `registration` 登记口令。
+ * 3. 拖拽定位与同步：通过 `wireDockDrag` 与 `dock-layout.ts` 支持鼠标及键盘方向键移动，并将锚点坐标持久化至 `storage.local`（本地持久存储）实现跨标签同步。
+ * 4. 形态切换与动画（`resolveSurface`、`render`）：结合折叠态、加载态与 `MutationObserver`（节点变动监听器）监测的紧凑状态球，驱动过渡动画并维护键盘焦点。
+ * 5. 后台指令响应（`runtime.onMessage`）：处理显示、折叠、尺寸与热区同步（`size`）、跨标签暂停态更新、探活（`check-card`）及隐藏/关闭清理。
+ * 约束边界：加载超时（2 秒）未收到尺寸回报时自动降级为独立小窗提示以应对 CSP（内容安全策略）拦截；仅信任 `event.isTrusted` 事件并监测卡片意外跳转，拖拽热区置于外层避免 `iframe` 移动时坐标系漂移。
+ */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 import { dockClose, dockFallback, dockMessage, dockRegister, dockRestore } from '../src/guide/control-messages.js';

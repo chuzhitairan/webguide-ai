@@ -1,3 +1,9 @@
+/**
+ * 模型决策被本地协议拒收后的纠错提示翻译器与自动补看查询生成器。
+ *
+ * 调用方：`model-round.ts`（捕获 `RejectedGuideDecision` 并准备自动重试时调用）。
+ * 核心能力：`decisionCorrection` 将各类 `DecisionRejection`（协议拒收原因）转译为模型纠错说明；`recoveryQueries` 针对无效引用、未核对入口或截断快照，为本轮已观测控件生成 `inspect`/`region` 补查并提取目标引号内名称发起本地 `search`，不向页面查询失效编号。
+ */
 import type { DecisionRejection } from '@webguide/shared/decision';
 import { pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, GuideRequest, InvalidDecisionShape, ReadQuery } from '@webguide/shared/guide-protocol';

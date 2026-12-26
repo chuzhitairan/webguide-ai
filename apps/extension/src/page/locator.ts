@@ -1,7 +1,13 @@
 /**
- * 底层 DOM 几何、可见性、垂直滚入与隐私安全文本提取工具集。
- * 被 `snapshot.ts`、`page-semantics.ts` 和 `guide-page.ts` 共同复用，
- * 负责穿透开放 Shadow DOM 与 `<slot>`、定位最内层滚动容器，并守住“表单输入内容绝不外发”的隐私边界。
+ * 运行于网页 Content Script（网页注入脚本）的底层 DOM（文档对象模型）几何、可见性、滚入与安全取词工具库。
+ *
+ * 协作关系：snapshot.ts、page-semantics.ts、completion-proof.ts、panel-disclosure.ts、site-state.ts、entrypoints/guide-page.ts → 本模块 → 浏览器原生 DOM 接口
+ * 核心职责：
+ * 1. 跨组件层级溯源（pageParent / insidePageScope）：依次穿透插槽分发点、普通父节点与开放 Shadow DOM（组件隔离子树）宿主。
+ * 2. 溢出裁剪与纵向滚入（clipsOverflow / fitsClientRange / verticalScrollRange / revealVertically）：容忍 1 像素取整误差，仅滚动最内层裁剪容器将目标居中。
+ * 3. 可见性与可用性核验（isVisibleTarget / isEnabledTarget / isAvailableTarget）：逐层检查连接状态、尺寸、显隐样式、空裁剪、无障碍隐藏、禁用与惰性属性，并排除扩展浮层。
+ * 4. 隐私安全取词（controlLabel / listEntryLabel）：借助 TreeWalker（节点树遍历器）按可访问名称与可见文本顺序起名，列表模式自动剥离行内操作与嵌套项。
+ * 约束边界：严格屏蔽表单输入框、富文本区、下拉选项及脚本样式节点，防止隐私泄露；文本采集限 240 字符与 120 节点，滚入避开横向出界与固定定位元素。
  */
 
 /**

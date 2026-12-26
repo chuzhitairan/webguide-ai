@@ -1,3 +1,9 @@
+/**
+ * 导航诊断 Trace（阶段耗时追踪）的折叠开关与独立 GitHub 登录管理组件。
+ *
+ * 调用方：由 `src/sidepanel/App.tsx` 在表单可见阶段渲染于主界面底部。
+ * 核心能力：导出 `TraceSettings`，通过 `src/guide/hosted-client.ts` 的 `loadTraceSession`、`signInTrace` 与 `signOutTrace` 管理诊断上传登录态，结合 `AbortController`（异步取消控制器）支持取消登录；仅上传阶段、耗时与结果等脱敏指标。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { loadTraceSession, signInTrace, signOutTrace } from '../guide/hosted-client.js';
 

@@ -1,3 +1,9 @@
+/**
+ * 浮窗与悬浮球的比例坐标换算、高亮避让选址及布局重排监听工具。
+ *
+ * 调用方：compact-guide.ts、entrypoints/dock-page.ts、dock-drag.ts、dock-motion.ts、renderer.ts
+ * 核心能力：导出 readDockPosition、dockPositionFrom、placeDock 与 watchDockLayout 等，将停靠位标准化为视口比例坐标并约束于安全边距内；引导激活时自动避让高亮框与提示气泡，并借 requestAnimationFrame（帧调度重排接口）合并缩放、滚动与布局事件。
+ */
 export const dockPositionKey = 'webguide-dock-position';
 export const guideLayoutChanged = 'webguide-guide-layout';
 export const dockGutter = 12;

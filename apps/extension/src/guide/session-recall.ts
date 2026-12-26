@@ -1,11 +1,13 @@
 /**
- * 经验优先召回管线（在每次调用大模型前运行）。
- * 按优先级依次尝试 4 层本地/共享经验，只要前一层能直接给出经过现场 DOM 核对的下一步或完成结果，
- * 就跳过后续层级与大模型请求；否则把可辅助判断的补看结果（`reads`）和线索（`hints`）交回主循环：
- * 1. `resumeNavigation`：接续跨页多跳导航路线（等待目的页标题就绪，衔接下一跳或终页操作）；
- * 2. `recallInteraction`：复现本机/共享的跨页与同页多步状态操作（精确命中直接高亮，改述候选交模型挑 `routeId`）；
- * 3. `headingExperience`：主标题字号调整经验（按 `text`/`map`/`fast`/`adaptive` 模式预读或直接高亮）；
- * 4. `entranceExperience`：具名对象同站入口与查找词经验（满足重复命中可直接定位收尾，否则提供预读候选）。
+ * 引导主循环调用模型前的经验优先召回管线，按优先级对四类本机与共享历史经验执行页面现场核验。
+ *
+ * 协作关系：`session.ts` → 本模块 → `navigation-trace.ts`、`interaction-experience.ts`、`experience-map.ts`、`GuidePage`
+ * 核心职责：
+ * 1. 跨页多跳接续（`startNavigation`/`resumeNavigation`）：核对新页到达指纹并最多等待 4 秒渲染标题，匹配后高亮下一跳或衔接终页交互步骤。
+ * 2. 同页与共享交互召回（`recallInteraction`）：拉取本机及共享多步路线，唯一命中直接高亮或完成，多候选时提供带 `routeId` 的预读供模型筛选。
+ * 3. 字号与入口查词召回（`collect`）：按 `text`/`map`/`fast`/`adaptive` 模式复核标题字号，再依次尝试本机快捷定位与并发入口/查词预读并在滚屏后刷新快照。
+ * 4. 状态同步与结果回传：暴露 `attach`/`acted`/`changedRoute`/`pause`/`detach`/`choose`/`reportCompletion`，及时取消定时器并上报共享经验核验结果。
+ * 约束边界：历史经验仅作候选，所有步骤均须经当前页面 DOM（页面文档结构）实时核验；每步异步后检查 `current()` 守卫，暂停、路由变更或 4 秒超时即清除挂起路线。
  */
 import type { Observation, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';

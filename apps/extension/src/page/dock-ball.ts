@@ -1,3 +1,9 @@
+/**
+ * 悬浮球共享 CSS（层叠样式表）样式模板，供主浮窗折叠球与引导态悬浮球复用以保持视觉一致。
+ *
+ * 调用方：compact-guide.ts、entrypoints/dock-page.ts
+ * 核心能力：导出注入 Shadow DOM（样式隔离容器）的 dockBallStyle，组合 theme.css 变量与 ballSize 定义球体外观、品牌双块徽标、状态配色及悬停拖拽反馈，并遵循系统减少动效偏好。
+ */
 import { ballSize } from './dock-layout.js';
 import theme from '../ui/theme.css?raw';
 

@@ -1,10 +1,14 @@
 /**
- * 扩展交互主界面组件，被 3 种窗口外壳复用：
- * 1. 原生浏览器侧栏（`dock = false`，运行在 `sidepanel.html`，通过 `nativePanelPort` 通知后台）；
- * 2. 网页内嵌浮窗卡片（`dock = true` 且 `window.parent !== window`，嵌入 `dock-page.ts` 创建的 iframe，
- *    通过 `ResizeObserver` 实时同步卡片高度与标题栏拖拽区域 `grip`）；
- * 3. 独立小窗口降级模式（`dock = true` 且 `window.parent === window`，当网页 CSP 禁止嵌入 iframe 时弹出）。
- * 组件本身不持有任务推理逻辑，所有操作都以 `controlMessage` 发给后台对应窗口的 `controller.ts`。
+ * 扩展交互主界面 React（前端界面框架）组件，复用于原生侧边栏、网页内嵌浮窗卡片与降级独立小窗口，仅负责状态呈现与指令派发。
+ *
+ * 协作关系：`entrypoints/sidepanel/main.tsx`、`entrypoints/dock/main.tsx` → 本模块 → `entrypoints/background.ts`（`controlMessage`）、`QuickGuide` / `HostedLogin` / `SharingSettings` / `TraceSettings`
+ * 核心职责：
+ * 1. 窗口握手与状态同步：识别 `windowId`（原生侧栏建立 `nativePanelPort` 长连接），拉取视图状态并从 `storage.session`（会话级存储）与 `storage.local`（本地持久存储）恢复草稿、模型配置、共享偏好及托管会话。
+ * 2. 浮窗尺寸回报与交互：浮窗模式下用 `ResizeObserver`（尺寸监听器）与 `MutationObserver`（节点变动监听器）同步卡片/弹窗高度及标题栏拖拽热区，并支持按 `Escape` 收起浮窗。
+ * 3. 浮窗自动收起状态机（`condense`）：提交任务后跟踪等待、读取与首次可执行指引状态，就绪时自动折为悬浮球，遇到追问、确认或异常则保持展开。
+ * 4. 表单与模型配置管理：管理目标输入、模型服务与 API（应用程序接口）密钥、联网搜索、导航经验及直接开页权限，承接补充回答、确认与启停控制。
+ * 5. 异常与跨标签视图分支：处理跨标签任务暂停（回到原页/新任务）、模型鉴权失败（自动展开设置并聚焦密钥框）与联网失败（一键关闭并继续）等场景。
+ * 约束边界：切换服务商（`changeProvider`）或更换不同源自定义地址（`changeModelAddress`）时立即清空 API 密钥防泄露；收起时随 `fold-ball` 保存草稿，所有后台状态广播均按 `windowId` 严格过滤防串台。
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';

@@ -1,3 +1,9 @@
+/**
+ * 导航经验共享的首次知情同意弹窗与设置管理组件，确保用户显式授权后才启用共享。
+ *
+ * 调用方：由 `src/sidepanel/App.tsx` 在读取共享偏好完成后渲染于面板底部。
+ * 核心能力：导出 `SharingSettings`，首次使用（`enabled === undefined`）时自动弹出 `<dialog>`（模态弹窗）说明共享字段与隐私边界，取消或关闭默认保存为关闭；后续折叠为设置项并通过 `saveSharingPreference` 持久化且防重复提交。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { saveSharingPreference } from '../guide/sharing-preferences.js';
 

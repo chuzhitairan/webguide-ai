@@ -1,7 +1,14 @@
 /**
- * 注入目标网页的内容脚本执行器（由 `browser-link.ts` 按 `documentId` 注入并建立长连接）。
- * 负责采集结构化页面快照、执行按需局部补看、校验可见性与同名归属、核对终点真值、
- * 复现/学习页面操作路线，以及驱动页面高亮框与紧凑状态球渲染。
+ * 按需注入目标网页的核心执行 Content Script（页面内容脚本），负责页面采集、目标校验、高亮渲染、经验复现与终点核验。
+ *
+ * 协作关系：`src/guide/browser-link.ts`（`guidePort` 长连接） → 本模块 → `src/page/*` 页面分析/渲染模块、`src/guide/*` 经验匹配模块
+ * 核心职责：
+ * 1. 长连接管理与页面观察（`connect`、`snapshot`、`watchPage`、`check`）：单例挂载端口监听并每 20 秒发送心跳保活，构建页面快照并合并站点状态，持续监听操作、路由与可见性变化。
+ * 2. 按需补看与跳转复核（`read`、`track-scroll`、`check-open-context`、`finish-definition`）：响应局部读取查询与区域滚动追踪，开页前复核链接未被篡改，并校验锚点小节到达。
+ * 3. 可见性校验、消歧与高亮绘制（`visibleTarget`、`provesScope`、`revealTarget`、`showStep`）：结合视口边界、穿透 Shadow DOM（样式隔离容器）的裁剪检测与命中测试确认可点性，经五层同名消歧后用 Driver.js（页面高亮引导库）绘制指引。
+ * 4. 经验召回与路线复现（`handleRecallNavigation`、`handleRecallInteraction`、`handleRecallEntrances`、`handleRecallHeading`）：复核并复用同源导航、多步交互路线、作用域入口（含 SHA-256（摘要哈希算法）重复校验）及字号调节经验。
+ * 5. 终点核验、经验沉淀与状态球（`verifyPageResult`、`finishInteraction`、`createCompactGuide`）：核对终点真值并提炼可复用经验回传后台，在收起态维护紧凑状态球并转发控制事件。
+ * 约束边界：通过 `generation` / `observed` 代次校验拦截过期异步指令，避免在变化后的 DOM（文档对象模型）上误绘；命中测试通过 `isGuideUi` 过滤扩展自身界面，跨页导航学习仅记录同源整页跳转链接。
  */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';

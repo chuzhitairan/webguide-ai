@@ -1,3 +1,14 @@
+/**
+ * 扩展后台对接 v2 共享经验治理服务的网络与本地缓存客户端，负责目录拉取、候选贡献及凭据化核验上报。
+ *
+ * 协作关系：`session-experience.ts` → 本模块 → `sharing-preferences.ts`、`browser.storage.local`、共享经验治理服务端接口
+ * 核心职责：
+ * 1. 安装标识与目录缓存（`getInstallId`/`readCache`/`saveCache`）：生成并持久化匿名 UUID（全局唯一标识），于 `browser.storage.local`（扩展本地持久存储）按站缓存目录 24 小时并限额淘汰。
+ * 2. 目录拉取与限时首读（`refresh`/`prepareSharedLookups`/`sharedExperienceFor`）：合并同站并发请求，优先命中本地缓存，首次无缓存最多等待 650 毫秒以免阻塞引导。
+ * 3. 离线发件箱贡献（`updateOutbox`/`flush`/`contributeSharedExperience`）：经结构校验去重入队并顺序 POST 提交候选池，仅 2xx 成功或 400 永久格式错出队，断网保留待续传。
+ * 4. 凭据签发与结果核验（`issueDistributionCredential`/`reportGovernedOutcome`）：异步领取绑定 `installId` 与 `versionId` 的短期分发凭据，核验结束后携凭据上报 `matched` 或 `mismatch`。
+ * 约束边界：所有请求前校验共享开关与站点准入，HTTP（超文本传输协议）通信禁用 Cookie（浏览器登录凭证）与重定向、限 2 秒超时并静默吞错；缓存写、发件箱更新与发送各自串行排队防并发覆盖。
+ */
 import { browser } from 'wxt/browser';
 import { isExperienceKey } from '@webguide/shared/arrival-hint';
 import {
@@ -6,14 +17,6 @@ import {
 } from '@webguide/shared/shared-lookup';
 import type { GovernedSharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { sharedExperienceEnabled } from './sharing-preferences.js';
-
-/**
- * 扩展端 v2 共享经验治理客户端：
- * 1. 读目录：请求 `GET /api/v2/experience/catalog`（走后端 Redis 缓存），本地缓存 24 小时并按站点合并并发读；
- * 2. 交候选：将本地核验过的新经验写入离线发件箱并提交 `POST /api/v2/experience/candidates`（进入候选池待审核）；
- * 3. 领凭据与报核验：采用共享经验时异步向 `POST /api/v2/experience/distributions` 领取有时效的分发凭据，
- *    完成或失配后再携带凭据上报 `POST /api/v2/experience/outcomes`，防止匿名伪造统计。
- */
 
 const cacheKey = 'guide-shared-experience-cache-v2';
 const outboxKey = 'guide-shared-lookups-outbox';

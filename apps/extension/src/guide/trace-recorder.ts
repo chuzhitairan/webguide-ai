@@ -1,3 +1,9 @@
+/**
+ * 脱敏导航诊断日志（Agent Trace，记录各阶段耗时与结果）的采集与批量上报器。
+ *
+ * 调用方：`controller.ts`（经 `beginNavigationTrace` 创建并透传给 `session.ts`、`model-round.ts`、`session-experience.ts`）。
+ * 核心能力：仅存在有效诊断会话时启用，采集不含网页正文与任务原句的阶段耗时统计并受总条数与时长上限约束；750 毫秒节流合批（满批或 `result` 立即发送），5xx 最多重试一次、4xx 停止，每次发送前核验 `loadTraceSession` 返回的 Token（访问令牌）一致以防登出后继续上报。
+ */
 import { hostedOrigin } from '@webguide/shared/hosted';
 import { maxTraceEvents, maxTraceMs, traceBatchPath, traceBatchSize } from '@webguide/shared/navigation-trace';
 import type { TraceBatch, TraceEvent, TraceMode, TraceOutcome, TraceStage } from '@webguide/shared/navigation-trace';

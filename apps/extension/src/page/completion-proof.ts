@@ -1,13 +1,13 @@
 /**
- * 内容脚本侧的终点真值核验器（对抗模型幻觉的最后一道防线）。
- * 与后台完成规划器（`apps/extension/src/guide/completion.ts`）成对工作：
- * 模型只能声称某个条件已完成并给出 `checks`，本模块会在真实网页里逐条重读实时 DOM 属性，
- * 并按 4 类条件分别校验语义充分性，防止“只看到按钮/导航链接就谎称已完成”：
- * - `point`：目标控件必须可用、具备可操作角色、匹配 `label`，且通过同名消歧 `provesScope`；
- * - `arrival`：编辑器到达需核对同内容区标题 + `editable:true`；定义到达需核对同组 `term` + `text`；
- *   普通界面到达需核对标题/区域 + 同内容区的正文/非链接控件或同页头当前页自指标签；
- * - `page`：核对真实的 `checked`/`selected`/字号变化/`unchanged`、收起态摘要控件或状态提示/正文声明；
- * - `disclosure`：核对折叠控件或受控面板的 `expanded` 状态。
+ * 运行于网页 Content Script（网页注入脚本）的终点证据核验模块，通过重读实时网页状态防止大模型误判任务已完成。
+ *
+ * 协作关系：entrypoints/guide-page.ts → 本模块 → @webguide/shared/guide-protocol、../guide/completion.ts、locator.ts、page-semantics.ts
+ * 核心职责：
+ * 1. 实时断言重验（matchesProof）：按编号重读 DOM（文档对象模型）与站点扩展状态，核对每条检查项的字段值与视口可见性要求。
+ * 2. 四类完成条件校验（verifyPageProof）：分别验证指向控件（point）、面板开合（disclosure）、界面到达（arrival）与页面状态变更（page）的充分性。
+ * 3. 同域内容归属判定（verifyArrival / verifyState）：核验标题与正文、编辑器、术语定义或同页头当前页标签属于同一内容区，排除导航栏同名链接干扰。
+ * 4. 已学路线到达复验（verifiesArrivalControl）：复用历史路线时允许主标题位于屏外，凭视口内同内容区的可用操作控件确认已到达。
+ * 约束边界：仅凭导航链接文本不可判定到达；隐藏态证据（stateOnly）仅在勾选、未变更、受控面板展开态等限定场景放行，禁止冒充可见控件。
  */
 import { matchesEvidenceCheck, pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';

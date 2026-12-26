@@ -1,10 +1,14 @@
 /**
- * 单节点语义解析器：负责把单个 DOM 元素翻译成引导协议所需的 `Candidate`（不负责编号和遍历预算，由 snapshot.ts 管理）。
- * 解析管线依次执行：
- * 1. 控件代理（处理隐藏原生 `<input>` + 可见 `<label>` 的视觉封装）；
- * 2. 角色推导（显式 ARIA role → 原生标签语义 → 可编辑区 → 定义列表 → 滚动容器 → 独立正文）；
- * 3. 可见性与视口裁剪检查（兼容 `display: contents`）；
- * 4. 按优先级提取脱敏名称，并采集 `available`/`expanded`/`selected`/`checked`/`editable`/可滚动状态。
+ * 运行于网页 Content Script（网页注入脚本）的单节点语义解析模块，将 DOM（文档对象模型）元素映射为协议候选证据与脱敏点击摘要。
+ *
+ * 协作关系：snapshot.ts、completion-proof.ts、entrypoints/guide-page.ts → 本模块 → locator.ts、@webguide/shared/guide-protocol
+ * 核心职责：
+ * 1. 语义角色识别（semanticRole / standaloneText / describesTerm）：按显式 ARIA（无障碍语义属性）角色、原生标签、可编辑区、定义列表及可滚区域依次定性。
+ * 2. 视口可见性判定（inViewport / contentsInViewport）：逐层核验祖先 overflow（溢出裁剪样式）并兼容 display: contents（子代代位布局）。
+ * 3. 分级名称与表头提取（resolveElementName / tableHeaders）：按列表行短标签、可访问名称、表格标题、区域主标题及表头签名依次提取展示名。
+ * 4. 控件状态建模（describeElement）：兼容隐藏原生输入框与可见标签置换模式，统一输出可用、可编辑、展开、选中、勾选及滚动状态。
+ * 5. 点击摘要脱敏（describeClick）：沿点击事件路径提取最近可用控件，将网址与邮箱替换为占位符并截断至 120 字符。
+ * 约束边界：表单输入值由 locator.ts 屏蔽，跨页点击摘要不携带完整路径或旧节点编号；自定义开关分离可见壳与隐藏控件以防定位偏差。
  */
 import type { Evidence, RecentClick } from '@webguide/shared/guide-protocol';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';

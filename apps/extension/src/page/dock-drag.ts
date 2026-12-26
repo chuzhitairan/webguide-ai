@@ -1,3 +1,9 @@
+/**
+ * 悬浮球与浮窗标题栏的统一拖拽交互控制器，处理单击与拖拽分流、指针拖移、吸边回弹及键盘微调。
+ *
+ * 调用方：compact-guide.ts、entrypoints/dock-page.ts
+ * 核心能力：导出 wireDockDrag，仅响应 isTrusted（浏览器真实交互）的主指针与方向键事件，位移超 6 像素后进入拖拽并锁定指针捕获；松手后计算新停靠位并按系统动效偏好播放贴边动画，按 Escape 或中断时恢复原位。
+ */
 import { ballTravel, clamp, dockGutter, dockPositionFrom } from './dock-layout.js';
 import type { DockPosition } from './dock-layout.js';
 import { dockMotion } from './dock-motion.js';

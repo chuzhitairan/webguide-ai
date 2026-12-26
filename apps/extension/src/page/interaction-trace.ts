@@ -1,3 +1,9 @@
+/**
+ * 网页侧控件状态交互轨迹记录与已学路线复现跟踪器，负责暂存点击、核实状态变更并提炼可复用步骤。
+ *
+ * 调用方：entrypoints/guide-page.ts
+ * 核心能力：导出 createInteractionTrace，通过 clicked/otherAction/settle 在下轮观察核对同一控件的展开、勾选或选中变化；支持 start/shown/remaining 推进历史路线复现，并在终点核验后经 learned 反向截取有效连续步骤，剔除无关手动点击。
+ */
 import { interactionStepLimit } from '@webguide/shared/guide-protocol';
 import type { Evidence, EvidenceCheck } from '@webguide/shared/guide-protocol';
 import { observedStep, sameInteraction, sameInteractionScope } from '../guide/interaction-experience.js';

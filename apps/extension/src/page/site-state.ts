@@ -1,3 +1,9 @@
+/**
+ * 特定站点（当前为 OpenStreetMap）的只读扩展状态适配器，补足缺少标准 ARIA（无障碍语义属性）的面板与视图状态。
+ *
+ * 调用方：entrypoints/guide-page.ts（向 snapshot.ts 与 completion-proof.ts 注入站点状态和面板映射）
+ * 核心能力：导出 captureSiteState、mapLayerControls 与 sitePanelElement，提供地图图层抽屉的控件关联及展开态判定，并将中心坐标与缩放对比收敛为布尔未变标志（unchanged），绝不外发真实坐标或完整网址。
+ */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 import { isVisibleTarget } from './locator.js';
 import type { PanelForControl } from './panel-disclosure.js';
