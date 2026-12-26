@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { isExperienceKey } from '@webguide/shared/arrival-hint';
+import { arrivalHintPath, isExperienceKey } from '@webguide/shared/arrival-hint';
+import { experienceEvidencePath, parseExperienceEvidence } from '@webguide/shared/experience-evidence';
 import { isExperienceSite, parseSharedExperience } from '@webguide/shared/shared-lookup';
+import type { ArrivalHintStore } from './arrival-hints.js';
 import type { GovernedCatalog } from './catalog.js';
 import type { ReleaseAction } from './catalog.js';
 import { GovernanceError } from './catalog.js';
@@ -32,8 +34,8 @@ const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 type Operator = { token: string; actor: string };
 export type GovernanceService = { catalog: GovernedCatalog; outcomes: ReturnType<typeof createGovernanceOutcomes>;
-  operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean; hosted?: ReturnType<typeof createHostedService>;
-  console?: ConsoleService; close(): Promise<void> };
+  arrivalHints?: ArrivalHintStore; operator?: Operator; admitWrite?: AdmitWrite; trustProxy?: boolean;
+  hosted?: ReturnType<typeof createHostedService>; console?: ConsoleService; close(): Promise<void> };
 
 function siteOf(value: unknown): string {
   if (!isExperienceSite(value)) throw new GovernanceError(400, '请选择有效站点。');
@@ -114,6 +116,40 @@ function adminHandlers(admin: FastifyInstance, catalog: GovernedCatalog, actorFo
 
 // 未部署 Redis 时，轻量模式使用进程内分钟窗口兜底。
 const writeLimit = () => createMemoryRateLimit(120, '请求过多，请稍后重试。');
+
+/** 注册匿名跨页到达线索的查询与上报路由（MySQL 生产环境自动接入 Redis 限流，单测/E2E 使用内存兜底）。 */
+export function registerArrivalHintRoutes(app: FastifyInstance, arrivalHints?: ArrivalHintStore, admitWrite?: AdmitWrite) {
+  if (!arrivalHints) return;
+  const limitEvidence = createMemoryRateLimit(120, '经验核验结果提交过多。');
+  void app.register(async routes => {
+    routes.setErrorHandler((error, request, reply) => {
+      if (error instanceof GovernanceError) return replyGovernanceError(reply, error);
+      const status = (error as { statusCode?: number }).statusCode;
+      if (status !== undefined && status < 500) return reply.code(status).send({ error: '请求内容不符合要求。' });
+      request.log.error({ code: (error as { code?: string }).code }, '到达线索服务暂时不可用');
+      return reply.code(503).send({ error: '到达线索服务暂时不可用。' });
+    });
+
+    routes.get(arrivalHintPath, async (request, reply) => {
+      const { site, key } = asRecord(request.query);
+      if (!isExperienceSite(site) || !isExperienceKey(key)) return reply.code(400).send({ error: '经验查找条件不正确。' });
+      return { hint: (await arrivalHints.arrivalHint(site, key)) ?? null };
+    });
+
+    routes.post(experienceEvidencePath, {
+      bodyLimit: 1024,
+      onRequest: async request => {
+        if (admitWrite) await admitWrite('arrival', request.ip);
+        else limitEvidence();
+      },
+    }, async (request, reply) => {
+      const body = parseExperienceEvidence(request.body);
+      if (!body) return reply.code(400).send({ error: '经验核验结果格式不正确。' });
+      await arrivalHints.saveEvidence(body);
+      return reply.code(204).send();
+    });
+  });
+}
 
 export function registerGovernanceRoutes(app: FastifyInstance, service: GovernanceService) {
   app.addHook('onClose', () => service.close());

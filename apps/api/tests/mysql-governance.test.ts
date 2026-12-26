@@ -1,16 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { arrivalHintPath } from '@webguide/shared/arrival-hint';
+import { experienceEvidencePath } from '@webguide/shared/experience-evidence';
+import { sharedLookupLifetimeMs } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { createApp } from '../src/app.js';
+import { createMysqlArrivalHintStore, pruneArrivalRecords } from '../src/governance/arrival-hints.js';
 import { createGovernedCatalog, candidateLimit } from '../src/governance/catalog.js';
 import { openGovernanceDatabase, migrateGovernanceDatabase, rows } from '../src/governance/database.js';
 import { createGovernanceOutcomes } from '../src/governance/outcomes.js';
-import { importSqliteCatalog } from '../src/governance/import-sqlite.js';
 import { governancePath } from '../src/governance/routes.js';
-import { openSharedLookupStore } from '../src/legacy/shared-lookup-store.js';
 
 const databaseUrl = process.env.WG_TEST_MYSQL_URL;
 const operator = { actor: 'test-maintainer', token: 'isolated-integration-admin-token' };
@@ -23,6 +22,7 @@ const lookup = (site: string, term = 'Windows installer'): SharedExperienceInput
 describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
   let database: ReturnType<typeof openGovernanceDatabase>;
   let catalog: ReturnType<typeof createGovernedCatalog>;
+  let arrivalHints: ReturnType<typeof createMysqlArrivalHintStore>;
   let api: ReturnType<typeof createApp>;
   let time = Date.now();
 
@@ -33,7 +33,8 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     await migrateGovernanceDatabase(database);
     const clock = () => time;
     catalog = createGovernedCatalog(database, clock);
-    api = createApp(undefined, undefined, undefined, { catalog, operator,
+    arrivalHints = createMysqlArrivalHintStore(database, clock);
+    api = createApp(undefined, undefined, undefined, { catalog, operator, arrivalHints,
       outcomes: createGovernanceOutcomes(database, clock), close: () => database.end() });
   });
   afterAll(async () => { if (api) await api.close(); else await database?.end(); });
@@ -128,34 +129,40 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     expect((await post(governancePath + '/outcomes', { ...payload, credential: revoked })).statusCode).toBe(410);
   });
 
-  it('从 SQLite 导入时保留编号、到期时间和停用状态，可重复导入', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'wg-mysql-catalog-'));
-    const path = join(directory, 'experience.sqlite');
+  it('MySQL 到达线索支持冲突暂停、幂等命中计数、停用恢复与过期清理', async () => {
     const site = testSite();
-    try {
-      const legacy = openSharedLookupStore(path);
-      const id = legacy.save(lookup(site, 'Existing'));
-      const pausedId = legacy.save(lookup(site, 'Paused'));
-      const expected = legacy.list(site).find(entry => entry.id === id);
-      legacy.pause(pausedId, '暂时停用');
-      legacy.close();
-      expect(await importSqliteCatalog(path, catalog)).toMatchObject({ imported: 2, ignored: 0 });
-      const first = await catalog.read(site);
-      expect(first.entries).toEqual([{ ...expected, versionId: expect.any(String) }]);
-      await importSqliteCatalog(path, catalog);
-      expect(await catalog.read(site)).toEqual(first);
-      expect((await catalog.history(site)).map(entry => entry.action)).toEqual(['import']);
-      const snapshot = openSharedLookupStore(path);
-      snapshot.pause(id, '截止前停用');
-      snapshot.close();
-      await importSqliteCatalog(path, catalog);
-      expect(await catalog.read(site)).toMatchObject({ generation: first.generation + 1, entries: [] });
-      expect((await post(admin + '/releases', { site, action: 'restore', expectedGeneration: first.generation + 1,
-        experienceId: pausedId, reason: '已复核旧经验' })).statusCode).toBe(200);
-      expect((await catalog.read(site)).entries.map(entry => entry.id)).toEqual([pausedId]);
-    } finally {
-      rmSync(path, { force: true });
-      rmdirSync(directory);
-    }
+    const key = 'a'.repeat(64);
+    const firstDest = 'b'.repeat(64);
+    const secondDest = 'c'.repeat(64);
+    const lookup = async () => (await api.inject({ url: arrivalHintPath, query: { site, key } })).json().hint as { id: string; area: string } | null;
+
+    expect(await lookup()).toBeNull();
+    expect((await post(experienceEvidencePath, { kind: 'arrival', site, runId: randomUUID(),
+      proof: { key, destinationKey: firstDest, area: 'main' } })).statusCode).toBe(204);
+    const hint = (await lookup())!;
+    expect(hint).toEqual({ id: expect.stringMatching(/^[a-f0-9]{64}$/), area: 'main' });
+
+    const replay = { kind: 'arrival', site, runId: randomUUID(), hintId: hint.id,
+      proof: { key, destinationKey: firstDest, area: 'main' } };
+    expect((await post(experienceEvidencePath, replay)).statusCode).toBe(204);
+    expect((await post(experienceEvidencePath, replay)).statusCode).toBe(204);
+    expect((await arrivalHints.experienceOutcomes(site)).get(hint.id)).toEqual({ matched: 1, mismatch: 0 });
+
+    // 冲突目的地暂停返回，停用冲突条目后恢复，取消停用后重新触发冲突。
+    expect((await post(experienceEvidencePath, { kind: 'arrival', site, runId: randomUUID(),
+      proof: { key, destinationKey: secondDest, area: 'navigation' } })).statusCode).toBe(204);
+    expect(await lookup()).toBeNull();
+    const conflict = (await arrivalHints.listHintsForReview(site)).find(item => item.id !== hint.id)!;
+    expect(await arrivalHints.pauseHint(conflict.id, '旧页面入口已迁移')).toBe(true);
+    expect(await lookup()).toEqual(hint);
+    expect(await arrivalHints.resumeHint(conflict.id)).toBe(true);
+    expect(await lookup()).toBeNull();
+
+    // 过期后由后台清理任务回收。
+    time += sharedLookupLifetimeMs + 1;
+    await pruneArrivalRecords(database, () => time);
+    expect(await lookup()).toBeNull();
+    expect((await arrivalHints.experienceOutcomes(site)).size).toBe(0);
+    time -= sharedLookupLifetimeMs + 1;
   });
 });

@@ -10,7 +10,7 @@ https://webguide.chuzhitairan.com {
 		}
 	}
 
-	# ==================== 1. 到达线索（Arrival Hint）SQLite 接口 ====================
+	# ==================== 1. 到达线索（Arrival Hint）MySQL 接口 ====================
 	@arrivalHint {
 		path /api/v1/experience/arrival-hint
 		method GET

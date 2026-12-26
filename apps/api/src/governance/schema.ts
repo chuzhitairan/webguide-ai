@@ -107,4 +107,24 @@ export const governanceSchema = [
     PRIMARY KEY (version_id, utc_day),
     FOREIGN KEY (version_id) REFERENCES governed_versions(id)
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS arrival_hints (
+    id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    site VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    lookup_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    area ENUM('main', 'navigation', 'complementary', 'page') NOT NULL,
+    source_trial CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    observed_at BIGINT UNSIGNED NOT NULL,
+    paused_reason VARCHAR(200) NULL,
+    INDEX by_lookup (site, lookup_key, observed_at),
+    INDEX by_site_age (site, observed_at)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS arrival_outcomes (
+    trial_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    hint_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    site VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    observed_at BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (trial_id, hint_id),
+    INDEX by_site (site, observed_at),
+    INDEX by_age (observed_at)
+  ) ENGINE=InnoDB`,
 ];

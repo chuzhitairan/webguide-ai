@@ -73,19 +73,15 @@ docker compose \
 - **邀请制托管与控制台（按需开启）**：使用独立 GitHub OAuth App，回调地址设为 `https://webguide.chuzhitairan.com/api/v2/auth/github/callback`（[GitHub OAuth 与 PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)）。填入 `WG_HOSTED_GITHUB_ID`、`WG_HOSTED_GITHUB_SECRET`、`WG_HOSTED_GITHUB_USERS`（逗号分隔数字 ID）、`WG_HOSTED_ENABLED=1`、`WG_CONSOLE_ENABLED=1` 与 `WG_HOSTED_MODELS`。
   - `WG_HOSTED_MODELS` 为 1 或 2 个对象的 JSON 数组（主模型 + 可选不同来源的备用模型）。每项包含 `id`、`address`、`name`、`key`、`dailyTokens`、`priceVersion`、`inputMicrousdPerMillion`、`outputMicrousdPerMillion`（单位为每百万 Token 的百万分之一美元，例如 1 美元填 `1000000`），按需附 `reasoningEffort`。
 
-先拉起 MySQL 并执行表结构迁移（若需从旧 SQLite 经验目录导入历史数据，请先按 [Phase 2 迁移方案](../../docs/design/WebGuideAI-Phase2-端云与经验治理提案.md#5-部署迁移与回退) 备份快照再导入）：
+先拉起 MySQL 并执行表结构迁移：
 
 ```bash
 # 启动 MySQL 8.4（等待健康）
 docker compose -f compose.yaml -f compose.mysql.yaml up -d mysql
 
-# 在执行迁移的容器内初始化全部 Phase 2 / 3 表结构
+# 在执行迁移的容器内初始化全部 Phase 2 / 3 表结构（含到达线索表，可安全重复执行）
 docker compose -f compose.yaml -f compose.mysql.yaml run --rm --no-deps webguide-trials \
   node apps/api/dist/governance/migrate.js schema
-
-# （可选）导入旧 SQLite 经验目录快照：保留原编号、有效期与停用状态，重复导入幂等
-docker compose -f compose.yaml -f compose.mysql.yaml run --rm --no-deps webguide-trials \
-  node apps/api/dist/governance/migrate.js import-sqlite /data/experience-snapshot.sqlite
 ```
 
 随后运行上一节的 **5 层 Compose 叠加命令** 启动全栈，并检查服务与消费者日志：
@@ -95,7 +91,7 @@ docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f co
 docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f compose.hosted.yaml -f compose.console.yaml logs --tail=50 experience-worker
 ```
 
-- 切换到 MySQL 后，扩展直接通过 `/api/v2/experience/*` 读取已发布治理目录、向候选池提交新经验，并携带短期分发凭据上报版本化核验结果；匿名到达线索继续由 `records` 卷的 `trials.sqlite` 提供。
+- 生产持久化已统一收敛至 MySQL 8.4（`governance_mysql` 卷）与 Redis 7.4，扩展通过 `/api/v2/experience/*` 使用治理目录，并通过 `/api/v1/experience/{arrival-hint,evidence}` 读写保存在 MySQL 的匿名到达线索（不再依赖 SQLite）。
 - **Redis 故障与积压自愈**：Redis 宕机期间，目录读自动回源 MySQL，新写入暂缓接收，已受理事件保留在 MySQL `experience_outbox`。排查积压时检查 `ready_at`、`attempts` 与 `failed_at`；故障解除后，清除需重试行的 `failed_at`，将 `attempts` 置 `0`、`lease_until` 置 `NULL`、`ready_at` 设为当前时间即可由 `experience-worker` 自动恢复消费（缓存与 Stream 均可从 MySQL 重建）。
 - **本机自动化集成验证**：准备独立的 MySQL `webguide_test` 库与 Redis 15 号库（测试会清空 15 号库），按需运行：
   - `WG_TEST_MYSQL_URL=... npm test -- apps/api/tests/mysql-governance.test.ts`
@@ -123,8 +119,8 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 
 ### 升级服务、自动部署与回滚
 
-- **自动部署（推荐）**：PR 通过检查并合并进 `main` 后，[Production deploy](../../.github/workflows/deploy.yml) 会按改动路径自动上线对应模块（改后端则零停机先构建再切流，改官网/控制台则同步静态产物，改 `webguide.caddy` 则先 `validate` 再热重载），并自动滚动只保留当前与上一版（N 与 N-1）目录及单个 `webguide-api:rollback` 镜像标签，清理废弃缓存避免小磁盘堆积；也支持在 GitHub Actions 页面手动触发（默认 `check-only` 只读连机体检）。
-- **手工常规升级**：若需手工执行，将纯净源码解压到新的 `.rollouts/<版本>/source/`，复用 `/opt/webguide-trials/runtime.env`，先 `build` 再执行 5 层 Compose `up -d --wait`；若涉及数据库表增量变更，先执行 `migrate.js schema` 再重启应用。`webguide-trials_records` 与 `governance_mysql` 数据卷默认保留。
+- **自动部署（推荐）**：PR 通过检查并合并进 `main` 后，[Production deploy](../../.github/workflows/deploy.yml) 会按改动路径自动上线对应模块（改后端则零停机先构建、幂等执行 `migrate.js schema` 再切流，改官网/控制台则同步静态产物，改 `webguide.caddy` 则先 `validate` 再热重载），并自动滚动只保留当前与上一版（N 与 N-1）目录及单个 `webguide-api:rollback` 镜像标签，清理废弃缓存避免小磁盘堆积；也支持在 GitHub Actions 页面手动触发（默认 `check-only` 只读连机体检）。
+- **手工常规升级**：若需手工执行，将纯净源码解压到新的 `.rollouts/<版本>/source/`，复用 `/opt/webguide-trials/runtime.env`，先 `build` 与 `migrate.js schema`，再执行 5 层 Compose `up -d --wait`。`governance_mysql` 数据卷默认保留。
 - **经验目录回滚**：若某次目录发布异常，无需重启容器，直接在控制台或用 `governance/admin.js rollback` 回滚到上一稳定发布编号。
 - **静态站点与镜像回滚**：主页与 `/console/` 可独立恢复旧静态文件；后端容器可直接用 `docker tag webguide-api:rollback webguide-api:local` 后在上一版本目录运行 `./compose-run up -d --wait` 快速回退。
 
@@ -137,7 +133,6 @@ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 | 运维场景 | 容器内 / 本机命令 | 说明 |
 | --- | --- | --- |
 | 初始化或迁移 MySQL | `node apps/api/dist/governance/migrate.js schema` | 创建或升级全部 Phase 2 / 3 数据表（幂等） |
-| 导入旧 SQLite 目录 | `node apps/api/dist/governance/migrate.js import-sqlite /data/experience-snapshot.sqlite` | 保留原编号、有效期与停用状态 |
 | 查看候选与发布历史 | `node apps/api/dist/governance/admin.js candidates <站点>` 与 `... releases <站点>` | 仅走容器内 `127.0.0.1` 与 `WG_GOVERNANCE_ADMIN_TOKEN`，不暴露到公网 |
 | 审核候选条目 | `node apps/api/dist/governance/admin.js review <站点> <候选ID> <approved\|rejected> "<原因>"` | 记录审核人与审计原因 |
 | 发布 / 停用 / 恢复 / 回滚 | `node apps/api/dist/governance/admin.js <publish\|pause\|restore\|rollback> <站点> <目标ID> <当前世代> "<原因>"` | 乐观锁校验世代；并发冲突返回 `409` 时重查最新世代后再提交 |
@@ -186,30 +181,4 @@ node scripts/publish-eval-demo.mjs tmp/eval/report.json tmp/eval/public.json
 
 - **经验内容与现场复核**：扩展可收发站点入口、查找词、主标题字号、同页状态路线与同站跨页路线。按站点拉取候选后，扩展都会在当前真实网页重新核对，共享数据仅含站点主机名、控件短标签、查找词、状态与页面匹配摘要。[共享状态路线](../../docs/design/WebGuideAI-经验模块设计.md#107-自动共享同页操作路线) · [共享跨页路线](../../docs/design/WebGuideAI-经验模块设计.md#109-自动共享跨页路线)
 - **采用结果回报**：采用共享经验时，扩展异步向 `/api/v2/experience/distributions` 领取绑在匿名安装编号与条目版本上的短期凭据；核对成功或明确失配后，携带凭据向 `/api/v2/experience/outcomes` 上报版本化结果（单次凭据防重放，暂停或停止未出结果时不上报）。[实际采用结果](../../docs/design/WebGuideAI-经验模块设计.md#108-用实际采用结果给共享路线排序)
-- **到达线索独立贡献**：已核验的同站跳转会提交起点与目标的联合摘要、目的页摘要和区域类别，下次在相同起点做同类任务时优先搜索默认区域；不再自动上传完整任务经过，也不需要手工填写试用记录。
-
-## 附录：历史 SQLite 数据排查
-
-> 线上共享经验目录已全部迁至 MySQL（`/api/v2/experience/*`），日常审核、发布与回滚请使用上文 `governance/admin.js` 或 `/console/` 控制台；以下仅用于查阅历史 `trials.sqlite` 归档数据。
-
-- 早期单容器更新前快照保留于 `/opt/webguide-trials/.rollouts/state-routes-20261211/backup/`，旧镜像标记为 `webguide-trials:before-state-routes-20261211`。
-
-### 查阅历史 SQLite 归档记录（`node:sqlite`）
-
-排查历史 `trials.sqlite` 归档数据时，可在 `deploy/trials/` 目录执行只读查询（若旧表仍存在）：
-
-```bash
-docker compose exec -T webguide-trials node --input-type=module - <<'JS'
-import { DatabaseSync } from 'node:sqlite';
-const db = new DatabaseSync(process.env.WG_TRIAL_DATABASE, { readOnly: true });
-const rows = db.prepare(`
-  SELECT COALESCE(p.id, r.id) AS id, MAX(COALESCE(p.updated_at, ''), COALESCE(r.received_at, '')) AS updated_at,
-    p.payload AS progress, r.payload AS feedback
-  FROM trial_progress p FULL OUTER JOIN trial_records r ON p.id = r.id
-  ORDER BY updated_at DESC LIMIT 20
-`).all();
-for (const row of rows) console.log({ id: row.id, updatedAt: row.updated_at,
-  progress: row.progress && JSON.parse(row.progress), feedback: row.feedback && JSON.parse(row.feedback) });
-db.close();
-JS
-```
+- **到达线索独立贡献**：已核验的同站跳转会提交起点与目标的联合摘要、目的页摘要和区域类别（存入 MySQL `arrival_hints`），下次在相同起点做同类任务时优先搜索默认区域；不再自动上传完整任务经过，也不需要手工填写试用记录。

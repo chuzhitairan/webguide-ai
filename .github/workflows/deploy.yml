@@ -215,6 +215,9 @@ jobs:
             console.log('Offline image smoke test OK');
           "
 
+          # 幂等迁移 MySQL 表结构（仅创建新增表，不影响既有表与在线流量）
+          "$NEW/compose-run" run --rm --no-deps webguide-trials node apps/api/dist/governance/migrate.js schema
+
           # 切换 API 与 Worker 容器并等待健康探针变绿（MySQL 与 Redis 保持运行不重启）
           "$NEW/compose-run" up -d --wait
           ln -sfn "$NEW" /opt/webguide-trials/.rollouts/current
@@ -325,7 +328,7 @@ jobs:
           ssh prod 'bash -s' <<'REMOTE'
           set -euo pipefail
           BASE="https://webguide.chuzhitairan.com"
-          for path in "/healthz" "/" "/console/" "/api/v2/experience/catalog?site=www.python.org"; do
+          for path in "/healthz" "/" "/console/" "/api/v2/experience/catalog?site=www.python.org" "/api/v1/experience/arrival-hint?site=www.python.org&key=0000000000000000000000000000000000000000000000000000000000000000"; do
             code="$(curl -sS -o /dev/null -w "%{http_code}" "${BASE}${path}")"
             echo "GET ${path} -> HTTP ${code}"
             [ "$code" = "200" ]

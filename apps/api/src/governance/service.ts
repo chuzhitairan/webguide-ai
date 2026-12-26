@@ -1,3 +1,4 @@
+import { createMysqlArrivalHintStore } from './arrival-hints.js';
 import { createGovernedCatalog } from './catalog.js';
 import { openGovernanceDatabase } from './database.js';
 import { createDirectoryCache, withDirectoryCache } from './directory-cache.js';
@@ -30,6 +31,7 @@ export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<Gov
   try {
     // 显式执行迁移后才能切换生产读写，配置错误时要在服务启动前发现。
     await database.query('SELECT generation FROM experience_sites LIMIT 0');
+    await database.query('SELECT id FROM arrival_hints LIMIT 0');
     if (hosted) await database.query('SELECT id FROM hosted_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM console_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM navigation_traces LIMIT 0');
@@ -40,6 +42,7 @@ export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<Gov
     return {
       catalog: redis ? withDirectoryCache(catalog, createDirectoryCache(redis)) : catalog,
       outcomes: createGovernanceOutcomes(database),
+      arrivalHints: createMysqlArrivalHintStore(database),
       operator: actor && token ? { actor, token } : undefined,
       admitWrite: redis ? createGovernanceWriteLimit(redis) : undefined,
       hosted: hosted && redis ? createHostedService(hosted, database, redis, hostedCatalog) : undefined,

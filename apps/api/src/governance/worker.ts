@@ -1,4 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
+import { pruneArrivalRecords } from './arrival-hints.js';
 import { openGovernanceDatabase } from './database.js';
 import { createDirectoryCache } from './directory-cache.js';
 import { createOutboxWorker } from './outbox.js';
@@ -40,6 +41,7 @@ try {
       const done = await worker.consume();
       if (Date.now() >= nextPrune) {
         nextPrune = Date.now() + 60_000;
+        await pruneArrivalRecords(database);
         if (process.env.WG_HOSTED_ENABLED === '1') await pruneHostedRecords(database);
         if (process.env.WG_CONSOLE_ENABLED === '1') await pruneNavigationTraces(database);
       }
