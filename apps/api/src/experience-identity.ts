@@ -1,3 +1,8 @@
+/**
+ * 共享经验条目的确定性标识（SHA-256 哈希）生成工具。
+ *
+ * 计算内容摘要与逻辑经验 ID；跨页导航经验追加收尾模式时保留同一逻辑 ID，以新版本记录演进。
+ */
 import { createHash } from 'node:crypto';
 import { isSharedNavigation } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput } from '@webguide/shared/shared-lookup';

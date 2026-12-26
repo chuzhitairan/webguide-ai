@@ -1,3 +1,9 @@
+/**
+ * Phase 2/3 后端治理与托管子系统的依赖装配器。
+ *
+ * 按环境变量校验前置依赖、启动前探活表结构是否已迁移，并串联 MySQL 目录与到达线索、
+ * Redis 热读缓存与限流、邀请制托管网关及 Web 治理控制台。
+ */
 import { createMysqlArrivalHintStore } from './arrival-hints.js';
 import { createGovernedCatalog } from './catalog.js';
 import { openGovernanceDatabase } from './database.js';

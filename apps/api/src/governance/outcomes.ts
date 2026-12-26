@@ -1,3 +1,9 @@
+/**
+ * 经验分发凭据签发与核验结果（`matched` / `mismatch`）幂等落库模块。
+ *
+ * 为每次线上经验使用颁发 15 分钟随机凭据（库内仅存 SHA-256 哈希并绑定安装 ID 与版本 ID），
+ * 回传时在行锁保护下防重、防篡改，并在同一事务写入 Outbox 触发日统计聚合。
+ */
 import { randomBytes } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import { experienceHash } from '../experience-identity.js';
