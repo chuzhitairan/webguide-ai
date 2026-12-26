@@ -1,21 +1,20 @@
 # `@webguide/api`（经验治理、托管网关与控制台后端）
 
-WebGuide AI 的服务端应用，基于 **Fastify 5 + TypeScript + MySQL 8.4 + Redis 7.4** 构建，并保留到达线索（Arrival Hint）的轻量 SQLite 存储。
+WebGuide AI 的服务端应用，基于 **Fastify 5 + TypeScript + MySQL 8.4 + Redis 7.4** 构建。
 
 ## 三个运行入口与职责分离
 
 为了兼顾单元测试速度、在线请求低延迟与后台任务隔离，服务端拆成三个入口：
 
 - **应用工厂（`src/app.ts`）**：只负责按配置装配 Fastify 路由与钩子，不绑定端口，便于测试通过 `app.inject()` 直接回归。
-- **HTTP 服务入口（`src/server.ts`）**：按环境变量按需挂载子系统——配置 `WG_GUIDE_*` 开启本机直连代理、配置 `WG_TRIAL_DATABASE` 挂载到达线索 SQLite、配置 MySQL / Redis / OAuth 后自动启用 Phase 2/3 治理目录、托管网关与控制台，并监听 `SIGINT`/`SIGTERM` 优雅关闭连接。
-- **独立后台消费者（`src/governance/worker.ts`）**：与在线 API 共用镜像，在独立低配额容器中常驻运行，负责 Redis Stream Outbox 异步回刷、缓存失效与每 60 秒旁路清理过期托管账本及 30 天前的诊断 Trace。
+- **HTTP 服务入口（`src/server.ts`）**：按环境变量按需挂载子系统——配置 `WG_GUIDE_*` 开启本机直连代理、配置 MySQL / Redis / OAuth 后自动启用 Phase 2/3 治理目录、MySQL 到达线索、托管网关与控制台，并监听 `SIGINT`/`SIGTERM` 优雅关闭连接。
+- **独立后台消费者（`src/governance/worker.ts`）**：与在线 API 共用镜像，在独立低配额容器中常驻运行，负责 Redis Stream Outbox 异步回刷、缓存失效与每 60 秒旁路清理过期到达线索、托管账本及 30 天前的诊断 Trace。
 
 ```mermaid
 flowchart LR
   Caddy["Caddy 反向代理"] --> API["server.ts + app.ts（Fastify 5 HTTP API）"]
-  API -->|"读写 / 事务"| MySQL[("MySQL 8.4（治理 / 托管 / Trace / Eval）")]
+  API -->|"读写 / 事务"| MySQL[("MySQL 8.4（治理 / 到达线索 / 托管 / Trace / Eval）")]
   API -->|"目录缓存 / 限流 / 并发槽"| Redis[("Redis 7.4")]
-  API -->|"到达线索"| SQLite[("SQLite 数据卷")]
   Worker["governance/worker.ts（独立后台消费者）"] <-->|"Outbox 派发与旁路清理"| MySQL
   Worker <-->|"Stream 消费与缓存刷新"| Redis
 ```
@@ -25,12 +24,11 @@ flowchart LR
 | 目录 / 模块 | 职责定位 |
 | --- | --- |
 | 根目录核心（`app.ts`、`server.ts`、`config.ts`、`http-utils.ts`、`experience.ts`、`experience-identity.ts`） | Fastify 应用工厂、启动入口、端口与本机代理配置校验、共用 HTTP 工具（`asRecord` / 恒定时间 `matchBearerToken` / 进程内兜底限流 / 治理错误响应）、内置静态经验加载与 SHA-256 稳定经验编号 |
-| `src/governance/` | **Phase 2 经验治理**：MySQL 8.4 候选池/审核/世代发布与回滚、Redis 7.4 目录缓存与滑动窗口限流、Outbox 事件派发与后台消费者 `worker.ts`，以及迁移与内网管理 CLI |
+| `src/governance/` | **Phase 2 经验治理与到达线索**：MySQL 8.4 候选池/审核/世代发布与回滚、跨页到达线索存储（`arrival-hints.ts`）、Redis 7.4 目录缓存与滑动窗口限流、Outbox 事件派发与后台消费者 `worker.ts`，以及迁移与内网管理 CLI |
 | `src/hosted/` | **Phase 2 邀请制托管网关**：GitHub OAuth 双层 PKCE + 七态登录机、SSE 流式引导（`reply.hijack()` 实时传导断连取消）、主备复杂度路由与三态半开熔断器、InnoDB 固定加锁顺序 Token 预留结算账本与入站观察脱敏 |
 | `src/console/` | **Phase 3 Web 控制台后端**：同源 HttpOnly Cookie + `X-WebGuide-CSRF` + RBAC（`user` / `maintainer` / `admin`）、站点趋势与用量只读聚合视图、角色授权与公开目录快照导出 CLI |
 | `src/trace/` | **端云诊断存储**：`navigation_traces` / `navigation_trace_spans` 持久化，按 `(run_id, sequence)` 幂等去重并强校验 `runId` 与托管 `requestId` 的账号归属，数据保留 30 天 |
 | `src/eval/` | **Harness Eval 档案库**：按规范化 JSON 的 SHA-256 幂等事务入库评测报告与试次明细，向维护者/管理员提供最近 25 份内部报告 |
-| `src/legacy/` | **到达线索与迁移辅助**：承载匿名到达线索 SQLite 存储（`trials.sqlite`）及 `/api/v1/experience/{arrival-hint,evidence}` 路由，并保留历史 SQLite 备份导入与压测辅助库 `shared-lookup-store.ts` |
 
 ## 核心 HTTP 接口总览
 
@@ -45,7 +43,7 @@ flowchart LR
 
 | 分组 | 关键环境变量 | 用途 |
 | --- | --- | --- |
-| 基础与 SQLite | `WG_HOST`（默认 `127.0.0.1`）、`WG_PORT`（默认 `43130`）、`WG_TRIAL_DATABASE` | 监听地址与到达线索 SQLite 路径 |
+| 基础监听 | `WG_HOST`（默认 `127.0.0.1`）、`WG_PORT`（默认 `43130`） | HTTP 服务监听地址与端口 |
 | 本机代理（可选） | `WG_MODEL_BASE_URL`、`WG_MODEL_NAME`、`WG_MODEL_API_KEY`、`WG_MODEL_REASONING_EFFORT`、`WG_CLIENT_TOKEN`、`WG_ALLOWED_EXTENSION_ORIGINS`、`WG_EXPERIENCE_ENABLED` | 仅本地调试 `/api/v1/guide` 时配置，示例见 [`.env.example`](.env.example) |
 | 治理与 Redis | `WG_GOVERNANCE_DB_URL`、`WG_GOVERNANCE_REDIS_URL`、`WG_GOVERNANCE_TRUST_PROXY`、`WG_GOVERNANCE_ADMIN_ACTOR`、`WG_GOVERNANCE_ADMIN_TOKEN` | 启用 MySQL 治理、Redis 缓存/限流、单跳 Caddy 代理信任与容器内维护凭据（令牌 32–128 字符） |
 | 托管与控制台 | `WG_HOSTED_ENABLED`、`WG_CONSOLE_ENABLED`、`WG_HOSTED_GITHUB_ID`、`WG_HOSTED_GITHUB_SECRET`、`WG_HOSTED_GITHUB_USERS`、`WG_HOSTED_MODELS`、`WG_HOSTED_DAILY_TOKENS`、`WG_HOSTED_USER_DAILY_TOKENS` | 启用邀请制托管与 Web 控制台；生产模板见 [`deploy/trials/.env.example`](../../deploy/trials/.env.example) |
@@ -56,7 +54,7 @@ flowchart LR
 
 | 命令入口 | 用法与用途 |
 | --- | --- |
-| `node apps/api/dist/governance/migrate.js` | `schema` 初始化/迁移全部 MySQL 表；`import-sqlite <快照>` 迁移旧 SQLite 经验目录 |
+| `node apps/api/dist/governance/migrate.js` | `schema` 初始化或幂等迁移全部 MySQL 表 |
 | `node apps/api/dist/governance/admin.js` | 容器内治理 CLI：`candidates\|releases <站点>`、`review`、`publish`、`rollback`、`pause`、`restore`（`--help` 查看完整参数） |
 | `node apps/api/dist/console/roles.js` | `<GitHub数字ID> <user\|maintainer\|admin> <操作者> <原因>` 登记或调整控制台角色并留审计记录 |
 | `node apps/api/dist/console/publish-directory.js` | `<输出.json> <公开站点...>` 从 MySQL 导出经契约校验的脱敏公开目录快照 |

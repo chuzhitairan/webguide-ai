@@ -1,10 +1,36 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
+import { parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import { openGovernanceDatabase } from '../apps/api/dist/governance/database.js';
 import { createGovernedCatalog } from '../apps/api/dist/governance/catalog.js';
 import { createDirectoryCache, withDirectoryCache } from '../apps/api/dist/governance/directory-cache.js';
 import { openGovernanceRedis } from '../apps/api/dist/governance/redis.js';
-import { openSharedLookupStore } from '../apps/api/dist/legacy/shared-lookup-store.js';
+
+// 内联极简内存 SQLite 对照基线，避免生产 API 目录长期背负废弃的 legacy/SQLite 模块。
+function openMemorySqliteBaseline() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE experience_entries (
+    id TEXT PRIMARY KEY NOT NULL, site TEXT NOT NULL, payload TEXT NOT NULL, updated_at INTEGER NOT NULL
+  ) STRICT; CREATE INDEX by_site ON experience_entries(site, updated_at);`);
+  const upsert = db.prepare('INSERT INTO experience_entries (id, site, payload, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at');
+  const query = db.prepare('SELECT id, payload, updated_at FROM experience_entries WHERE site = ? AND updated_at > ? ORDER BY updated_at DESC, id DESC LIMIT ?');
+  return {
+    save(entry) {
+      const payload = JSON.stringify(entry);
+      const id = createHash('sha256').update(payload).digest('hex');
+      upsert.run(id, entry.site, payload, Date.now());
+      return id;
+    },
+    list(site) {
+      return query.all(site, Date.now() - sharedLookupLifetimeMs, sharedLookupLimit).flatMap(row => {
+        const entry = parseSharedExperience(JSON.parse(String(row.payload)));
+        return entry ? [{ ...entry, id: String(row.id), expiresAt: Number(row.updated_at) + sharedLookupLifetimeMs }] : [];
+      });
+    },
+    close() { db.close(); },
+  };
+}
 
 for (const [variable, databaseName] of [['WG_GOVERNANCE_DB_URL', '/webguide_test'], ['WG_GOVERNANCE_REDIS_URL', '/13']]) {
   const url = URL.parse(process.env[variable] ?? '');
@@ -15,7 +41,7 @@ for (const [variable, databaseName] of [['WG_GOVERNANCE_DB_URL', '/webguide_test
 
 const database = openGovernanceDatabase(process.env.WG_GOVERNANCE_DB_URL);
 const redis = openGovernanceRedis(process.env.WG_GOVERNANCE_REDIS_URL);
-const sqlite = openSharedLookupStore(':memory:');
+const sqlite = openMemorySqliteBaseline();
 const raw = createGovernedCatalog(database);
 const prefix = randomUUID().slice(0, 8);
 let queries = 0;

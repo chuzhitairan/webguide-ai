@@ -3,7 +3,7 @@ import { arrivalHintPath, arrivalHintUrl } from '@webguide/shared/arrival-hint';
 import { createApp } from '../../apps/api/src/app.js';
 import { experienceEvidenceUrl } from '@webguide/shared/experience-evidence';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';
-import { openExperienceEvidenceStore } from '../../apps/api/src/legacy/experience-evidence-store.js';
+import { createMemoryArrivalHintStore } from '../../apps/api/src/governance/arrival-hints.js';
 import { interactionKeys } from '../../apps/extension/src/guide/interaction-experience.js';
 import { expect, mockModel, test } from './fixtures.js';
 
@@ -16,11 +16,11 @@ const stopped = '当前判断没有核对完。';
 
 test.describe.configure({ mode: 'serial' });
 test.use({ showSharingPrompt: true });
-let trials: ReturnType<typeof openExperienceEvidenceStore>;
+let trials: ReturnType<typeof createMemoryArrivalHintStore>;
 let directory: ReturnType<typeof createApp>;
 
 test.beforeAll(() => {
-  trials = openExperienceEvidenceStore(':memory:');
+  trials = createMemoryArrivalHintStore();
   directory = createApp(undefined, undefined, trials);
 });
 test.afterAll(async () => { await directory?.close(); });
@@ -89,10 +89,10 @@ test('空配置收到文字线索，浏览器核验了同一个到达才计为�
     const link = page.getByRole('link', { name: 'Reports guide' });
     await expect(link).toHaveClass(/driver-active-element/);
     expect(prompts[0]).toEqual([expect.objectContaining({ goal, advice: '优先在正文区补看目标对应的链接。' })]);
-    expect(trials.experienceOutcomes(host).has(hint.id)).toBe(false);
+    expect((await trials.experienceOutcomes(host)).has(hint.id)).toBe(false);
     await link.click();
     await expect(page).toHaveURL(origin + '/reports#overview');
     await expect(panel.getByRole('status')).toHaveText(stopped);
-    await expect.poll(() => trials.experienceOutcomes(host).get(hint.id)).toEqual({ matched: 1, mismatch: 0 });
+    await expect.poll(async () => (await trials.experienceOutcomes(host)).get(hint.id)).toEqual({ matched: 1, mismatch: 0 });
   } finally { await closeMock(); }
 });

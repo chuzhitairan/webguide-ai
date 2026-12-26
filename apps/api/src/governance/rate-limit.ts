@@ -13,7 +13,7 @@ import type { GovernanceRedis } from './redis.js';
  * 3. **精确 Retry-After**：超限时取出窗口内最早一条记录的时间戳，算出还需等待多少秒才能腾出首个配额。
  */
 
-export type WriteScope = 'candidate' | 'distribution' | 'outcome';
+export type WriteScope = 'candidate' | 'distribution' | 'outcome' | 'arrival';
 export type AdmitWrite = (scope: WriteScope, source: string) => Promise<void>;
 const windowMs = 60_000;
 
@@ -50,6 +50,7 @@ export function createGovernanceWriteLimit(redis: GovernanceRedis): AdmitWrite {
     candidate: createSharedWindow(redis, 'candidate', { total: 120, source: 40 }),
     distribution: createSharedWindow(redis, 'distribution', { total: 120, source: 60 }),
     outcome: createSharedWindow(redis, 'outcome', { total: 120, source: 60 }),
+    arrival: createSharedWindow(redis, 'arrival', { total: 120, source: 60 }),
   };
   return (scope, source) => limiters[scope](source);
 }
