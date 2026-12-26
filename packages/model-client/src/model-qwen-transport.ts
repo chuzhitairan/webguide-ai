@@ -1,3 +1,9 @@
+/**
+ * 阿里云百炼 DashScope 原生接口（通义千问）传输适配器。
+ *
+ * 负责按模型版本配置 JSON 输出与思考开关（`enable_thinking`），并仅从上游响应的
+ * `search_info.search_results` 元数据中提取联网来源，避免采信模型正文里未经核验的网址。
+ */
 import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 

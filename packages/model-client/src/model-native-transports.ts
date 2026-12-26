@@ -1,3 +1,9 @@
+/**
+ * Anthropic Messages 与 Google Gemini 原生协议传输适配器集合。
+ *
+ * 封装 `anthropicTransport`（含浏览器直连所需的 CORS 声明头）、`geminiTransport`（Interactions API）
+ * 与 `geminiGenerateTransport`（GenerateContent API），统一完成请求体转换、正文拼接与联网来源抽取。
+ */
 import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 

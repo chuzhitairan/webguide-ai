@@ -1,3 +1,9 @@
+/**
+ * 自动化导航评测（Harness Eval）报告的数据契约、校验器与聚合统计工具。
+ *
+ * 定义离线回放、模拟页与真实站点评测结构，提供严格格式校验及 `evalSummary` / `pairedEval`
+ * 等完成率、误判数、分位延迟（P50 / P95）与 Token 节省率计算函数。
+ */
 import { exactObject } from './console.js';
 
 export const evalSources = ['replay', 'simulation', 'real-site'] as const;

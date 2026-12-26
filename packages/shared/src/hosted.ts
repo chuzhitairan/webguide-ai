@@ -1,3 +1,8 @@
+/**
+ * 邀请制托管 AI 网关（`/api/v2/auth/github`、`/api/v2/guide/stream`）的共享协议契约。
+ *
+ * 定义后端默认域名、SSE（服务端推送事件）流式事件联合类型，以及会话密钥与请求 ID（UUID v4）校验器。
+ */
 export const hostedOrigin = 'https://webguide.chuzhitairan.com';
 export const hostedAuthPath = '/api/v2/auth/github';
 export const hostedGuidePath = '/api/v2/guide/stream';

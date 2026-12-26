@@ -1,3 +1,8 @@
+/**
+ * 跨页到达核验证据（`/api/v1/experience/evidence`）的协议路径与运行时校验器。
+ *
+ * 仅允许上报经浏览器核验的脱敏到达摘要与页面区域类别，拒绝夹带任务原文或完整操作轨迹的载荷。
+ */
 import { isExperienceKey, parseArrivalEvidence, verifiedArrivalKind } from './arrival-hint.js';
 import type { ArrivalEvidence } from './arrival-hint.js';
 import { hostedOrigin } from './hosted.js';

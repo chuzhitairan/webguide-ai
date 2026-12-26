@@ -1,3 +1,8 @@
+/**
+ * Web 治理控制台（`/console/` 与 `/api/v2/console`）的共享类型与公开快照校验器。
+ *
+ * 定义角色枚举（`user` / `maintainer` / `admin`）、会话结构、目录状态摘要，以及严格键集合校验工具 `exactObject`。
+ */
 export const consolePath = '/console/';
 export const consoleApi = '/api/v2/console';
 export const consoleRoles = ['user', 'maintainer', 'admin'] as const;
