@@ -203,8 +203,8 @@ jobs:
             docker tag webguide-api:local webguide-api:rollback
           fi
 
-          # 先构建并断网冒烟测试（期间旧容器持续服务零中断）
-          "$NEW/compose-run" build webguide-trials
+          # 先构建并断网冒烟测试（期间旧容器持续服务零中断；所有容器子命令均重定向 </dev/null 防吞掉 bash -s 标准输入）
+          "$NEW/compose-run" build webguide-trials </dev/null
           docker run --rm --network none webguide-api:local node --input-type=module -e "
             import assert from 'node:assert/strict';
             import { createApp } from './apps/api/dist/app.js';
@@ -213,14 +213,22 @@ jobs:
             assert.equal(r.statusCode, 200);
             await app.close();
             console.log('Offline image smoke test OK');
-          "
+          " </dev/null
 
-          # 幂等迁移 MySQL 表结构（仅创建新增表，不影响既有表与在线流量）
-          "$NEW/compose-run" run --rm --no-deps webguide-trials node apps/api/dist/governance/migrate.js schema
+          # 幂等迁移 MySQL 表结构（仅创建新增表，不影响既有表与在线流量；-T 与 </dev/null 防止占用 SSH 脚本输入流）
+          "$NEW/compose-run" run -T --rm --no-deps webguide-trials node apps/api/dist/governance/migrate.js schema </dev/null
 
           # 切换 API 与 Worker 容器并等待健康探针变绿（MySQL 与 Redis 保持运行不重启）
-          "$NEW/compose-run" up -d --wait
+          "$NEW/compose-run" up -d --wait </dev/null
           ln -sfn "$NEW" /opt/webguide-trials/.rollouts/current
+
+          # 硬性断言：确认在线 API 与 Worker 容器均已实际切换到刚构建的 webguide-api:local 镜像
+          EXPECTED_IMG="$(docker image inspect -f '{{.Id}}' webguide-api:local)"
+          API_IMG="$(docker inspect -f '{{.Image}}' webguide-trials-webguide-trials-1)"
+          WORKER_IMG="$(docker inspect -f '{{.Image}}' webguide-trials-experience-worker-1)"
+          echo "Image check: expected=${EXPECTED_IMG:0:19} api=${API_IMG:0:19} worker=${WORKER_IMG:0:19}"
+          [ "$API_IMG" = "$EXPECTED_IMG" ]
+          [ "$WORKER_IMG" = "$EXPECTED_IMG" ]
 
           # 自动瘦身：仅保留最近 2 个发布目录（当前版 N 与上一稳定版 N-1），清理过期镜像与缓存
           CURRENT_REAL="$(readlink -f /opt/webguide-trials/.rollouts/current)"
