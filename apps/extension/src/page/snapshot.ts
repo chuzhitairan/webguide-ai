@@ -1,32 +1,14 @@
 /**
- * 【它是干什么的】
- * 单轮网页观察与临时编号中枢：扫描当前网页结构，把可见按钮、区域、正文和状态打包成给 AI（大模型）阅读的结构化快照，
- * 并支撑 AI 按需“局部补看”和“历史经验回忆”。
+ * 运行于网页 Content Script（网页注入脚本）的单轮页面观察与临时编号中枢（createObservation），负责采集结构化快照、按需补看与经验召回。
  *
- * 【上下游关系】
- * - 上游：`entrypoints/guide-page.ts`（每轮引导开始时调用 `createObservation()` 创建本轮观察实例，并在点击、补看与终点核验时查询它）。
- * - 下游：调用 `page-semantics.ts` 解析单节点角色与文案、`locator.ts` 判断可见性与隐私安全取词、`panel-disclosure.ts` 关联展开面板，
- *   以及可选的 `font-size.ts`（字号测量）和 `../guide/experience-map.ts`（历史经验匹配）。
- *
- * 【文件内部主要干哪几件事】
- * 1. DOM（文档对象模型，浏览器把网页结构表示成的节点树）与 Shadow DOM（影子 DOM，网页组件隔离内部元素的子树）遍历（`descendants`、`collect`）：
- *    递归穿过组件影子子树与 `<slot>`（插槽分发内容），跳过扩展自身浮窗；按优先级排序（`priority`）并用预算上限控制返回量。
- * 2. 临时节点编号与防复用校验（`remember`、`resolve`、`retain`、`contextFor`）：
- *    为节点分配单调递增的临时编号 `id`，同时向上绑定其所属区域/地标（`region`，如导航栏、主内容区）和条目对象（`object`）；
- *    后续每次 `resolve()` 都重读并核对控件、角色、名称、面板与归属五项身份，一旦元素被移除或被网页框架复用到别的数据行，旧编号立刻作废。
- * 3. 首读页面快照组装（`page()`）：
- *    采集视口（浏览器当前可视窗口区域）内优先控件、主标题和上下文键 `contextKey`，优先置顶上步聚焦目标、刚展开面板内的新增项、
- *    刚选过的隐藏单选/复选状态以及已关注的字号数值。
- * 4. 按需局部补看（`read()`、`readInspect`、`readRegionOrSearch`、`foldedMatches`、`headedContent`）：
- *    响应三类补看：`inspect`（查单节点正文段落、同名控件归属消歧、字号或相邻选项）、`region`（深入某个滚动区或展开面板）、
- *    `search`（按关键词跨屏检索，并附带所属区域或折叠展开入口）。
- * 5. 历史经验回忆与点击反查（`namedSubject`、`subjectEntrance`、`entranceIdentity`、`recallEntrances`、`recallLookups`、`recallOption`、`clicked`）：
- *    按当前主题、表格/面板特征或页内词条定义快速召回已验证入口与选项，并把真实点击事件路径映射回已编号的控件。
- *
- * 【关键防坑与边界】
- * - 隐私与自身隔离：名称采集全部交给 `locator.ts` 过滤输入框等私密内容，遍历时跳过扩展自身界面（`isGuideUi`），避免泄露用户数据或误扫浮窗。
- * - 性能与编号安全：单次遍历上限 `scanLimit = 6000`（超限置 `truncated: true`）、首读上限 `40` 条、补看上限 `20` 条，防止大页面卡顿；
- *   跨轮次 `retain()` 保留当前 `nextId` 绝不回收旧号码，杜绝编号串位指错按钮。
+ * 协作关系：entrypoints/guide-page.ts → 本模块 → page-semantics.ts、locator.ts、panel-disclosure.ts、font-size.ts、../guide/experience-map.ts
+ * 核心职责：
+ * 1. 跨子树遍历（descendants / collect）：穿透 DOM（文档对象模型）、Shadow DOM（组件隔离子树）与插槽，跳过扩展自身界面并按优先级排序。
+ * 2. 编号与防复用校验（remember / resolve / retain）：单调分配临时编号并绑定区域与条目上下文，复查时核验五项身份以防节点复用串位。
+ * 3. 首读快照组装（page）：采集视口优先控件、标题与 contextKey，置顶上步焦点、新展开面板项、隐藏选项状态及已追踪字号。
+ * 4. 按需局部补看（read）：支持单节点详情与作用域消歧（inspect）、区域展开（region）及跨屏含折叠入口检索（search）。
+ * 5. 经验召回与点击映射（recallEntrances / recallLookups / recallOption / clicked）：按主题或面板特征匹配已学入口，并反查点击路径对应控件。
+ * 约束边界：遍历与返回量受 scanLimit=6000、首读 40 条、补看 20 条上限约束；私密输入由 locator.ts 过滤，跨轮 retain 不回收旧编号。
  */
 import { explicitTermsMissingFrom, pointRoles } from '@webguide/shared/guide-protocol';
 import type { Evidence, LookupSuggestion, Observation, ReadQuery, ReadResult } from '@webguide/shared/guide-protocol';

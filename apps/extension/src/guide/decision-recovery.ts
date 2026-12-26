@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 模型输出的指引被本地协议校验拒收后的「纠错话术翻译器与自动补看策划器」，帮下一轮重试迅速纠正偏差。
- * 【谁会用到它】
- * `model-round.ts` 在捕获 `RejectedGuideDecision`（决策拒收错误）并准备自动重试时调用本模块。
- * 【核心做的事】
- * - 生成纠错提示（`decisionCorrection`）：把格式缺漏、引用不存在的编号、漏写终点条件、开页条件不符等拒收原因，翻译成大模型易懂的简短中文纠错说明。
- * - 推算自动补看（`recoveryQueries`）：针对编号错位、入口未核对或页面快照被截断的情况，对本轮看过的控件补查所属区域（`scope`/`region`），并把用户引号里的名称转成本地搜索（`search`）。
- * - 严守取证边界：失效的未知编号只拿来报诊断原因，绝不拿去向网页发起无效读取；补看结果也只当候选，最终仍由大模型做决定。
+ * 模型决策被本地协议拒收后的纠错提示翻译器与自动补看查询生成器。
+ *
+ * 调用方：`model-round.ts`（捕获 `RejectedGuideDecision` 并准备自动重试时调用）。
+ * 核心能力：`decisionCorrection` 将各类 `DecisionRejection`（协议拒收原因）转译为模型纠错说明；`recoveryQueries` 针对无效引用、未核对入口或截断快照，为本轮已观测控件生成 `inspect`/`region` 补查并提取目标引号内名称发起本地 `search`，不向页面查询失效编号。
  */
 import type { DecisionRejection } from '@webguide/shared/decision';
 import { pointRoles } from '@webguide/shared/guide-protocol';

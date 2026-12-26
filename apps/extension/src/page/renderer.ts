@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 网页高亮框与文字气泡渲染器：基于 Driver.js（轻量网页引导高亮库）在目标控件周围画蓝色高亮与操作提示，只做视觉指引、不代用户点击。
- * 【谁会用到它】
- * `entrypoints/guide-page.ts`（高亮当前步骤的目标元素、动态刷新提示文案或在结束/暂停时清除高亮）。
- * 【核心做的事】
- * - 高亮绘制与焦点保护（`createRenderer().show` / `clear`）：以纯文本渲染提示防注入，在重绘前后保留用户原输入框焦点并派发布局变化事件。
- * - 侧栏避让检测（`watchSidebarPlacement`）：用 `MutationObserver`（节点属性变化监听器）与 `ResizeObserver`（尺寸变化监听器）判断气泡是否压住侧栏。
- * - 零副作用隔离（`highlightWithoutChangingPageAria`）：临时屏蔽库改动元素 ARIA（无障碍属性）和滚动容器样式的行为，完整保留网页交互。
+ * 基于 Driver.js（网页高亮引导库）的目标元素高亮与提示气泡渲染器，仅提供视觉引导而不代为操作。
+ *
+ * 调用方：entrypoints/guide-page.ts
+ * 核心能力：导出 createRenderer（show/clear），以纯文本渲染防注入并保留原控件焦点，借助 MutationObserver（节点变动监听器）与 ResizeObserver（尺寸变化监听器）检测侧栏遮挡，且不改写宿主 ARIA（无障碍语义属性）与滚动样式。
  */
 import { driver } from 'driver.js';
 import { guideLayoutChanged } from './dock-layout.js';

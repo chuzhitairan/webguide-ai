@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 网页实时变化总监听器：统一捕捉真实用户交互、DOM（文档对象模型，网页节点树）增删改、路由跳转和页面显隐变化，驱动后台刷新观察。
- * 【谁会用到它】
- * `entrypoints/guide-page.ts`（引导连接建立时调用 `watchPage` 启动监听，结束或页面离开时调用返回的清理函数一键关闭）。
- * 【核心做的事】
- * - 真实用户操作过滤（`userAction`）：只响应 `isTrusted`（真实用户触发）且非扩展界面的点击、变更、表单提交与独立搜索框回车，不打断普通打字。
- * - 穿透 Shadow DOM（影子 DOM，组件内部独立子树）监听（`observe`、`findShadowRoots`）：用 `MutationObserver`（节点变动监听器）监控变动并补挂表单提交事件。
- * - 路由与生命周期监听：订阅缩放、原生开关、页面显隐/离开及单页路由变化（Navigation API 或后退与页内地址变化事件），由 `AbortController`（一键取消控制器）统一注销。
+ * 网页实时变化总监听器，统一捕获真实用户交互、DOM（文档对象模型）变动、路由跳转与页面显隐事件以驱动重观察。
+ *
+ * 调用方：entrypoints/guide-page.ts
+ * 核心能力：导出 watchPage，过滤非 isTrusted（浏览器真实交互）与扩展自身界面事件并放行常规输入，借助 MutationObserver（节点变动监听器）穿透开放 Shadow DOM（组件隔离子树）监控变更与提交，兼容 Navigation API（单页路由接口）并由 AbortController（事件统一中止控制器）一键注销。
  */
 import { isGuideUi } from '../guide/page-messages.js';
 

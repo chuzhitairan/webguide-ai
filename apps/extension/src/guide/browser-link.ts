@@ -1,22 +1,14 @@
 /**
- * 【它是干什么的】
- * 运行在 MV3（Chrome 第三代扩展规范）后台的「标签页 ↔ 网页执行脚本」连接桥。
- * 网页引导过程中用户可能点击链接跳转、刷新或打开新标签页，本文件负责把这些碎片化的浏览器事件统一粘合起来，稳定地转交给同一个 `GuideSession`（引导推理会话）。
+ * 后台标签页连接桥（`bindGuide`），运行于 Service Worker（后台事件脚本），将跨跳转与跨标签页的浏览器事件统一粘合至单个引导会话。
  *
- * 【上下游关系】
- * - 上游调用：由 `src/guide/controller.ts` 在启动任务时调用 `bindGuide` 建立绑定；`isWebAddress`（普通网页地址判断）也被 `entrypoints/background.ts` 与 `src/guide/window-dock.ts` 复用。
- * - 下游对接：通过浏览器 `scripting`/`tabs`/`webNavigation` API（应用程序接口）按需注入并长连接 `entrypoints/guide-page.ts`，并把页面读写能力与生命周期事件提供给 `src/guide/session.ts`。
- *
- * 【文件内部主要干哪几件事】
- * 1. 地址校验与长连接封装（`isWebAddress`、`readActiveBinding`、`connectPage`）：校验当前标签是否为普通 `http/https`（标准网页协议）网页；在浏览器 `Port`（长连接通道）上用递增编号封装请求/响应通信，区分指令回包与页面主动上报的 `PageSignal`（页面事件）。
- * 2. 按文档精确注入与重连（`attach`、`queueReconnect`、`disconnectPage`）：向活跃标签注入 `guide-page.js` 并拿到浏览器颁发的 `documentId`（单次文档加载唯一编号），按该编号注入样式表并建立专属端口连接，断线后自动尝试重连。
- * 3. 安全开页闸门（`open`）：在允许自动打开网页时，分三步核验权限、来源地址一致性和防重复跳转，确认无误才更新标签页网址。
- * 4. 信号分流与防抖刷新（`onSignal`、`queueRefresh`）：承接网页点击、路由变化、失焦、目标丢失与状态球控制信号，对高频变动做防抖合并，并避开正在整页跳转的过渡窗口。
- * 5. 跨跳转与关联新标签追踪（`onActivated`、`onCreatedNavigationTarget`、`onBeforeNavigate`、`onCommitted`、`dispose`）：识别用户切标签或关标签，自动跟进网页新开的同窗口关联标签页，记录链接跳转与服务端重定向信息，并在结束时卸载全部监听器。
- *
- * 【关键防坑与边界】
- * - `documentId` 与 `generation`（连接代次）双锁：连接和注入样式的每个异步步骤都核对代次和文档编号，防止页面刚好发生跳转时把旧样式或旧指令发给新网页。
- * - 区分主页面与 `iframe`（网页内嵌子窗口）加载：只在 `frameId === 0`（顶层主文档）导航时废弃旧观察，避免页面里的广告或子框架加载误打断正常引导；端口断开时立刻唤醒所有等待中的请求防止死等。
+ * 协作关系：`src/guide/controller.ts`、`entrypoints/background.ts`、`window-dock.ts` → 本模块 → `entrypoints/guide-page.ts`（`guidePort` 长连接）、`src/guide/session.ts`
+ * 核心职责：
+ * 1. 地址校验与长连接封装（`isWebAddress`、`readActiveBinding`、`connectPage`）：校验 `http/https` 网页地址，在端口上基于递增序号实现 RPC（远程过程调用）并分流 `PageSignal` 页面信号。
+ * 2. 按文档精确注入与重连（`attach`、`queueReconnect`、`disconnectPage`）：注入 `guide-page.js` 后按 `documentId`（文档唯一编号）插入样式并建立端口连接，断线后自动调度重连。
+ * 3. 安全开页闸门（`open`）：执行权限检查、源地址一致性核对及重复/同路径防冲刷校验后，才通过 `tabs.update` 触发页面跳转。
+ * 4. 信号分流与防抖刷新（`onSignal`、`queueRefresh`）：合并高频页面变动并避开整页导航过渡窗口，防止在即将销毁的文档上触发无效读取。
+ * 5. 导航与关联新标签追踪（`onActivated`、`onCreatedNavigationTarget`、`onBeforeNavigate`、`onCommitted`、`dispose`）：处理切页、关页、同窗口新开关联标签与重定向记录，结束时卸载全部监听器。
+ * 约束边界：以 `generation` 代次与 `documentId` 双重锁校验每次异步注入与连接，仅响应 `frameId === 0`（顶层主文档）导航避免 `iframe`（网页内嵌子窗口）干扰；端口断开时立即拒绝全部在途请求防挂起。
  */
 import { browser } from 'wxt/browser';
 import type { RecentClick } from '@webguide/shared/guide-protocol';

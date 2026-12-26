@@ -1,27 +1,13 @@
 /**
- * 【它是干什么的】
- * 扩展后台调用大模型的统一总入口。它负责把内置站点经验、用户自带密钥直连、云端托管网关、联网搜索和协议校验
- * 串成一条标准调用链，并把五花八门的网络/模型故障翻译成会话状态机能看懂的异常类型。
+ * 扩展后台调用大模型的统一入口，串联内置站点经验、密钥直连、托管网关、联网搜索与决策协议校验。
  *
- * 【上下游关系】
- * - 上游：`controller.ts` 调用 `chooseGuide` 注入给引导会话；`model-round.ts` 与 `session.ts` 捕获本模块导出的各类错误做重试或暂停提示。
- * - 下游：直连走 `@webguide/model-client/guide`（模型协议适配）；托管走 `hosted-client.ts`；联网来源交 `search-sources.ts` 清洗；
- *   结果经 `@webguide/shared/decision` 的 `checkDecision` 核验，并结合内置 `experience-catalog.json` 站点目录。
- *
- * 【文件内部主要干哪几件事】
- * 1. 输入校验与目标地址汇聚（`userDestinations`）：检查请求结构合法后，把用户原话明写的公开 URL（网页地址）、
- *    本轮联网搜索结果与静态站点经验目录里的推荐入口合并去重，供允许开页时使用。
- * 2. 双模式发起模型请求：支持「托管模式」（走 `chooseHosted`，22 秒超时）和「自带密钥直连」（走 `createModelGuide`，
- *    15 秒超时，记录首响应头耗时 `headersMs`，按需开启原生联网搜索）。
- * 3. 错误精细分类与诊断上报：区分手动取消、单次请求超时、回合超时、鉴权拒访（HTTP 401/403）、限流（HTTP 429）与联网报错，
- *    分别抛出 `GuideResponseTimeout`、`GuideModelAccessError`、`GuideSearchError` 等类型并触发 `onDiagnostic`。
- * 4. 联网结果整理与决策验真：有联网结果时调用 `prepareSearchSources` 返回 `webSources`；否则用 `checkDecision` 校验决策与路线号
- *    （`routeId`），不合规则抛出 `RejectedGuideDecision`（若仅缺终点且带路线号，会附带一条核验过的单步高亮兜底 `fallback`）。
- *
- * 【关键防坑与边界】
- * - 密钥隔离与网址过滤：模型 API（接口）密钥和网络请求全部留在扩展后台，网页脚本碰不到；提取用户原话网址时过滤带账号密码的链接。
- * - 防模型幻觉与超时防误重试：所有决策必须过 `checkDecision` 严格校验；已收到服务器响应头再超时的情况会单独抛出
- *   `GuideResponseTimeout`，避免后台静默自动重发导致重复扣费。
+ * 协作关系：`controller.ts`、`model-round.ts`、`session.ts` → 本模块 → `@webguide/model-client/guide`、`hosted-client.ts`、`search-sources.ts`、`@webguide/shared/decision`
+ * 核心职责：
+ * 1. 输入校验与目标汇聚（`userDestinations`）：校验请求结构，并合并去重用户原话中的公开 URL（网页地址）、联网搜索结果与站点经验目录入口。
+ * 2. 双模式推理调度（`chooseGuide`）：支持托管模式（`chooseHosted`，22 秒超时）与密钥直连（`createModelGuide`，15 秒超时、统计首响应头耗时 `headersMs` 及原生联网）。
+ * 3. 异常分类与诊断上报：区分取消、单次或回合超时、HTTP（超文本传输协议）401/403/429 及联网失败，抛出 `GuideResponseTimeout`/`GuideModelAccessError`/`GuideSearchError` 并输出诊断。
+ * 4. 来源清洗与决策验真：联网结果经 `prepareSearchSources` 返回 `webSources`；普通决策经 `checkDecision` 校验，不合规则抛 `RejectedGuideDecision` 并在路线缺终点时附单步高亮兜底。
+ * 约束边界：模型 API（应用程序接口）密钥与请求全部隔离于扩展后台；剔除含账号密码的 URL，已收响应头后超时单列 `GuideResponseTimeout` 避免静默自动重试导致重复计费。
  */
 import catalog from '@webguide/shared/experience-catalog.json';
 import { createModelGuide, ModelRequestError, requestsWebSearch } from '@webguide/model-client/guide';

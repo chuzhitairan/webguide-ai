@@ -1,3 +1,4 @@
+/* 注入目标网页的高亮引导样式入口：引入 Driver.js 基础样式与扩展主题变量，并强制遮罩与气泡不拦截底层页面交互。 */
 @import 'driver.js/dist/driver.css';
 @import '../src/ui/theme.css';
 

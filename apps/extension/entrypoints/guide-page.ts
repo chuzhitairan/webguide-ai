@@ -1,24 +1,14 @@
 /**
- * 【它是干什么的】
- * 按需注入目标网页的核心执行器，属于 Content Script（内容脚本，运行在网页环境中、可直接读取和操作页面元素）。
- * 它相当于扩展伸进网页里的「眼睛和画笔」：负责采集页面控件快照、执行局部补看、校验按钮可见性与归属、画高亮蓝框、复现/学习操作路线、核对任务终点，以及维护紧凑状态球。
+ * 按需注入目标网页的核心执行 Content Script（页面内容脚本），负责页面采集、目标校验、高亮渲染、经验复现与终点核验。
  *
- * 【上下游关系】
- * - 上游驱动：由后台 `src/guide/browser-link.ts` 按文档编号注入，并通过 `guidePort`（浏览器扩展长连接通道）收发 `PageCommand`（指令）与 `PageSignal`（页面事件）。
- * - 下游调用：调用 `src/page/` 下的快照观察（`snapshot.ts`）、变动监听（`observer.ts`）、滚动定位（`locator.ts`）、终点核验（`completion-proof.ts`）、字号测量（`font-size.ts`）、站点状态（`site-state.ts`）、交互追踪（`interaction-trace.ts`）、高亮渲染（`renderer.ts`）与状态球（`compact-guide.ts`），以及 `src/guide/` 下的经验匹配工具。
- *
- * 【文件内部主要干哪几件事】
- * 1. 长连接生命周期与保活（`defineUnlistedScript`、`connect`、`alive`）：保证同一网页文档只挂载一个监听入口；建立连接后每 20 秒发送心跳防止后台休眠，断开时清理所有定时器、监听器和界面元素。
- * 2. 页面观察与事件监听（`snapshot`、`watchPage`、`check`、`invalidate`）：按指令建立结构化页面快照并合并站点基线状态；持续监听用户点击、路由切换、滚动与页面可见性变化，及时上报给后台并记录操作前后的控件上下文。
- * 3. 按需补看与跳转核对（`read`、`track-scroll`、`check-open-context`、`finish-definition`）：响应模型的局部读取查询、监听指定区域滚动、在后台自动开页前复核链接未被篡改，以及核验锚点（网址 `#` 后定位标记）小节到达。
- * 4. 可见性检查、同名消歧与高亮绘制（`visibleTarget`、`provesScope`、`revealTarget`、`showStep`、`showFinishedPoint`）：通过视口边界、穿透 Shadow DOM（影子文档树）的裁剪容器检查及坐标命中测试确认元素真实可点；对同名按钮做五层归属消歧；必要时滚动露出目标后用 Driver.js（网页高亮引导库）画框。
- * 5. 经验召回与操作路线复现（`handleRecallNavigation`、`handleRecallInteraction`、`handleRecallEntrances`、`handleRecallHeading`）：在本机复核并复用跨页导航链接、多步交互路线、作用域入口（含 SHA-256（不可逆指纹摘要算法）重复核对）与字号调节经验，命中时可直接高亮或生成候选线索。
- * 6. 终点真值核验与经验沉淀（`verifyPageResult`、`finishInteraction`、`learnNavigationCompletion`）：核对页面最终状态是否真正达标，达标后展示短暂完成高亮并把可复用的入口、查找词、字号与操作步骤提炼回传给后台保存。
- * 7. 紧凑状态球协同（`compact`、`createCompactGuide`）：在浮窗或侧栏收起时渲染轻量状态球，转发用户的展开、暂停、继续、停止与关闭操作。
- *
- * 【关键防坑与边界】
- * - 代次隔离（`generation` / `observed` / `isStale`）：每次用户操作、切路由或清空时递增 `generation`，只有重新 `snapshot` 后才追平 `observed`；任何后台旧指令或异步滚动/计算返回时若代次过期或页面上下文已变，一律作废，杜绝在变化后的 DOM（网页文档节点树）上画错框。
- * - 命中测试过滤自身 UI（用户界面）与严守同源链接：`visibleTarget` 通过 `isGuideUi` 跳过扩展悬浮组件，避免自己挡住自己；跨页导航学习仅记录同源（协议、域名、端口完全一致）的普通整页跳转链接。
+ * 协作关系：`src/guide/browser-link.ts`（`guidePort` 长连接） → 本模块 → `src/page/*` 页面分析/渲染模块、`src/guide/*` 经验匹配模块
+ * 核心职责：
+ * 1. 长连接管理与页面观察（`connect`、`snapshot`、`watchPage`、`check`）：单例挂载端口监听并每 20 秒发送心跳保活，构建页面快照并合并站点状态，持续监听操作、路由与可见性变化。
+ * 2. 按需补看与跳转复核（`read`、`track-scroll`、`check-open-context`、`finish-definition`）：响应局部读取查询与区域滚动追踪，开页前复核链接未被篡改，并校验锚点小节到达。
+ * 3. 可见性校验、消歧与高亮绘制（`visibleTarget`、`provesScope`、`revealTarget`、`showStep`）：结合视口边界、穿透 Shadow DOM（样式隔离容器）的裁剪检测与命中测试确认可点性，经五层同名消歧后用 Driver.js（页面高亮引导库）绘制指引。
+ * 4. 经验召回与路线复现（`handleRecallNavigation`、`handleRecallInteraction`、`handleRecallEntrances`、`handleRecallHeading`）：复核并复用同源导航、多步交互路线、作用域入口（含 SHA-256（摘要哈希算法）重复校验）及字号调节经验。
+ * 5. 终点核验、经验沉淀与状态球（`verifyPageResult`、`finishInteraction`、`createCompactGuide`）：核对终点真值并提炼可复用经验回传后台，在收起态维护紧凑状态球并转发控制事件。
+ * 约束边界：通过 `generation` / `observed` 代次校验拦截过期异步指令，避免在变化后的 DOM（文档对象模型）上误绘；命中测试通过 `isGuideUi` 过滤扩展自身界面，跨页导航学习仅记录同源整页跳转链接。
  */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';

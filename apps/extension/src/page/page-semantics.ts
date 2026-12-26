@@ -1,29 +1,14 @@
 /**
- * 【它是干什么的】
- * 单节点语义翻译器：负责把单个网页元素翻译成引导协议能看懂的候选证据（角色、名称、可见性与交互状态），
- * 并在用户点击后生成不含隐私的最近点击摘要；整页遍历与编号则交给 `snapshot.ts` 统一管理。
+ * 运行于网页 Content Script（网页注入脚本）的单节点语义解析模块，将 DOM（文档对象模型）元素映射为协议候选证据与脱敏点击摘要。
  *
- * 【上下游关系】
- * - 上游：`snapshot.ts`（扫描页面与补看时逐节点调用 `describeElement` 等函数）与 `entrypoints/guide-page.ts`（点击时调用 `describeClick`）。
- * - 下游：调用 `locator.ts` 判断可见性、可用性、溢出裁剪与隐私安全取词，并遵循 `@webguide/shared/guide-protocol` 的数据结构。
- *
- * 【文件内部主要干哪几件事】
- * 1. 语义角色识别（`semanticRole`、`resolveElementRole`、`standaloneText`）：
- *    按“显式 ARIA（无障碍富互联网应用属性，用于向辅助工具说明控件用途）`role` → 网页原生标签（链接、输入框、表头等）
- *    → 可编辑区 → 定义列表 `<dt>/<dd>`（术语与解释标签）→ 纵向可滚动容器 → 独立正文段落”的顺序确定控件类型。
- * 2. 真实视口可见性判定（`inViewport`、`contentsInViewport`）：
- *    结合元素位置与每一层设置 `overflow`（CSS 层叠样式表的内容溢出裁剪属性）的祖先容器，判断元素是否真的露在视口（当前可见窗口）内，
- *    同时兼容 `display: contents`（本身不占盒子、由子元素呈现布局的样式属性）。
- * 3. 分级起名与表头签名（`resolveElementName`、`tableHeaders`）：
- *    按“列表行短标签 → 可访问名称 → 表格标题 `<caption>` → 区域主标题 → 表头列签名 → 区域角色兜底”的优先级提取清晰名称。
- * 4. 单节点完整画像（`describeElement`）：
- *    兼容“隐藏原生输入框 `<input>` + 可见关联标签 `<label>`”自定义开关，统一采集可用、可编辑、展开、选中、勾选及上下可滚动状态。
- * 5. 点击摘要隐私脱敏（`describeClick`）：
- *    从真实点击路径找到最近的可点击控件，将名称中的网址替换为 `[地址]`、邮箱替换为 `[邮箱]` 并限长 120 字符。
- *
- * 【关键防坑与边界】
- * - 隐私脱敏双保险：表单输入值已由 `locator.ts` 屏蔽，跨页点击摘要在此再做网址与邮箱脱敏，不附带完整网址路径或旧节点编号。
- * - 可见壳与真实控件分离：自定义单选/复选框用可见 `<label>` 做视口判定和高亮定位，用隐藏 `<input>` 读取真实勾选与禁用态，避免定位偏差。
+ * 协作关系：snapshot.ts、completion-proof.ts、entrypoints/guide-page.ts → 本模块 → locator.ts、@webguide/shared/guide-protocol
+ * 核心职责：
+ * 1. 语义角色识别（semanticRole / standaloneText / describesTerm）：按显式 ARIA（无障碍语义属性）角色、原生标签、可编辑区、定义列表及可滚区域依次定性。
+ * 2. 视口可见性判定（inViewport / contentsInViewport）：逐层核验祖先 overflow（溢出裁剪样式）并兼容 display: contents（子代代位布局）。
+ * 3. 分级名称与表头提取（resolveElementName / tableHeaders）：按列表行短标签、可访问名称、表格标题、区域主标题及表头签名依次提取展示名。
+ * 4. 控件状态建模（describeElement）：兼容隐藏原生输入框与可见标签置换模式，统一输出可用、可编辑、展开、选中、勾选及滚动状态。
+ * 5. 点击摘要脱敏（describeClick）：沿点击事件路径提取最近可用控件，将网址与邮箱替换为占位符并截断至 120 字符。
+ * 约束边界：表单输入值由 locator.ts 屏蔽，跨页点击摘要不携带完整路径或旧节点编号；自定义开关分离可见壳与隐藏控件以防定位偏差。
  */
 import type { Evidence, RecentClick } from '@webguide/shared/guide-protocol';
 import { clipsOverflow, controlLabel, isEnabledTarget, isVisibleTarget, listEntryLabel, pageParent, verticalScrollRange } from './locator.js';

@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 大模型调用的「双层预算与自动纠错重试控制器」，防止单次引导无限调用浪费额度或卡死页面。
- * 【谁会用到它】
- * `session.ts` 在每轮判断时通过 `createModelBudget` 发起模型调用；`controller.ts` 引用 `guideRequestLimit` 展示与校验额度上限。
- * 【核心做的事】
- * - 双层限流：任务级累计最多 12 次请求（跨暂停与换页保留计数），回合级限 3 次判断与 45 秒推理耗时，触顶自动切为仅靠现有证据收尾（`finishOnly`）。
- * - 请求装配：用 `formatGuideFeedback` 截断并优先保留最新纠错说明；仅在新任务首次用户触发时放行联网搜索与到达线索。
- * - 分级重试：权限/超时/联网故障直接报错，普通异常或输出不合规（`RejectedGuideDecision`）每轮最多重试一次，并调用 `decision-recovery.ts` 生成纠错提示与本地补看。
+ * 大模型调用的双层预算限流、请求装配与分级纠错重试控制器。
+ *
+ * 调用方：`session.ts`（通过 `createModelBudget` 发起每轮判断）、`controller.ts`（引用 `guideRequestLimit`）。
+ * 核心能力：实施任务级（12 次）与回合级（3 次判断/45 秒）限流并按 `formatGuideFeedback` 裁剪反馈，触顶自动切为仅凭现有证据收尾（`finishOnly`）；权限/超时/联网故障直接抛出，普通异常或 `RejectedGuideDecision`（协议拒收错误）每轮至多经 `decision-recovery.ts` 补看重试一次。
  */
 import { guideFeedbackLimit } from '@webguide/shared/guide-protocol';
 import type { Decision, GuideRequest } from '@webguide/shared/guide-protocol';

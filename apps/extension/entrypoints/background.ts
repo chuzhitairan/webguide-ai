@@ -1,22 +1,14 @@
 /**
- * 【它是干什么的】
- * 扩展运行在后台的总控入口，对应 Manifest V3（第三代扩展规范）里的 Service Worker（后台服务脚本，闲置时会被浏览器休眠，有事件时再唤醒）。
- * 它按浏览器窗口编号（`windowId`）隔离维护每个窗口的引导状态、原生侧边栏连接和网页浮窗状态，也是所有扩展内部消息的安全把关口。
+ * 扩展后台入口，运行于 Manifest V3（第三代扩展规范）的 Service Worker（后台事件脚本），按 `windowId` 隔离调度各窗口引导与消息鉴权。
  *
- * 【上下游关系】
- * - 上游触发：浏览器工具栏点击、标签页切换/加载、窗口关闭，以及原生侧边栏（`sidepanel.html`）、浮窗卡片（`dock.html`）和网页宿主脚本（`dock-page.ts`）发来的消息。
- * - 下游调用：`src/guide/controller.ts`（单窗口引导控制器）、`src/guide/window-dock.ts`（浮窗/小窗/悬浮球调度）、`src/guide/browser-link.ts`（网页地址校验）与浏览器扩展 API（应用程序接口）。
- *
- * 【文件内部主要干哪几件事】
- * 1. 工具栏状态同步（`updateToolbar`）：普通网页才点亮扩展图标，浏览器内部页自动置灰禁用。
- * 2. 窗口级状态管理（`getController`、`nativePanels`、`dockUi`）：为每个窗口按需创建引导控制器，广播 `guideUpdate`（状态更新消息），并把跨标签暂停状态同步给悬浮球。
- * 3. 三路消息安全分发（`runtime.onMessage` + `handleDockPageAction` + `handleControlCommand`）：分别校验并处理网页浮窗动作、浮窗 `dockRegister`（一次性登记握手）和前端控制指令，收起卡片时顺带把未发送的目标草稿写入 `storage.session`（浏览器会话级存储）。
- * 4. 原生侧栏连接登记（`runtime.onConnect`）：追踪哪些窗口当前开着原生侧栏，决定点击扩展图标时打开侧栏还是网页浮窗。
- * 5. 浏览器生命周期联动：监听侧栏关闭、标签切换/刷新与窗口关闭，及时让浮窗跟随当前标签或在关窗时彻底释放控制器与后台资源。
- *
- * 【关键防坑与边界】
- * - 严格校验发送者：结合浏览器自带且无法伪造的 `MessageSender`（消息发送方身份信息，含扩展唯一编号、来源地址、`frameId`（框架编号，0 表示顶层页面）与登记文档编号），防止普通网页脚本伪造控制指令。
- * - 保留用户手势与响应顺序：`showPanel` 在进入异步等待前同步调用 `sidePanel.open()`，避免浏览器拒绝弹窗；`handleControlCommand` 先把最新状态回传前端再收起浮窗，防止 `iframe`（网页内嵌子窗口）提前销毁导致通信报错。
+ * 协作关系：工具栏/标签页/窗口事件及侧栏·浮窗消息 → 本模块 → `src/guide/controller.ts`、`window-dock.ts`、`browser-link.ts`
+ * 核心职责：
+ * 1. 工具栏可用性同步（`updateToolbar`）：仅在普通网页启用扩展图标，非网页标签自动禁用并更新提示文案。
+ * 2. 窗口级状态管理（`getController`、`dockUi`）：按需创建引导控制器并广播 `guideUpdate`，同步跨标签暂停状态至悬浮球。
+ * 3. 三路消息鉴权与分发（`runtime.onMessage`、`handleDockPageAction`、`handleControlCommand`）：校验并路由浮窗页面动作、`dockRegister` 登记握手与前端控制指令，收起时保存目标草稿至 `storage.session`（会话级存储）。
+ * 4. 原生侧栏连接登记（`runtime.onConnect`）：追踪 `nativePanelPort` 在场连接，决定点击图标时打开原生侧栏或网页浮窗。
+ * 5. 浏览器生命周期联动：监听侧栏关闭、标签切换/更新与窗口关闭，驱动浮窗跟随当前标签并在关窗时释放控制器资源。
+ * 约束边界：基于 `MessageSender`（消息发送方身份）校验扩展编号、来源地址、`frameId`（框架编号）与登记凭据防伪造；`showPanel` 同步调用 `sidePanel.open()` 保留用户手势，收起前先回传状态避免提前销毁 `iframe`（网页内嵌子窗口）。
  */
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';

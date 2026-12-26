@@ -1,28 +1,13 @@
 /**
- * 【它是干什么的】
- * 单次网页引导任务的纯核心状态机（按当前状态决定下一步怎么流转的逻辑中枢）。它不直接调用浏览器标签页
- * 接口，而是通过抽象的 `GuidePage` 通道指挥页面读取元素、核验状态和画高亮框，串起一次引导从开始到完成的全流程。
+ * 单次网页引导任务的核心状态机，运行于扩展后台，经抽象 `GuidePage` 通道协调页面读取、核验与高亮全流程。
  *
- * 【上下游关系】
- * - 上游：`controller.ts` 创建会话并注入模型与经验配置；`browser-link.ts` 把标签页换页、点击、路由变化转给本模块。
- * - 下游：调用 `session-recall.ts`（经验召回）、`model-round.ts`（模型预算与重试）、`round-evidence.ts`（证据去重）、
- *   `completion.ts`（完成规划）以及 `GuidePage` 提供的网页 DOM（网页元素结构树）读取、高亮和现场核验能力。
- *
- * 【文件内部主要干哪几件事】
- * 1. 状态与两级证明管理（`saveProgress` / `cancel` / `halt`）：维护条件完成进度、暂停/卡点标志，以及两套证明缓存——
- *    `proofs` 只对当前这一次页面观察有效，`retainedProofs` 跨同文档操作保留并可在下轮免费复验。
- * 2. 现场核验与收尾交付（`settleCompletion`）：条件凑齐后由 `completion.ts` 规划展示顺序，让网页实测真值，
- *    通过后再沉淀字号、入口、查词与跨页路线经验，或分步标出多个入口、弹出用户确认卡片。
- * 3. 核心刷新主循环（`refresh`）：依次完成「采集快照 → 具名定义直达 → 复验保留证明 → 经验优先召回 → 模型多轮推理
- *    与局部补看（`reread`/`readArrivalContent`）→ 开页/部分证明追问/高亮与入口复核（`reviewingPoint`）」。
- * 4. 外部生命周期控制：暴露 `attach`（接入新文档并预查到达线索）、`invalidate`（点击或路由变化后失效旧指引）、
- *    `detach`、`pause`/`resume`、`reply`（接收用户回答重算条件）与 `confirm`（确认外部结果并推进收尾）。
- *
- * 【关键防坑与边界】
- * - 并发与过期保护：借助 `AbortController`（异步取消控制器）、递增版本号 `revision` 和 `current()` 守卫，
- *   配合 `softPending` 软更新排队，确保换页、暂停或新一轮操作后，滞后的模型回包绝不会污染新页面。
- * - 额度与安全边界：换页立即清空旧证明防元素编号错位；采用两段额度检查（额度用完仍先放行免费本地复验以完成最后收尾）；
- *   非用户主动触发的后台刷新（`soft`）禁止擅自开新页或滚动用户当前视口（浏览器当前看到的画面区域）。
+ * 协作关系：`controller.ts`、`browser-link.ts` → 本模块 → `session-recall.ts`、`model-round.ts`、`round-evidence.ts`、`completion.ts`、`GuidePage`
+ * 核心职责：
+ * 1. 状态与两级证明（`saveProgress`/`cancel`/`halt`）：维护任务进度、暂停状态，以及单轮有效证明 `proofs` 与同文档跨步保留证明 `retainedProofs`。
+ * 2. 刷新主循环（`refresh`）：串行执行 DOM（页面文档结构）快照、具名定义直达、保留证明复验、经验召回、多轮模型推理与补看（`reread`/`readArrivalContent`）及入口复核。
+ * 3. 核验与收尾交付（`settleCompletion`）：由 `completion.ts` 规划展示顺序并经页面实测真值，分步高亮入口、触发用户确认或收尾沉淀各类经验。
+ * 4. 外部生命周期控制：暴露 `attach`、`invalidate`、`detach`、`pause`/`resume`、`reply` 与 `confirm`，响应换页、点击、路由变更及用户确认。
+ * 约束边界：借助 `AbortController`（请求取消控制器）、版本号 `revision` 与 `softPending` 排队拦截过期回包；换页清空旧证明防编号错位，软刷新禁止开页或滚动视口，额度耗尽仍优先放行本地保留证明复验。
  */
 import { acceptsRequirements, canReviewRequirements, guideReadLimit, pointRoles, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { GuideRequest, LookupSuggestion, Observation, PageDestination, ReadQuery, ReadResult, RecentClick, Requirement } from '@webguide/shared/guide-protocol';

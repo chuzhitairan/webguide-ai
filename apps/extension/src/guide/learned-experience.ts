@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 本机经验库的浏览器存储读写层，负责把扩展学到的字号、入口、查词和交互路线安全存进本机，并支持按站点读回。
- * 【谁会用到它】
- * `session-experience.ts` 调用这里的全部读写函数；`session.ts` 与 `page-messages.ts` 复用导出的字号经验类型。
- * 【核心做的事】
- * - 串行队列与旧版迁移（`withMap` / `loadMap`）：在 `browser.storage.local`（扩展本地持久存储）读写 `v2` 经验表时排队串行执行，防止多窗口互相覆盖，并自动迁移 `v1` 旧数据。
- * - 四类经验存取与意图识别：结合 `experience-map.ts` 和 `interaction-experience.ts` 读写字号、入口、查找词、交互路线，并用 `headingSizeDirection` 判断目标是要调大还是调小标题字号。
- * - 加盐复核与实验模式（`saveHeadingSize` / `readExperienceComparison`）：在临时会话存储里保存加盐 SHA-256（加随机数的不可逆指纹）样本，确认跨两篇不同文章都生效才晋升为已复核经验。
+ * 本机经验库的浏览器存储持久化读写层，提供四类经验存取、旧版迁移与跨页复核晋升能力。
+ *
+ * 调用方：`session-experience.ts`（调用全部读写函数）、`session.ts` 与 `page-messages.ts`（复用导出类型）。
+ * 核心能力：以串行队列 `withMap` 读写 `browser.storage.local`（扩展本地持久存储）中的 v2 经验表防并发覆盖并自动迁移 v1 记录，结合 `experience-map.ts` 与 `interaction-experience.ts` 存取字号、入口、查词和交互路线；`saveHeadingSize` 在会话存储用加盐 SHA-256（单向哈希摘要）核验跨两篇不同文章生效后才标记已复核，另导出 `headingSizeDirection` 与 `readExperienceComparison`。
  */
 import { browser } from 'wxt/browser';
 import { headingSizesAt, recordHeadingSize, recordScopedEntrance, recordScopedLookup, scopedEntrancesAt, scopedLookupsAt } from './experience-map.js';

@@ -1,26 +1,13 @@
 /**
- * 【它是干什么的】
- * 同页多步状态操作与跨页导航路线的「抽象数据模型、隐私脱敏转换器与路线匹配排序库」。
- * 它把用户验证过的点击/开关/跳页过程提炼成不含敏感信息的标准化步骤，并负责后续召回时的核对、排序与去重归档。
+ * 同页多步交互与跨页导航路线的抽象数据模型、隐私脱敏转换及匹配排序库。
  *
- * 【上下游关系】
- * - 上游：`learned-experience.ts` 用它读写本地交互记录；`navigation-trace.ts`、`session-recall.ts`、`session-experience.ts`、
- *   `arrival-experience.ts` 及网页观察脚本调用它的哈希、脱敏、步态比对和候选排序函数。
- * - 下游：复用 `experience-map.ts` 的分词、匹配与限额裁剪，以及浏览器原生 `crypto.subtle`（加密摘要接口）。
- *
- * 【文件内部主要干哪几件事】
- * 1. 匿名哈希键生成（`sha256Hex` / `interactionPageKey` / `interactionKeys` / `verifiedNavigation` / `navigationScopeKey`）：
- *    用 SHA-256（不可逆摘要算法）给页面 URL（网址）、归一化任务目标、页标题和控件作用域算指纹；发生重定向时同时记下原链接 `linkKey` 与落点 `destinationKey`。
- * 2. 步态提取与隐私过滤（`observedStep` / `interactionControl` / `navigationScope` / `sharedNavigationHop`）：
- *    比对点击前后控件布尔状态，仅在恰好唯一一个状态字段翻转时录为步骤；共享跨页跳转前把区域/对象转为摘要 `scopeKey`。
- * 3. 控件与路线等价判定（`matchesNavigation` / `matchesInteractionControl` / `sameInteraction` / `sameRoute`）：
- *    核对控件角色、标签、所属区域/对象及前后状态是否一致，兼容本地明文作用域与云端哈希作用域的跨页匹配。
- * 4. 改述候选排序与记录归档（`rankInteractionRoutes` / `collectInteractions` / `recordInteraction`）：
- *    按「目标完整点名命中数 + 稀缺词加权分」排列同页候选分支；归档时合并同路线的不同目标问法（最多留 7 个 `aliases` 摘要），按 30 天过期、单站 30 条/全局 120 条裁剪。
- *
- * 【关键防坑与边界】
- * - 隐私标签拦截：用 `privateLabelPattern` 拒绝长度超过 80 字或包含网址、`@`、5 位以上连续数字（如账号/单号）的控件或面板名进入经验库。
- * - 严格因果与版本兼容：单次点击同时引起多个状态变化时直接放弃沉淀，避免错学副作用；读取老版本单跳记录时自动兼容转为数组格式。
+ * 协作关系：`learned-experience.ts`、`navigation-trace.ts`、`session-recall.ts`、`session-experience.ts`、`arrival-experience.ts`、页面脚本 → 本模块 → `experience-map.ts`、`crypto.subtle`
+ * 核心职责：
+ * 1. 匿名指纹计算（`sha256Hex`/`interactionPageKey`/`interactionKeys`/`verifiedNavigation`/`navigationScopeKey`）：经 `crypto.subtle`（浏览器加密接口）为 URL（网页地址）、归一化目标、标题和作用域生成 SHA-256（单向哈希摘要），重定向同时记录 `linkKey` 与 `destinationKey`。
+ * 2. 步态提取与脱敏（`observedStep`/`interactionControl`/`navigationScope`/`sharedNavigationHop`）：仅当单次点击恰好翻转唯一布尔状态字段时提取步骤；共享跳点将区域与对象转为哈希 `scopeKey`。
+ * 3. 控件与路线核对（`matchesNavigation`/`matchesInteractionControl`/`sameInteraction`/`sameRoute`）：比对控件角色、标签、作用域及状态跃迁，兼容本地明文与共享摘要作用域校验。
+ * 4. 候选排序与归档（`rankInteractionRoutes`/`collectInteractions`/`recordInteraction`）：按完整标签命中数与稀缺词分值排列改述分支；归档合并同路线至多 7 个目标别名摘要，按 30 天与单站 30/全局 120 条限额裁剪。
+ * 约束边界：通过 `privateLabelPattern` 拦截超 80 字符或含网址、`@`、5 位以上连续数字的敏感标签；单次点击引起多项状态变化时放弃沉淀，读取旧版单跳结构自动转为数组兼容。
  */
 import { interactionFields } from '@webguide/shared/guide-protocol';
 import type { Evidence, InteractionStep } from '@webguide/shared/guide-protocol';

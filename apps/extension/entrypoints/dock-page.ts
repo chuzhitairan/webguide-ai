@@ -1,22 +1,14 @@
 /**
- * 【它是干什么的】
- * 按需注入到普通网页的浮窗宿主脚本，属于 Content Script（内容脚本，能直接向目标网页挂载界面元素）。
- * 它负责在网页最顶层撑起一个隔离容器，在「展开浮窗卡片 / 悬浮球 / 降级小窗提示」几种外观之间平滑切换，并支持鼠标与键盘拖拽定位。
+ * 按需注入普通网页的浮窗宿主 Content Script（页面内容脚本），负责在隔离容器中管理浮窗卡片、悬浮球与降级提示三种形态。
  *
- * 【上下游关系】
- * - 上游触发：由后台 `src/guide/window-dock.ts` 在需要展示浮窗或悬浮球时按需注入，并通过 `dockMessage` 指令远程驱动。
- * - 下游协作：内部通过 `iframe`（网页内嵌子窗口）加载 `dock.html`（`entrypoints/dock/main.tsx`），调用 `src/page/dock-layout.ts`、`dock-drag.ts`、`dock-motion.ts`、`dock-ball.ts` 完成定位、拖拽与动画，并把用户点击事件发回 `entrypoints/background.ts`。
- *
- * 【文件内部主要干哪几件事】
- * 1. 创建隔离容器：向网页插入自定义标签并挂载 Shadow DOM（影子文档树，把扩展样式与原网页样式彻底隔开），构建 `iframe` 卡片、降级提示框、悬浮球与标题栏拖拽热区（`grip`）。
- * 2. 一次性凭据交接：等待 `iframe` 加载完毕后，用 `postMessage`（跨窗口安全传话机制）把随机登记口令只发给扩展自身源（即本扩展专属协议与标识），避免口令暴露在网页可见的 `iframe` 网址属性里。
- * 3. 拖拽与位置记忆：把拖拽事件同时绑定到标题栏热区和悬浮球，位置变更写入 `storage.local`（浏览器本地持久存储）并在多标签页间同步。
- * 4. 界面形态切换与过渡（`resolveSurface`、`render`）：根据折叠态、加载态以及页面是否存在紧凑状态球（由 `MutationObserver`（网页节点变动监听器）监测），切换当前可见元素并播放过渡动画、维护键盘焦点。
- * 5. 承接后台指令（`runtime.onMessage`）：响应展开、收起、同步高度与热区（`size`）、更新跨标签暂停状态、探活检查（`check-card`）以及隐藏/关闭清理。
- *
- * 【关键防坑与边界】
- * - CSP（内容安全策略，网站限制外部子窗口嵌入的安全规则）降级兜底：卡片加载 2 秒仍未回报尺寸时自动切到降级提示框，引导用户一键改开独立小窗口。
- * - 防脚本伪造与拖拽漂移：只响应 `event.isTrusted`（真实用户触发）的点击和加载事件，并监控卡片是否被意外跳转；拖拽热区放在外层容器而非 `iframe` 内部，避免移动卡片时指针坐标系跟着漂移。
+ * 协作关系：`src/guide/window-dock.ts`（`dockMessage` 驱动） → 本模块 → `dock.html`（`entrypoints/dock/main.tsx`）、`src/page/dock-*.ts`、`entrypoints/background.ts`
+ * 核心职责：
+ * 1. 隔离容器构建：挂载自定义节点与 Shadow DOM（样式隔离容器），组装 `iframe`（网页内嵌子窗口）卡片、降级提示框、悬浮球及外层标题栏拖拽热区（`grip`）。
+ * 2. 一次性凭据交接：监听 `iframe` 加载完成事件，通过 `postMessage`（跨窗口通信机制）仅向本扩展源传递随机 `registration` 登记口令。
+ * 3. 拖拽定位与同步：通过 `wireDockDrag` 与 `dock-layout.ts` 支持鼠标及键盘方向键移动，并将锚点坐标持久化至 `storage.local`（本地持久存储）实现跨标签同步。
+ * 4. 形态切换与动画（`resolveSurface`、`render`）：结合折叠态、加载态与 `MutationObserver`（节点变动监听器）监测的紧凑状态球，驱动过渡动画并维护键盘焦点。
+ * 5. 后台指令响应（`runtime.onMessage`）：处理显示、折叠、尺寸与热区同步（`size`）、跨标签暂停态更新、探活（`check-card`）及隐藏/关闭清理。
+ * 约束边界：加载超时（2 秒）未收到尺寸回报时自动降级为独立小窗提示以应对 CSP（内容安全策略）拦截；仅信任 `event.isTrusted` 事件并监测卡片意外跳转，拖拽热区置于外层避免 `iframe` 移动时坐标系漂移。
  */
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';

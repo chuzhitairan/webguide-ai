@@ -1,25 +1,13 @@
 /**
- * 【它是干什么的】
- * 引导主循环调用大模型前的「经验优先召回管线」。它按优先级依次尝试 4 类本机与共享历史经验：只要前面某层
- * 经过当前网页现场核对后就能直接高亮下一步或收尾，就省掉一次大模型请求；否则把预读线索交回主循环辅助判断。
+ * 引导主循环调用模型前的经验优先召回管线，按优先级对四类本机与共享历史经验执行页面现场核验。
  *
- * 【上下游关系】
- * - 上游：由 `session.ts` 创建并驱动（在每轮 `refresh` 中调用 `collect`，并在换页/点击/暂停时同步状态）。
- * - 下游：依赖 `navigation-trace.ts`（跨页轨迹）、`interaction-experience.ts`（路线哈希指纹核对）、`experience-map.ts`
- *   （字号提示转换），以及 `GuidePage` 的 `recall*` 网页 DOM（页面元素结构树）现场验证方法和 `SessionOptions` 经验库。
- *
- * 【文件内部主要干哪几件事】
- * 1. 跨页多跳接续（`startNavigation` / `resumeNavigation`）：核对刚到达的新页是否符合预期跳转，页面标题还没渲染好时
- *    最多等待 4 秒再复查；匹配后高亮下一跳链接，或转入目的页的后续交互步骤。
- * 2. 同页与共享交互召回（`recallInteraction`）：按站点拉取本机与共享的多步操作/跨页路线；唯一命中直接高亮或收尾，
- *    多条候选时把带编号（`routeId`）的预读候选交给大模型挑选。
- * 3. 主标题字号经验召回：按 `text` / `map` / `fast` / `adaptive` 模式，直接高亮、预读选项或生成文字线索（`hints`）。
- * 4. 具名入口与查找词召回：先试本机重复定位快捷入口，再并发拉取入口与查词线索；若滚屏定位后未直接完成，则重采快照刷新编号。
- * 5. 路线状态与结果回传：提供 `attach`/`acted`/`changedRoute`/`pause`/`detach`/`choose`/`reportCompletion`，及时清理定时器并上报共享经验的匹配或失配结果。
- *
- * 【关键防坑与边界】
- * - 经验只当候选、现场 DOM 说了算：任何历史路线都必须通过当前网页实时核验才会执行；新页加载等待硬上限 4 秒，超时自动放弃路线并回退给大模型。
- * - 防过期高亮串台：每步异步（等待耗时操作返回）后都检查 `current()` 守卫，暂停、跳路由或中途偏离时立即清除等待定时器与挂起路线。
+ * 协作关系：`session.ts` → 本模块 → `navigation-trace.ts`、`interaction-experience.ts`、`experience-map.ts`、`GuidePage`
+ * 核心职责：
+ * 1. 跨页多跳接续（`startNavigation`/`resumeNavigation`）：核对新页到达指纹并最多等待 4 秒渲染标题，匹配后高亮下一跳或衔接终页交互步骤。
+ * 2. 同页与共享交互召回（`recallInteraction`）：拉取本机及共享多步路线，唯一命中直接高亮或完成，多候选时提供带 `routeId` 的预读供模型筛选。
+ * 3. 字号与入口查词召回（`collect`）：按 `text`/`map`/`fast`/`adaptive` 模式复核标题字号，再依次尝试本机快捷定位与并发入口/查词预读并在滚屏后刷新快照。
+ * 4. 状态同步与结果回传：暴露 `attach`/`acted`/`changedRoute`/`pause`/`detach`/`choose`/`reportCompletion`，及时取消定时器并上报共享经验核验结果。
+ * 约束边界：历史经验仅作候选，所有步骤均须经当前页面 DOM（页面文档结构）实时核验；每步异步后检查 `current()` 守卫，暂停、路由变更或 4 秒超时即清除挂起路线。
  */
 import type { Observation, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { ExperienceHint } from '@webguide/shared/experience-catalog';

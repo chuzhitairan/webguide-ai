@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 悬浮球与浮窗标题栏的统一交互控制器：负责区分单击与拖拽、处理指针拖移、松手自动吸边回弹以及键盘方向键微调位置。
- * 【谁会用到它】
- * `compact-guide.ts`（引导态极简悬浮球）和 `entrypoints/dock-page.ts`（主浮窗的悬浮球与标题栏拖拽把手）。
- * 【核心做的事】
- * - 区分轻点与拖拽（指针按下/移动/松手事件，同时兼容鼠标与触屏）：移动超 6 像素才进入拖拽并锁定指针追踪，未超阈值则按单击展开，兼容键盘激活。
- * - 吸边回弹动画（`finish`）：松手后计算并保存新停靠点，在系统允许动态效果时播放丝滑贴边动画，按 `Escape` 键或意外中断时回到原位。
- * - 键盘无障碍移动（`keydown`）：支持用上下左右方向键微调悬浮球贴边位置或浮窗自由停靠坐标。
+ * 悬浮球与浮窗标题栏的统一拖拽交互控制器，处理单击与拖拽分流、指针拖移、吸边回弹及键盘微调。
+ *
+ * 调用方：compact-guide.ts、entrypoints/dock-page.ts
+ * 核心能力：导出 wireDockDrag，仅响应 isTrusted（浏览器真实交互）的主指针与方向键事件，位移超 6 像素后进入拖拽并锁定指针捕获；松手后计算新停靠位并按系统动效偏好播放贴边动画，按 Escape 或中断时恢复原位。
  */
 import { ballTravel, clamp, dockGutter, dockPositionFrom } from './dock-layout.js';
 import type { DockPosition } from './dock-layout.js';

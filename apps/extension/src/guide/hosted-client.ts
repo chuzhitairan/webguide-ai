@@ -1,25 +1,13 @@
 /**
- * 【它是干什么的】
- * 扩展端对接「WebGuide 托管网关」与「诊断日志服务」的认证和流式通信客户端。它负责让用户通过 GitHub
- * 安全登录并保存短期登录态，以及在托管模式下接收后端实时推送的引导进度和最终决策。
+ * 扩展后台对接 WebGuide 托管网关与诊断日志服务的鉴权及流式通信客户端。
  *
- * 【上下游关系】
- * - 上游：`model-client.ts` 调用 `chooseHosted` 发起托管推理；`controller.ts` 和 `trace-recorder.ts` 读取登录态；设置页触发登录/退出函数。
- * - 下游：调用 `browser.storage.session`（浏览器关闭即清空的临时存储）与弹窗标签 API（浏览器窗口接口），并经 HTTP/SSE（服务器事件流）连接托管后端。
- *
- * 【文件内部主要干哪几件事】
- * 1. 双套会话管理（`loadHostedSession` / `loadTraceSession`）：分别读写「托管引导」和「诊断轨迹」两份独立会话，
- *    每次读取都会校验通行证（Token）格式合法且尚未过期。
- * 2. GitHub PKCE（防授权码被截获的一次性校验机制）弹窗登录与登出（`signInHosted` / `signInTrace` / `signOutHosted` / `signOutTrace`）：
- *    生成随机校验码和 SHA-256（不可逆哈希摘要）挑战值，用独立小窗打开授权页并轮询 `/exchange` 换取会话，取消或超时自动关窗并通知 `/cancel`。
- * 3. SSE 流式事件解析（`readHostedEvents`）：持续解码服务器推送的数据块，按 `\n\n` 切分事件帧，逐条核对 `requestId`、
- *    连续序号 `sequence` 和状态机顺序（`accepted` → `progress` → `decision` → `done`/`error`）。
- * 4. 托管推理入口（`chooseHosted`）：生成随机 `requestId`、套上 22 秒总超时向托管接口发请求，处理 401 失效/429 繁忙/422 脱敏拒收并透传阶段进度。
- *
- * 【关键防坑与边界】
- * - 通信与登录安全：所有请求不携带浏览器 Cookie（登录状态凭证，`credentials: 'omit'`）且禁用自动重定向（`redirect: 'error'`）；
- *   弹窗前严格核对授权地址必须属于官方 `hostedOrigin` 且匹配当前 `loginId`；关闭诊断上传时立刻清除本机会话，不依赖远端登出结果。
- * - 流式与并发边界：SSE 文本缓冲上限 196,608 字节防撑爆内存，并在 `finally` 中释放流锁；遇 401 删除会话前先比对当前通行证是否一致，避免误删用户刚重新登录的新会话。
+ * 协作关系：`model-client.ts`、`controller.ts`、`trace-recorder.ts`、设置界面 → 本模块 → `browser.storage.session`、弹窗标签接口、托管网关服务
+ * 核心职责：
+ * 1. 双套会话管理（`loadHostedSession`/`loadTraceSession`）：在 `browser.storage.session`（会话级临时存储）分别维护托管引导与诊断上报会话，并校验密钥格式及有效期。
+ * 2. GitHub 登录登出（`signInHosted`/`signInTrace`/`signOutHosted`/`signOutTrace`）：基于 PKCE（授权码防截获校验）与 SHA-256（单向哈希摘要）弹窗授权并轮询 `/exchange`，异常或取消自动关窗并通知 `/cancel`。
+ * 3. SSE（服务端推送流）解析（`readHostedEvents`）：按空行切分事件帧，逐条核对 `requestId`、连续序号 `sequence` 与 `accepted`/`progress`/`decision`/`done`/`error` 状态机顺序。
+ * 4. 托管推理入口（`chooseHosted`）：带随机 `requestId` 与 22 秒超时发起流式请求，分类处理 401 失效、429 繁忙与 422 脱敏拒收并透传进度回调。
+ * 约束边界：全部请求禁用 Cookie（浏览器登录凭证）与重定向，弹窗前核对授权地址归属 `hostedOrigin`；SSE 缓冲上限 196,608 字节且 `finally` 必释锁，401 清理前核对令牌一致防误删新会话，登出诊断立即本地生效。
  */
 import { browser } from 'wxt/browser';
 import { hostedAuthPath, hostedErrors, hostedGuidePath, hostedOrigin, hostedProgress, isHostedSecret } from '@webguide/shared/hosted';

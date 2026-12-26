@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 浮窗与悬浮球的屏幕定位与防遮挡工具：把位置换算成适配窗口缩放的比例坐标，并在引导高亮出现时自动寻找不挡目标的落点。
- * 【谁会用到它】
- * `compact-guide.ts`、`entrypoints/dock-page.ts`、`dock-drag.ts`、`dock-motion.ts`，以及派发布局变化事件的 `renderer.ts`。
- * 【核心做的事】
- * - 响应式坐标换算（`clamp`、`readDockPosition`、`dockPositionFrom`、`ballTravel`）：按左右贴边与纵横比例存取位置，限制在视口（当前可见窗口）安全边距内。
- * - 高亮避让选址（`placeDock`）：检测网页中的高亮元素与提示气泡，在多个候选点里选出冲突最少且最接近用户原位置的坐标。
- * - 按帧合并重排（`watchDockLayout`）：合并监听窗口缩放、引导布局变化与页面滚动，借 `requestAnimationFrame`（按屏幕刷新帧合并执行的接口）平滑重排。
+ * 浮窗与悬浮球的比例坐标换算、高亮避让选址及布局重排监听工具。
+ *
+ * 调用方：compact-guide.ts、entrypoints/dock-page.ts、dock-drag.ts、dock-motion.ts、renderer.ts
+ * 核心能力：导出 readDockPosition、dockPositionFrom、placeDock 与 watchDockLayout 等，将停靠位标准化为视口比例坐标并约束于安全边距内；引导激活时自动避让高亮框与提示气泡，并借 requestAnimationFrame（帧调度重排接口）合并缩放、滚动与布局事件。
  */
 export const dockPositionKey = 'webguide-dock-position';
 export const guideLayoutChanged = 'webguide-guide-layout';

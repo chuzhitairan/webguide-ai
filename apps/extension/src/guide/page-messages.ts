@@ -1,14 +1,8 @@
 /**
- * 【它是干什么的】
- * 「后台连接桥 ↔ 网页执行脚本」长连接通道的通信协议清单，同时声明扩展注入到网页里的自定义标签名与识别函数。
+ * 后台连接桥与网页执行脚本间的长连接通信协议及扩展 DOM（文档对象模型）节点标识定义。
  *
- * 【谁会用到它】
- * 被后台 `src/guide/browser-link.ts`、网页执行脚本 `entrypoints/guide-page.ts`、浮窗宿主 `entrypoints/dock-page.ts` 以及页面观察/高亮相关模块共同引用。
- *
- * 【核心做的事】
- * - 约定长连接端口名 `guidePort`，并提供 `compactGuideTag`、`dockGuideTag` 和 `isGuideUi` 辅助函数，用于在读取网页或命中检测时跳过扩展自身界面元素。
- * - 定义后台下发给网页的 `PageCommand`（快照、补看、经验召回、画高亮、终点核验等指令）及对应请求/响应包 `PageRequest` / `PageResponse`。
- * - 定义网页主动上报的 `PageSignal`（点击、跳转、变动、心跳等信号）以及终点证明与各类经验召回结果的数据结构。
+ * 调用方：`src/guide/browser-link.ts`、`entrypoints/guide-page.ts`、`entrypoints/dock-page.ts` 及 `src/page/` 相关模块。
+ * 核心能力：导出端口名 `guidePort`、自定义标签常量（`compactGuideTag`、`dockGuideTag`）与过滤函数 `isGuideUi`；定义下发指令 `PageCommand`、请求/响应包 `PageRequest`/`PageResponse`、页面事件 `PageSignal` 及终点核验与经验召回数据结构。
  */
 import type { Evidence, EvidenceCheck, InteractionStep, LookupSuggestion, ReadQuery, ReadResult, RecentClick } from '@webguide/shared/guide-protocol';
 import type { CompactState } from './control-messages.js';

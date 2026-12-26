@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 后台会话侧的「终点证明整理与完成规划器」（纯计算逻辑，不直接碰网页 DOM（页面元素结构树），真正核验在网页脚本里完成）。
- * 【谁会用到它】
- * `session.ts` 在整理模型提交的完成证据、合并任务条件以及 `settleCompletion` 规划收尾展示顺序时调用。
- * 【核心做的事】
- * - 证据转化与防冲突：`resolveSubmittedProof` 核对引用编号真实存在后生成页面核验清单，`conflictingPointTargets` 拦截同一入口指向多个冲突控件的情况。
- * - 跨步复用与条件映射：`canRetainProof` 挑出可跨操作复验的到达/状态证明，`requestedDefinition` 识别具名定义直达，`remapArrivalConfirmation` 在条件归并后修正下标。
- * - 收尾排期（`planCompletion`）：全部条件齐备后，按「多个入口逐一标出 → 需人工核对的条目请用户确认 → 汇总宣告完成」的固定顺序输出方案。
+ * 后台会话侧的终点证明整理与完成展示规划器，仅执行纯计算而不直接访问 DOM（页面文档结构）。
+ *
+ * 调用方：`session.ts`（整理模型提交证明、归并任务条件及规划 `settleCompletion` 收尾顺序）。
+ * 核心能力：通过 `resolveSubmittedProof`、`conflictingPointTargets`、`canRetainProof`、`requestedDefinition` 与 `remapArrivalConfirmation` 完成证明转换、入口冲突拦截、同文档保留筛选与下标修正，并由 `planCompletion` 按「多入口逐一标出 → 用户确认 → 汇总完成」输出收尾方案。
  */
 import { goalContent, requestsEditorArrival } from '@webguide/shared/guide-protocol';
 import type { Decision, Requirement, RequirementProof } from '@webguide/shared/guide-protocol';

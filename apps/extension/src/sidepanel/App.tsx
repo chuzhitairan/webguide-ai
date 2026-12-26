@@ -1,22 +1,14 @@
 /**
- * 【它是干什么的】
- * WebGuide AI 的交互主界面 React（前端界面框架）组件，同时复用于 3 种外壳：浏览器原生侧边栏、网页内嵌浮窗卡片，以及页面禁止嵌入时弹出的独立小窗口。
- * 组件本身不执行网页分析或大模型推理，只负责展示引导状态、收集用户输入与设置，并把操作指令发给后台。
+ * 扩展交互主界面 React（前端界面框架）组件，复用于原生侧边栏、网页内嵌浮窗卡片与降级独立小窗口，仅负责状态呈现与指令派发。
  *
- * 【上下游关系】
- * - 上游挂载：被 `entrypoints/sidepanel/main.tsx`（原生侧栏）和 `entrypoints/dock/main.tsx`（浮窗卡片与独立小窗）直接渲染。
- * - 下游协作：通过 `controlMessage`（控制指令消息）与后台 `entrypoints/background.ts` / `src/guide/controller.ts` 双向通信；内部组合 `QuickGuide`、`HostedLogin`、`SharingSettings`、`TraceSettings` 四个子组件，并读写模型/共享/托管登录存储。
- *
- * 【文件内部主要干哪几件事】
- * 1. 窗口握手与状态同步：确定当前浏览器窗口编号（`windowId`），原生侧栏建立 `nativePanelPort`（后台长连接）上报在场状态，拉取当前引导快照并从 `storage.session`（会话存储）和 `storage.local`（本地存储）恢复草稿、模型选项、共享偏好与托管登录有效期。
- * 2. 浮窗自适应与快捷键：浮窗模式下用 `ResizeObserver`（元素尺寸监听器）和 `MutationObserver`（页面节点变动监听器）实时量取卡片与弹窗高度及标题栏拖拽区（`grip`）发给外层宿主，并支持按 `Escape`（退出键）收起浮窗。
- * 3. 浮窗自动收起状态机（`condense`）：点「开始引导」后依次跟踪「等待 → 读取页面 → 首次给出可执行指引」，就绪时自动折成悬浮球；遇到模型追问、人工确认或异常暂停则留在展开卡片中。
- * 4. 表单与模型配置管理：管理目标输入、模型服务切换、API（应用程序接口）密钥、联网搜索、导航经验与允许直接开页开关，以及提交补充回答、确认步骤和暂停/继续/停止按钮。
- * 5. 异常与跨标签视图分支：自动处理「任务停在其他标签页（回到原页 / 开启新任务）」「模型密钥异常（自动展开设置并聚焦）」「联网异常（一键关闭联网并继续）」等场景。
- *
- * 【关键防坑与边界】
- * - 切服务商必清密钥：`changeProvider` 切换服务商或 `changeModelAddress` 更换不同源（协议、域名、端口不同）的自定义接口地址时立即清空当前 API 密钥，防止把旧服务密钥误发给新服务。
- * - 草稿留存与响应防串台：浮窗收起成球时随 `fold-ball`（收起成悬浮球指令）保存尚未提交的目标文字；所有后台广播均校验 `windowId`，避免多窗口同时开着扩展时界面状态互相串扰。
+ * 协作关系：`entrypoints/sidepanel/main.tsx`、`entrypoints/dock/main.tsx` → 本模块 → `entrypoints/background.ts`（`controlMessage`）、`QuickGuide` / `HostedLogin` / `SharingSettings` / `TraceSettings`
+ * 核心职责：
+ * 1. 窗口握手与状态同步：识别 `windowId`（原生侧栏建立 `nativePanelPort` 长连接），拉取视图状态并从 `storage.session`（会话级存储）与 `storage.local`（本地持久存储）恢复草稿、模型配置、共享偏好及托管会话。
+ * 2. 浮窗尺寸回报与交互：浮窗模式下用 `ResizeObserver`（尺寸监听器）与 `MutationObserver`（节点变动监听器）同步卡片/弹窗高度及标题栏拖拽热区，并支持按 `Escape` 收起浮窗。
+ * 3. 浮窗自动收起状态机（`condense`）：提交任务后跟踪等待、读取与首次可执行指引状态，就绪时自动折为悬浮球，遇到追问、确认或异常则保持展开。
+ * 4. 表单与模型配置管理：管理目标输入、模型服务与 API（应用程序接口）密钥、联网搜索、导航经验及直接开页权限，承接补充回答、确认与启停控制。
+ * 5. 异常与跨标签视图分支：处理跨标签任务暂停（回到原页/新任务）、模型鉴权失败（自动展开设置并聚焦密钥框）与联网失败（一键关闭并继续）等场景。
+ * 约束边界：切换服务商（`changeProvider`）或更换不同源自定义地址（`changeModelAddress`）时立即清空 API 密钥防泄露；收起时随 `fold-ball` 保存草稿，所有后台状态广播均按 `windowId` 严格过滤防串台。
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';

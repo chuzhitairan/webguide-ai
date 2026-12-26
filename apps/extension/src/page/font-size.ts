@@ -1,11 +1,8 @@
 /**
- * 【它是干什么的】
- * 网页文字计算字号测量器：专门记录标题或正文在点击前后的真实像素字号（`px`），用于“调大/调小字体”类任务的确定性效果核验。
- * 【谁会用到它】
- * `entrypoints/guide-page.ts`（创建实例并在点击前记录基线）与 `snapshot.ts`（按需关注节点并在首读快照中带回最新字号）。
- * 【核心做的事】
- * - 绑定节点持续测字号（`watch`、`evidence`、`pixels`）：最多追踪 3 个标题或正文 DOM（文档对象模型，网页节点）元素，跨轮次保持绑定并读取实际渲染字号。
- * - 点击前后基线比对（`beforeClick`）：在点击传给网页前先拍下字号基线；若窗口大小或屏幕缩放比（`devicePixelRatio`）改变则作废旧基线以防误判。
+ * 网页标题与正文计算像素字号测量器，用于字体缩放类任务的确定性前后对比核验。
+ *
+ * 调用方：entrypoints/guide-page.ts、snapshot.ts
+ * 核心能力：导出 createFontSizeMeasurements（watch/evidence/pixels/beforeClick/clear），跨轮次绑定最多 3 个 DOM（文档对象模型）文字节点记录点击前后字号；当视口尺寸或 devicePixelRatio（设备像素比）变化时自动作废旧基线以防误判。
  */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 

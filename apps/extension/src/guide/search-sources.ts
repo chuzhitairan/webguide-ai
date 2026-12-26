@@ -1,12 +1,8 @@
 /**
- * 【它是干什么的】
- * 模型联网搜索返回来源链接后的「文档链接去重与阅读页升级器」，把裸露的 `.md` 文档地址尽量换成对应的网页阅读页。
- * 【谁会用到它】
- * `model-client.ts` 在原生联网搜索返回候选来源（`webSources`）后调用 `prepareSearchSources` 做清洗。
- * 【核心做的事】
- * - 意图分流：仅在用户找文档/指南且未索要 Markdown（`.md` 纯文本文档）源码或原始文件时介入，否则原样放行。
- * - 锚点归一去重（`webSourceKey`）：剥离普通章节锚点（网址 `#` 后的页内定位，但保留 `#/route` 路由片段）以合并指向同一文档的重复链接。
- * - 限量安全探活：对公开域名的 `.md`/`.markdown` 链接，最多发 2 次 1.5 秒超时的 `HEAD` 请求（只查响应头不下载正文、禁跳转和凭证），若去掉后缀返回 `text/html` 则升级为网页版阅读地址。
+ * 原生联网搜索来源的文档链接去重与阅读页升级工具。
+ *
+ * 调用方：`model-client.ts`（清洗模型联网返回的候选来源 `webSources`）。
+ * 核心能力：仅在查找文档且未索要 Markdown（纯文本标记文档）源码时介入，经 `webSourceKey` 剥离普通章节锚点保留路由片段去重；对公开域名的 `.md`/`.markdown` 链接至多发 2 次 1.5 秒超时的无凭证禁跳转 `HEAD`（仅查响应头）请求，返回 `text/html` 即替换为网页阅读页。
  */
 import type { VerifiedDestination } from '@webguide/shared/experience-catalog';
 

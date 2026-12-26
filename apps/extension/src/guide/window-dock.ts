@@ -1,22 +1,14 @@
 /**
- * 【它是干什么的】
- * 运行在后台的「单窗口浮窗形态管理器与安全登记中心」，统一调度每个浏览器窗口的 3 种浮窗外观：网页内嵌卡片、降级独立小窗口、以及收起后的悬浮球。
- * 它只管窗口外壳怎么显示、怎么跟随标签页以及谁有资格发指令，不管具体引导步骤（引导任务归 `controller.ts` 管）。
+ * 单窗口浮窗形态管理器与安全登记中心（`createWindowDock`），运行于后台 Service Worker（后台事件脚本），统一调度内嵌卡片、降级独立小窗与悬浮球。
  *
- * 【上下游关系】
- * - 上游调用：由 `entrypoints/background.ts` 创建并在点击工具栏图标、切换标签、关闭窗口以及收到浮窗登记/控制消息时调用。
- * - 下游协作：按需向普通网页注入并驱动 `entrypoints/dock-page.ts`，必要时创建独立小窗口加载 `dock.html`（`entrypoints/dock/main.tsx`），并在 `storage.session`（浏览器会话级存储）里持久化停靠记录。
- *
- * 【文件内部主要干哪几件事】
- * 1. 休眠恢复与状态缓存（`getDock`、`rememberDock`、`current`）：内存维护各窗口停靠记录，后台 Service Worker（后台服务脚本）休眠重启后自动从 `storage.session` 认回已打开的卡片或小窗口。
- * 2. 安全握手与鉴权（`matchesDock`、`registerDock`、`authorizedDock`）：严格核对发送者 `MessageSender`（浏览器提供的不可伪造身份信息）的扩展编号、网址、`frameId`（框架编号）和一次性随机 `registration`（登记口令），绑定并校验 `documentId`（文档唯一编号）。
- * 3. 网页浮窗渲染与按需注入（`renderDockPage`、`sendPage`）：向当前标签顶层主文档发送显示或收起指令；若页面尚未挂载浮窗宿主，自动注入 `dock-page.js` 后重发。
- * 4. 展开、降级、折叠与跟随（`showDock`、`showDockWindow`、`foldDock`、`followDock`）：打开浮窗前先探活防篡改，嵌入失败则自动降级为独立小窗；收起时折成悬浮球；用户切标签页时自动把卡片跟到当前普通网页。
- * 5. 关闭与窗口销毁联动（`closeDock`、`windowRemoved`）：无论是菜单点关闭还是直接关掉独立小窗口，都统一清理停靠状态、草稿记录并通知引导控制器收尾。
- *
- * 【关键防坑与边界】
- * - 刷新即轮换口令：一旦网页刷新导致顶层 `parentDocumentId`（父文档编号）改变，立刻废弃旧的 `documentId` 并生成新的随机登记口令，防止旧页面缓存的凭据被复用。
- * - 关窗归属跨休眠追踪：弹出独立小窗口时把「小窗编号 → 原引导窗口编号」的映射一并存入 `storage.session`，确保后台休眠后再关闭小窗仍能准确结束对应窗口的引导任务。
+ * 协作关系：`entrypoints/background.ts` → 本模块 → `entrypoints/dock-page.ts`、`dock.html`（`entrypoints/dock/main.tsx`）、`storage.session`（会话级存储）
+ * 核心职责：
+ * 1. 休眠恢复与缓存（`getDock`、`rememberDock`、`current`）：按窗口维护停靠状态，后台唤醒后从 `storage.session` 恢复既有卡片或小窗口记录。
+ * 2. 身份校验与登记握手（`matchesDock`、`registerDock`、`authorizedDock`）：核验 `MessageSender`（消息发送方身份）的扩展编号、来源地址、`frameId`（框架编号）及随机 `registration` 口令，并绑定 `documentId`（文档唯一编号）。
+ * 3. 网页浮窗渲染与按需注入（`renderDockPage`、`sendPage`）：向活跃标签顶层文档下发显示或折叠指令，未挂载宿主时自动注入 `dock-page.js` 后重发。
+ * 4. 展开、降级、折叠与跟随（`showDock`、`showDockWindow`、`foldDock`、`followDock`）：展开前探活防篡改、嵌入失败降级为独立小窗、收起折成悬浮球并随标签切换自动迁移。
+ * 5. 关闭与窗口销毁联动（`closeDock`、`windowRemoved`）：统一清理停靠记录与目标草稿，并在用户关闭独立小窗时结束对应引导任务。
+ * 约束边界：顶层 `parentDocumentId` 随整页刷新变化时立即轮换 `registration` 口令并作废旧 `documentId`；小窗归属映射同步写入 `storage.session`，确保后台休眠后关闭小窗仍能准确回收原窗口任务。
  */
 import { browser } from 'wxt/browser';
 import type { Browser } from 'wxt/browser';

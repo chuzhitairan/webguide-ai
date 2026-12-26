@@ -1,11 +1,8 @@
 /**
- * 【它是干什么的】
- * 特定站点（当前为 OpenStreetMap 地图）的只读扩展状态适配器，用来补足网页缺乏标准 ARIA（无障碍语义属性）的面板与地图状态。
- * 【谁会用到它】
- * `entrypoints/guide-page.ts`（初始化后交给 `snapshot.ts` 做面板关联，并交给 `completion-proof.ts` 做终点状态核验）。
- * 【核心做的事】
- * - 读取只读状态与未变基线（`captureSiteState`）：检查地图图层抽屉是否展开，以及中心坐标和缩放级别是否未偏离初始值（只输出“是否未变”的真假结果，不上传坐标或网址）。
- * - 补全控件与面板绑定（`mapLayerControls`、`sitePanelElement`）：把地图图层按钮与对应关闭按钮关联到图层抽屉节点，让观察器能识别其开合。
+ * 特定站点（当前为 OpenStreetMap）的只读扩展状态适配器，补足缺少标准 ARIA（无障碍语义属性）的面板与视图状态。
+ *
+ * 调用方：entrypoints/guide-page.ts（向 snapshot.ts 与 completion-proof.ts 注入站点状态和面板映射）
+ * 核心能力：导出 captureSiteState、mapLayerControls 与 sitePanelElement，提供地图图层抽屉的控件关联及展开态判定，并将中心坐标与缩放对比收敛为布尔未变标志（unchanged），绝不外发真实坐标或完整网址。
  */
 import type { Evidence } from '@webguide/shared/guide-protocol';
 import { isVisibleTarget } from './locator.js';
