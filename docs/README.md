@@ -42,7 +42,7 @@ Phase 1（引导可靠性）、Phase 2（MySQL/Redis 经验治理与邀请制托
   2. [Phase 2/3 线上验收清单](../deploy/trials/上线验收清单.md) —— 生产切换实录、容器配额、凭据与回退点核对；
   3. [Caddy 站点配置](../deploy/trials/webguide.caddy) —— 查看公网路由、路径重写、SSE 代理与 CSP 策略。
 - **课程教师／助教检查**：
-  1. [课程资料总览](course/README.md) —— 按第 9–13 周核对课堂节点与交付物；
+  1. [课程资料总览](course/README.md) —— 查阅历次课堂展示、交付物与期末准备事项；
   2. [现行需求基线 SRS v1.0](requirements/WebGuideAI-SRS-v1.0.md) 与 [需求变更记录](requirements/需求变更记录.md)；
   3. [分析模型索引](../models/README.md) 与 [追溯矩阵 v1](course/week12/追溯矩阵-v1.md)。
 

@@ -156,16 +156,15 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 ---
 
-## 课程设计检查
+## 课程设计与期末答辩
 
-| 周次 | 教师检查内容与仓库入口 |
+**[历次课堂展示与交付物总览](docs/course/README.md)** · [课程安排与评分依据](docs/course/课程任务与时间节点.md) · [迭代验收计划](docs/course/week15/验收计划.md)
+
+| 阶段 | 仓库入口 |
 | --- | --- |
-| **第 13 周 · 分析模型讲解** | [分析模型与追溯矩阵](docs/course/week12/README.md) · [课后定稿与下次检查](docs/course/课程任务与时间节点.md#第-5-课讲解与检查) |
-| 第 12 周 · 分析建模 | [分析建模成果](docs/course/week12/README.md) · [类图、状态图、顺序图及源码](models/README.md) · [追溯矩阵 v1](docs/course/week12/追溯矩阵-v1.md) |
-| 第 11 周 · 需求评审 | [评审过程与历史材料](docs/course/week11/README.md) · [SRS v1.0 需求基线](docs/requirements/WebGuideAI-SRS-v1.0.md) · [23 条故事 Issue](https://github.com/chuzhitairan/webguide-ai/labels/story) |
-| 第 10 周 · 需求调研 | [调研报告](docs/course/week10/调研报告.md) · [14 条用户故事初稿](docs/course/week10/用户故事.md) · [课堂演示材料](docs/course/week10/presentation/README.md) |
-| 第 9 周 · 组队与立项 | [选题 Issue](https://github.com/chuzhitairan/webguide-ai/issues/1) · [调研计划](docs/course/week10/调研计划.md) · [仓库配置与提交](docs/course/week10/仓库配置与提交清单.md) |
-| 课程全过程 | [课程资料总览](docs/course/README.md) · [教学时间表与最终交付物](docs/course/课程任务与时间节点.md) · [团队与 AI 使用台账](docs/course/week10/团队与过程台账.md) |
+| 调研与需求 | [调研报告](docs/course/week10/调研报告.md) · [23 条用户故事](https://github.com/chuzhitairan/webguide-ai/labels/story) · [SRS v1.0](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0) |
+| 分析与设计 | [模型源码](models/README.md) · [追溯矩阵](docs/course/week12/追溯矩阵-v1.md) · [概要设计](docs/course/week14/README.md) · [ADR](docs/adr/ADR-004-候选与发布目录分离.md) · [详细设计与部署图](docs/course/week15/README.md) |
+| 测试与过程 | [测试计划](docs/course/week15/验收计划.md) · [CI](https://github.com/chuzhitairan/webguide-ai/actions/workflows/check.yml) · [里程碑](https://github.com/chuzhitairan/webguide-ai/milestones?state=all) · [版本标签](https://github.com/chuzhitairan/webguide-ai/tags) · [团队与 AI 使用台账](docs/course/week10/团队与过程台账.md) |
 
 分析建模以 SRS v1.0 的需求编号为依据，覆盖实时引导与经验复用。[需求基线 Release](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0) · [原固定教程方案 v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md) · [导航 Harness 设计](docs/design/WebGuideAI-导航-Harness-设计.md)
 
