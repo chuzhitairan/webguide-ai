@@ -5,7 +5,7 @@ import { GovernanceError } from './governance/catalog.js';
 /**
  * API 路由层共用的轻量 HTTP 工具。
  * 统一处理未知请求体收敛、恒定时间令牌比对、单机兜底限流与治理错误响应，
- * 避免 v1 兼容路由、Phase 2 治理路由、托管网关与控制台路由各自复制同类样板代码。
+ * 避免经验治理、到达线索、托管网关与控制台路由各自复制同类样板代码。
  */
 
 /** 将未知输入安全收敛为普通键值对象；非对象或数组一律回退为空对象，避免解构时抛错。 */
@@ -27,7 +27,7 @@ export function matchBearerToken(authorization: string | undefined, expectedToke
 }
 
 /**
- * 创建进程内固定分钟窗口限流器（无 Redis 时的轻量单机兜底，或旧版 v1 写入接口使用）。
+ * 创建进程内固定分钟窗口限流器（未启用 Redis 时的轻量单机兜底）。
  * 同一自然分钟内超过 `limit` 次调用时抛出 GovernanceError(429)。
  */
 export function createMemoryRateLimit(limit: number, message: string) {
