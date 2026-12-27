@@ -18,9 +18,9 @@ flowchart LR
   Shared --> Eval
 ```
 
-## 全部 11 个子路径导出
+## 全部 12 个子路径导出
 
-`package.json` 通过 `exports` 精确暴露以下 11 个入口（外部包应按子路径导入，不要直接引用 `src/`）：
+`package.json` 通过 `exports` 精确暴露以下 12 个入口（外部包应按子路径导入，不要直接引用 `src/`）：
 
 | 子路径导出 | 定义的核心类型 / 常量 / 校验器 | 主要使用方 |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ flowchart LR
 | `@webguide/shared/navigation-trace` | 端云诊断 `TraceSpan`/`TraceBatch`/`TraceDetail`/`PublicTrace` 结构与校验器 `isTraceBatch`/`isPublicTrace` | `extension`、`api`、`console`、`scripts`、`e2e` |
 | `@webguide/shared/console` | 控制台路由与角色（`user`/`maintainer`/`admin`）、会话、目录状态及公开目录快照校验 `isPublicDirectory`/`exactObject` | `api`、`console`、`e2e` |
 | `@webguide/shared/harness-eval` | 评测试次/报告/公开快照校验（`isEvalTrial`/`isEvalReport`/`isPublicEval`）与统计/配对对比计算 `evalSummary`/`pairedEval` | `api`、`console`、`scripts`、`e2e` |
+| `@webguide/shared/theme.css` | 跨端共享视觉设计令牌（CSS 变量，作用域限定在 `[data-webguide-ui]` / `:host` / `.webguide-popover` 防污染宿主网页） | `extension`、`console` |
 
 ## 开发与构建规范
 

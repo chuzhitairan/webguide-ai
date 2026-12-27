@@ -1,6 +1,6 @@
 # `@webguide/console`（经验治理、Trace 与 Eval 控制台）
 
-WebGuide AI 的 Phase 3 Web 控制台，基于 **React 19 + TypeScript + Vite 8** 构建，默认部署在站点子路径 `/console/`（`vite.config.ts` 中 `base: '/console/'`），复用了扩展端主题令牌（`apps/extension/src/ui/theme.css`）。
+WebGuide AI 的 Phase 3 Web 控制台，基于 **React 19 + TypeScript + Vite 8** 构建，默认部署在站点子路径 `/console/`（`vite.config.ts` 中 `base: '/console/'`），复用了共享主题令牌（`@webguide/shared/theme.css`）。
 
 ## 三大视图与源码布局
 

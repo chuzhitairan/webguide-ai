@@ -11,10 +11,17 @@ export default [
   // 对全部 TypeScript 文件启用 typescript-eslint 推荐规则。
   ...tseslint.configs.recommended,
   {
-    files: ['apps/extension/**/*.{ts,tsx}', 'apps/console/**/*.{ts,tsx}'],
+    files: ['apps/extension/**/*.{ts,tsx}'],
     rules: {
-      // 架构红线：前端扩展与控制台只能通过 packages/* 的公开入口共享契约，禁止跨目录直接导入后端 apps/api 源码。
-      'no-restricted-imports': ['error', { patterns: ['**/api/**'] }],
+      // 架构红线：扩展只能通过 packages/* 共享契约，禁止跨目录直接导入后端或控制台源码。
+      'no-restricted-imports': ['error', { patterns: ['**/api/**', '**/console/**'] }],
+    },
+  },
+  {
+    files: ['apps/console/**/*.{ts,tsx}'],
+    rules: {
+      // 架构红线：控制台只能通过 packages/* 共享契约，禁止跨目录直接导入后端或扩展源码。
+      'no-restricted-imports': ['error', { patterns: ['**/api/**', '**/extension/**'] }],
     },
   },
 ];

@@ -5,7 +5,7 @@
  * 核心能力：导出注入 Shadow DOM（样式隔离容器）的 dockBallStyle，组合 theme.css 变量与 ballSize 定义球体外观、品牌双块徽标、状态配色及悬停拖拽反馈，并遵循系统减少动效偏好。
  */
 import { ballSize } from './dock-layout.js';
-import theme from '../ui/theme.css?raw';
+import theme from '@webguide/shared/theme.css?raw';
 
 export const dockBallStyle = `
   ${theme}

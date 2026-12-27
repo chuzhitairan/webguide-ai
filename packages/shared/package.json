@@ -14,6 +14,7 @@
     "./harness-eval": "./dist/harness-eval.js",
     "./hosted": "./dist/hosted.js",
     "./navigation-trace": "./dist/navigation-trace.js",
-    "./shared-lookup": "./dist/shared-lookup.js"
+    "./shared-lookup": "./dist/shared-lookup.js",
+    "./theme.css": "./theme.css"
   }
 }

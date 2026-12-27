@@ -1,3 +1,4 @@
+/* 产品宣传官网样式表（零构建独立静态资源；核心品牌色值与 packages/shared/theme.css 保持同源）。 */
 :root {
   color-scheme: light;
   --paper: #f8faff;
@@ -267,7 +268,9 @@ h1 span:last-child { color: var(--blue); }
 .address-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; margin-top: 6px; padding: 5px 7px 5px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); }
 .copy-status { min-height: 1.1rem; margin: 7px 0 3px; color: #365072; font-size: .8rem; }
 .site-footer { display: flex; min-height: 74px; align-items: center; justify-content: space-between; gap: 20px; }
-.site-footer > a:not(.brand) { color: var(--muted); font-size: .875rem; text-underline-offset: 3px; }
+.footer-links { display: flex; align-items: center; gap: 20px; }
+.footer-links a { color: var(--muted); font-size: .875rem; text-underline-offset: 3px; }
+.footer-links a:hover { color: var(--blue); }
 .site-footer .brand-mark { scale: .83; }
 
 @media (max-width: 1100px) {
