@@ -6,7 +6,7 @@ WebGuide AI 采用**四层递进的自动化测试与评测体系**，从纯函�
 
 | 层级 | 覆盖范围与规模 | 运行命令 | 前置依赖与说明 |
 | --- | --- | --- | --- |
-| **L1 · Vitest 单元测试** | **24 组** `.test.ts`（`apps/extension` 11 组 + `apps/api` 10 组 + `packages/model-client` 3 组） | `npm test` | 零外部服务依赖；`pretest` 自动先执行 `npm run build:packages`（API 4 组数据库集成块未配 env 时自动跳过） |
+| **L1 · Vitest 单元测试** | **23 组** `.test.ts`（`apps/extension` 11 组 + `apps/api` 9 组 + `packages/model-client` 3 组） | `npm test` | 零外部服务依赖；`pretest` 自动先执行 `npm run build:packages`（API 4 组数据库集成块未配 env 时自动跳过） |
 | **L2 · MySQL / Redis 集成测试** | **4 组**（`apps/api/tests/` 下 `mysql-governance`、`redis-governance`、`hosted-gateway`、`console`） | 见下方环境变量命令 | 需独立 MySQL `webguide_test` 库（`WG_TEST_MYSQL_URL`）与 Redis 15 号库（`WG_TEST_REDIS_URL`，测试前清空该库）；可选 `WG_TEST_CADDY_URL` 联测 SSE 断连取消 |
 | **L3 · Playwright Chromium MV3 E2E** | **16 组** `.spec.ts`（位于本目录 `tests/e2e/`） | `npm run test:e2e` | 首次需 `npx playwright install chromium`；全量命令自动串联 `build:extension` + `build:console` + `playwright test`（单 worker 串行防状态干扰） |
 | **L4 · 可复现 Harness Eval** | `scripts/run-eval.mjs` 筛选 6 条 `@harness-eval` 用例，每轮稳定产出 **10 条试次**（覆盖 `off` / `learn` / `reuse` 与阻断反例） | `npm run eval -- --suite benchmark --output tmp/eval/report.json --repeat 3` | 无需模型 Key；`preeval` 自动构建扩展，设 `WG_EVAL_CAPTURE=1` 汇总 DOM 真值、误收尾与首次高亮耗时 |
@@ -20,7 +20,7 @@ WG_TEST_REDIS_URL="redis://:<密码>@127.0.0.1:6379/15" \
 npx vitest run apps/api/tests/mysql-governance.test.ts apps/api/tests/redis-governance.test.ts apps/api/tests/hosted-gateway.test.ts apps/api/tests/console.test.ts
 ```
 
-## 浏览器 E2E 回归地图（16 组 Spec + 2 个共用模块）
+## 浏览器 E2E 回归地图（16 组 Spec + 3 个共用模块）
 
 | 想验证什么 | 测试 / 模块文件 |
 | --- | --- |
@@ -42,6 +42,7 @@ npx vitest run apps/api/tests/mysql-governance.test.ts apps/api/tests/redis-gove
 | 托管降级后的真实浏览器高亮、DOM 核验与脱敏诊断批次上报，并输出 `trace-batches.json` 供生成公开样例 | [`trace.spec.ts`](trace.spec.ts) |
 | **共用夹具**：隔离 Chromium 配置、复制扩展产物、默认全网拦截与 `mockModel` 注入 | [`fixtures.ts`](fixtures.ts) |
 | **评测采集辅助**：定义 `@harness-eval` 标签、`reportEval` 试次附件上报与 `correctVisible` 高亮可见性断言 | [`eval-evidence.ts`](eval-evidence.ts) |
+| **内存治理辅助**：供 E2E 闭环使用的内存版 v2 经验治理服务与 `/api/v2/experience/*` 路由桥接 | [`v2-directory-helper.ts`](v2-directory-helper.ts) |
 
 ## 单跑用例与新手常见踩坑
 

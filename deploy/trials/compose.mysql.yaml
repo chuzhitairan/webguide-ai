@@ -33,7 +33,7 @@ services:
     # 同样给 API 容器设硬限额，保证全栈 4 容器总预算可控（1.25 CPU / 1.25 GiB）。
     cpus: 0.40
     mem_limit: 192m
-    # 刚加数据库时可留空以保持旧版 SQLite 接口；迁移校对完成后再填入 WG_GOVERNANCE_DB_URL 切至 MySQL。
+    # 填入 MySQL 连接串后自动启用治理目录、到达线索及后续托管/控制台表结构。
     environment:
       WG_GOVERNANCE_DB_URL: ${WG_GOVERNANCE_DB_URL:-}
       # 内部运维 CLI 令牌与默认操作人名称（仅内网可用，公网由 Caddy 拦截隔离）。

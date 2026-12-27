@@ -2,7 +2,7 @@
 
 **WebGuide AI** 是一款面向桌面 Chrome／Edge 的实时网页操作引导扩展与端云协同平台。面对陌生复杂的网页工具（例如 GitHub、Figma、Wikipedia、OpenStreetMap），用户直接用自然语言说出想完成的事，扩展会在真实页面上实时高亮下一步控件并给出简短提示；全程由用户自己点击操作，扩展在每次界面变化后重新观察 DOM，并用确定性规则核验终点，既不越权代点，也不让模型凭感觉谎称完成。
 
-**快速入口**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.0.12（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用) · [控制台公开演示](https://webguide.chuzhitairan.com/console/) · [系统架构与源码导读](docs/ARCHITECTURE.md)
+**快速入口**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.1.0（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用) · [隐私政策](https://webguide.chuzhitairan.com/privacy) · [控制台公开演示](https://webguide.chuzhitairan.com/console/) · [系统架构与源码导读](docs/ARCHITECTURE.md)
 
 ---
 
@@ -71,7 +71,7 @@ flowchart LR
 | 目录 / 文件 | 职责说明 | 入口与导读 |
 | --- | --- | --- |
 | `apps/extension/` | Chrome／Edge MV3 浏览器扩展（WXT + React + Driver.js）：浮窗/侧栏界面、后台状态机、内容脚本观察与终点核验 | [扩展模块说明](apps/extension/README.md) · [链路 A 源码导读](docs/ARCHITECTURE.md#链路-a扩展直连引导闭环) |
-| `apps/api/` | Fastify 5 后端服务与独立 Outbox Worker：MySQL/Redis 经验治理、邀请制 SSE 托管网关、控制台 API、Trace/Eval 存储与 `legacy/` 兼容层 | [API 服务说明](apps/api/README.md) · [服务端链路导读](docs/ARCHITECTURE.md#链路-b邀请制托管-ai-网关) |
+| `apps/api/` | Fastify 5 后端服务与独立 Outbox Worker：MySQL/Redis 经验治理与自动晋升/熔断、到达线索存储、邀请制 SSE 托管网关、控制台 API 与 Trace/Eval 存储 | [API 服务说明](apps/api/README.md) · [服务端链路导读](docs/ARCHITECTURE.md#链路-b邀请制托管-ai-网关) |
 | `apps/console/` | React + Vite Web 控制台（部署在 `/console/`）：经验治理工作台、Agent Trace 瀑布流、Harness Eval 配对对比与静态公开演示 | [控制台说明](apps/console/README.md) · [公开演示](https://webguide.chuzhitairan.com/console/) |
 | `packages/shared/` | 零运行依赖的共享协议与校验库（`@webguide/shared/*`）：引导请求、决策、经验目录、托管事件、控制台、Trace 与 Eval 契约 | [共享契约说明](packages/shared/README.md) · [包边界说明](docs/ARCHITECTURE.md#1-全景分层与包依赖) |
 | `packages/model-client/` | 端云共用的多模型调用客户端（`@webguide/model-client/*`）：系统提示词按需拼装（`guide-prompts.ts`）与 OpenAI／原生／通义传输层 | [模型客户端说明](packages/model-client/README.md) |
@@ -92,7 +92,7 @@ flowchart LR
 
 ### 安装扩展
 
-1. 下载 [v0.0.12 安装包][preview-zip] 并解压到一个固定文件夹。
+1. 下载 [v0.1.0 安装包][preview-zip] 并解压到一个固定文件夹。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
 3. 打开右上角「开发者模式」，点击「加载解压缩的扩展」，找到包含 `manifest.json` 的那一层文件夹并选中。
 
@@ -177,7 +177,7 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 | 项目 | 内容 |
 | --- | --- |
 | 目标 | 帮助刚接触复杂网页工具的组员从眼前的界面出发，一步步找到操作入口并核对结果，降低工具上手门槛。 |
-| 当前增量 | 桌面 Chrome／Edge 扩展（`v0.0.12`）及端云治理与控制台体系，覆盖自然语言实时引导、确定性 DOM 核验、端云共享经验治理、邀请制托管网关与可复现评测。 |
+| 当前增量 | 桌面 Chrome／Edge 扩展（`v0.1.0`）及端云治理与控制台体系，覆盖自然语言实时引导、确定性 DOM 核验、多源防刷自动治理、邀请制托管网关与可复现评测。 |
 | 后续范围 | 扩大真实 OAuth 账号抽查并持续维护线上共享目录；原固定教程方案及其操作用户、作者／维护者、管理员角色规划见 [原项目提案](docs/requirements/项目提案-WebGuideAI.md) 与 [SRS v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md)。 |
 | 团队 | 五人小组，组长负责架构主线与集成，成员按实际参与认领可独立验收的工作包。[团队台账](docs/course/week10/团队与过程台账.md) |
 
@@ -204,4 +204,4 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 AI 辅助开展开源调研、文档整理、代码草稿与测试编写；团队成员负责架构拍板、源码核读、真人访谈、需求设计评审与发布放行。AI 使用工具、核查方式与实际修改／拒绝案例持续记录在 [过程台账](docs/course/week10/团队与过程台账.md)，协作约定见 [AGENTS.md](AGENTS.md)。
 
-[preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.0.12/webguide-ai-v0.0.12-chrome-edge.zip
+[preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.1.0/webguide-ai-v0.1.0-chrome-edge.zip

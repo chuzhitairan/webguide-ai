@@ -235,4 +235,52 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     }
     expect((await autoCatalog.read(site)).entries).toEqual([]);
   });
+
+  it('HTTP 候选入口正确解析 X-WebGuide-Install-Id 并在第 3 个独立来源后自动晋升返回 approved', async () => {
+    const autoConfig = { ...defaultAutoGovernanceConfig, enabled: true, minPromoteSources: 3 };
+    const autoCatalog = createGovernedCatalog(database, () => time, autoConfig);
+    const autoApi = createApp(undefined, undefined, undefined, {
+      catalog: autoCatalog,
+      outcomes: createGovernanceOutcomes(database, () => time),
+      close: async () => {},
+    });
+    const site = testSite();
+    const entry = lookup(site, 'API reference');
+    try {
+      // 缺少或携带非法 X-WebGuide-Install-Id 时回退到按 IP 兜底摘要，同 IP 多次提交仅算 1 票。
+      const first = await autoApi.inject({
+        method: 'POST', url: governancePath + '/candidates', remoteAddress: '198.51.100.31',
+        headers: { 'x-webguide-install-id': 'not-a-uuid' }, payload: entry,
+      });
+      expect(first.statusCode).toBe(202);
+      expect(first.json().status).toBe('pending');
+      const dupSameIp = await autoApi.inject({
+        method: 'POST', url: governancePath + '/candidates', remoteAddress: '198.51.100.31',
+        headers: { 'x-webguide-install-id': randomUUID() }, payload: entry,
+      });
+      expect(dupSameIp.statusCode).toBe(202);
+      expect(dupSameIp.json().status).toBe('pending');
+
+      // 第 2 个独立 (IP, UUIDv4) 仍未达阈值。
+      const second = await autoApi.inject({
+        method: 'POST', url: governancePath + '/candidates', remoteAddress: '198.51.100.32',
+        headers: { 'x-webguide-install-id': randomUUID() }, payload: entry,
+      });
+      expect(second.statusCode).toBe(202);
+      expect(second.json().status).toBe('pending');
+
+      // 第 3 个独立 (IP, UUIDv4) 凑齐阈值，接口直接返回 approved 且在线目录立即可读。
+      const third = await autoApi.inject({
+        method: 'POST', url: governancePath + '/candidates', remoteAddress: '198.51.100.33',
+        headers: { 'x-webguide-install-id': randomUUID() }, payload: entry,
+      });
+      expect(third.statusCode).toBe(202);
+      expect(third.json().status).toBe('approved');
+      const live = await autoApi.inject({ url: governancePath + '/catalog', query: { site } });
+      expect(live.statusCode).toBe(200);
+      expect(live.json()).toMatchObject({ site, generation: 1, entries: [{ term: 'API reference' }] });
+    } finally {
+      await autoApi.close();
+    }
+  });
 });

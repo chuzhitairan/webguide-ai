@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
+import { setTimeout } from 'node:timers/promises';
 import { parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
-import { openGovernanceDatabase } from '../apps/api/dist/governance/database.js';
+import { migrateGovernanceDatabase, openGovernanceDatabase } from '../apps/api/dist/governance/database.js';
 import { createGovernedCatalog } from '../apps/api/dist/governance/catalog.js';
 import { createDirectoryCache, withDirectoryCache } from '../apps/api/dist/governance/directory-cache.js';
 import { openGovernanceRedis } from '../apps/api/dist/governance/redis.js';
@@ -71,7 +72,33 @@ async function measure(workload, runRead) {
     p99: percentile(0.99), mysqlReads: queries };
 }
 
+async function waitForRedis(client) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      if (await client.command(['PING']) === 'PONG') return;
+    } catch { /* 等待连接就绪 */ }
+    await setTimeout(50);
+  }
+  throw new Error('Redis 压测实例未就绪。');
+}
+
+async function cleanupBenchmarkData(sitePattern) {
+  const statements = [
+    'DELETE cre FROM catalog_release_entries cre JOIN catalog_releases cr ON cr.id = cre.release_id WHERE cr.site LIKE ?',
+    'DELETE FROM catalog_releases WHERE site LIKE ?',
+    'DELETE FROM experience_candidates WHERE site LIKE ?',
+    'DELETE gv FROM governed_versions gv JOIN governed_experiences ge ON ge.id = gv.experience_id WHERE ge.site LIKE ?',
+    'DELETE FROM governed_experiences WHERE site LIKE ?',
+    'DELETE FROM governance_audit WHERE site LIKE ?',
+    "DELETE FROM experience_outbox WHERE JSON_UNQUOTE(JSON_EXTRACT(payload, '$.site')) LIKE ?",
+    'DELETE FROM experience_sites WHERE site LIKE ?',
+  ];
+  for (const sql of statements) await database.execute(sql, [sitePattern]);
+}
+
 try {
+  await migrateGovernanceDatabase(database);
+  await waitForRedis(redis);
   // 用相同的请求序列比较三种存储。Redis 预热 25 个热门站点。
   for (const size of [100, 1000]) {
     const sites = Array.from({ length: size }, (_, i) => `${prefix}-${size}-${i}.example.test`);
@@ -96,6 +123,8 @@ try {
       sqlite: sqliteResult, mysql: mysqlResult, cache: cacheResult, redisUsedBytes: memory }));
   }
 } finally {
+  await cleanupBenchmarkData(`${prefix}-%.example.test`).catch(() => {});
+  await redis.command(['FLUSHDB']).catch(() => {});
   sqlite.close();
   redis.close();
   await database.end();

@@ -1,6 +1,6 @@
 # `@webguide/extension`（Chrome / Edge 浏览器扩展）
 
-WebGuide AI 的桌面浏览器扩展（当前版本 `v0.0.12`），基于 **WXT 0.21 + React 19 + TypeScript + driver.js** 构建，遵循 Chrome / Edge **Manifest V3** 规范。用户输入自然语言目标后，扩展在目标网页采集脱敏 DOM 证据、优先召回本机/共享经验或调用大模型，再回到真实页面核对终点并渲染蓝框高亮。
+WebGuide AI 的桌面浏览器扩展（当前版本 `v0.1.0`），基于 **WXT 0.21 + React 19 + TypeScript + driver.js** 构建，遵循 Chrome / Edge **Manifest V3** 规范。用户输入自然语言目标后，扩展在目标网页采集脱敏 DOM 证据、优先召回本机/共享经验或调用大模型，再回到真实页面核对终点并渲染蓝框高亮。
 
 ## Manifest V3 多执行上下文结构
 

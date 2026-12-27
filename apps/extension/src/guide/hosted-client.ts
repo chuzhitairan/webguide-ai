@@ -16,7 +16,7 @@ import type { GuideRequest } from '@webguide/shared/guide-protocol';
 import { traceAuthPath } from '@webguide/shared/navigation-trace';
 
 export const hostedSessionKey = 'webguide-hosted-session';
-const traceSessionKey = 'webguide-trace-session';
+export const traceSessionKey = 'webguide-trace-session';
 type HostedSession = { accessToken: string; expiresAt: number };
 const errorText: Record<HostedError, string> = {
   capacity: '托管服务暂时繁忙，可以稍后继续。', budget: '已达到今天的托管模型额度。',
@@ -67,6 +67,15 @@ async function signInExtension(cancel: AbortSignal, path: string, key: string) {
   const proof = { loginId, verifier };
   let redeemed = false;
   let windowId: number | undefined;
+  const popupClosed = new AbortController();
+  const activeSignal = AbortSignal.any([signal, popupClosed.signal]);
+  const onWindowRemoved = (closedId: number) => {
+    if (windowId !== undefined && closedId === windowId) {
+      windowId = undefined;
+      popupClosed.abort(new Error('登录窗口已关闭，可以重新登录。'));
+    }
+  };
+  browser.windows.onRemoved?.addListener(onWindowRemoved);
   try {
     // 单独开窗，原来的浮窗保持在当前标签，登录期间还能显示状态和取消按钮。
     const popup = await browser.windows.create({ url: 'about:blank', type: 'popup', width: 760, height: 740 });
@@ -74,13 +83,13 @@ async function signInExtension(cancel: AbortSignal, path: string, key: string) {
     if (windowId === undefined) throw new Error('无法打开 GitHub 登录窗口。');
     const [tab] = await browser.tabs.query({ windowId });
     if (tab?.id === undefined) throw new Error('无法打开 GitHub 登录页面。');
-    signal.throwIfAborted();
+    activeSignal.throwIfAborted();
     await browser.tabs.update(tab.id, { url: authorizeUrl });
-    while (!signal.aborted) {
-      const response = await post(path + '/exchange', proof, signal);
+    while (!activeSignal.aborted) {
+      const response = await post(path + '/exchange', proof, activeSignal);
       if (response.status === 202 || response.status === 429) {
         const delay = Number(response.headers.get('retry-after')) || 3;
-        await wait(Math.min(60, Math.max(3, delay)) * 1000, signal);
+        await wait(Math.min(60, Math.max(3, delay)) * 1000, activeSignal);
         continue;
       }
       if (response.status === 403) throw new Error('此 GitHub 账号暂未开通。');
@@ -89,13 +98,17 @@ async function signInExtension(cancel: AbortSignal, path: string, key: string) {
       if (!isHostedSecret(session.accessToken) || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= Date.now()) {
         throw new Error('托管服务返回了无效的会话。');
       }
-      signal.throwIfAborted();
+      activeSignal.throwIfAborted();
       await browser.storage.session.set({ [key]: { accessToken: session.accessToken, expiresAt: session.expiresAt } });
       redeemed = true;
       return;
     }
-    signal.throwIfAborted();
+    activeSignal.throwIfAborted();
+  } catch (error) {
+    if (popupClosed.signal.aborted && !signal.aborted) throw new Error('登录窗口已关闭，可以重新登录。');
+    throw error;
   } finally {
+    browser.windows.onRemoved?.removeListener(onWindowRemoved);
     if (!redeemed) void post(path + '/cancel', proof, AbortSignal.timeout(3_000)).catch(() => {});
     if (windowId !== undefined) await browser.windows.remove(windowId).catch(() => {});
   }
@@ -168,24 +181,17 @@ export async function chooseHosted(input: GuideRequest, signal: AbortSignal, opt
   const session = await loadHostedSession();
   if (!session) throw new HostedAuthenticationError('请先在模型设置中登录托管服务。');
   const requestId = crypto.randomUUID();
-  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(22_000)]);
   const { useExperience, allowOpenPage, onProgress } = options;
-  try {
-    const response = await post(hostedGuidePath, { requestId, guide: input, useExperience, allowOpenPage }, requestSignal, session.accessToken);
-    if (response.status === 401) {
-      const current = await loadHostedSession();
-      if (current?.accessToken === session.accessToken) await browser.storage.session.remove(hostedSessionKey);
-      throw new HostedAuthenticationError('托管登录已失效，请重新登录。');
-    }
-    if (response.status === 429) throw new Error(errorText.capacity);
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
-      throw new Error(response.status === 422 ? '脱敏后无法核对目标，请换成简短描述。' : errorText.unavailable);
-    }
-    options.onRequestId?.(requestId);
-    return await readHostedEvents(response.body, requestId, onProgress);
-  } catch (error) {
-    signal.throwIfAborted();
-    if (requestSignal.aborted) throw new Error(errorText.timeout);
-    throw error;
+  const response = await post(hostedGuidePath, { requestId, guide: input, useExperience, allowOpenPage }, signal, session.accessToken);
+  if (response.status === 401) {
+    const current = await loadHostedSession();
+    if (current?.accessToken === session.accessToken) await browser.storage.session.remove(hostedSessionKey);
+    throw new HostedAuthenticationError('托管登录已失效，请重新登录。');
   }
+  if (response.status === 429) throw new Error(errorText.capacity);
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+    throw new Error(response.status === 422 ? '脱敏后无法核对目标，请换成简短描述。' : errorText.unavailable);
+  }
+  options.onRequestId?.(requestId);
+  return await readHostedEvents(response.body, requestId, onProgress);
 }

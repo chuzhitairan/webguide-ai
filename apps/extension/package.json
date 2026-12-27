@@ -1,6 +1,7 @@
 {
   "name": "@webguide/extension",
-  "version": "0.0.12",
+  "version": "0.1.0",
+  "description": "网页操作引导助手：说出目标，在当前页面高亮下一步并跟进核验，不替你代点或提交。",
   "private": true,
   "type": "module",
   "scripts": {

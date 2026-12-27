@@ -61,12 +61,34 @@ describe('自动治理纯规则策略（配置 / 防刷摘要 / 高危拦截 / �
       site: 'app.example', kind: 'interaction',
       steps: [{ control: { role: 'menuitem', label: 'Sign out' }, field: 'expanded', before: true, after: false }],
     };
+    const safeHeading: SharedExperienceInput = {
+      site: 'docs.example', kind: 'heading', caption: '阅读字号', option: '大号',
+      direction: 'increased', beforePx: 16,
+    };
+    const riskyHeading: SharedExperienceInput = {
+      site: 'docs.example', kind: 'heading', caption: '清空样式', option: '默认',
+      direction: 'decreased', beforePx: 20,
+    };
+    const riskyIntentEntrance: SharedExperienceInput = {
+      site: 'app.example', kind: 'entrance', subjectRole: 'region',
+      panel: { role: 'region', label: '安全中心' }, control: { role: 'button', label: '前往设置' },
+      intents: [['修改密码']],
+    };
+    const riskyNavHop: SharedExperienceInput = {
+      kind: 'navigation', site: 'app.example', key: hex('a'),
+      navigation: [{ control: { role: 'link', label: 'Delete repository' }, scopeKey: hex('b'), destinationKey: hex('c'), titleKey: hex('d') }],
+      steps: [{ control: { role: 'checkbox', label: 'Confirm' }, field: 'checked', before: false, after: true }],
+    };
 
     expect(isHighRiskCandidate(safeLookup)).toBe(false);
     expect(isHighRiskCandidate(safeInteraction)).toBe(false);
+    expect(isHighRiskCandidate(safeHeading)).toBe(false);
     expect(isHighRiskCandidate(zhDelete)).toBe(true);
     expect(isHighRiskCandidate(enCheckout)).toBe(true);
     expect(isHighRiskCandidate(enLogout)).toBe(true);
+    expect(isHighRiskCandidate(riskyHeading)).toBe(true);
+    expect(isHighRiskCandidate(riskyIntentEntrance)).toBe(true);
+    expect(isHighRiskCandidate(riskyNavHop)).toBe(true);
   });
 
   it('识别跨页同按钮不同目的地冲突与同名查找词分歧，允许同一经验逻辑 ID 升级', () => {
@@ -86,6 +108,9 @@ describe('自动治理纯规则策略（配置 / 防刷摘要 / 高危拦截 / �
     const conflictingLookup: SharedExperienceInput = {
       site: 'docs.example', term: 'export csv', query: 'download report', panel: { role: 'region', label: 'Toolbar' },
     };
+    const conflictingPanelLookup: SharedExperienceInput = {
+      site: 'docs.example', term: 'Export CSV', query: 'export csv', panel: { role: 'region', label: 'Sidebar' },
+    };
     const unrelatedLookup: SharedExperienceInput = {
       site: 'docs.example', term: 'Dark theme', query: 'appearance', panel: { role: 'region', label: 'Settings' },
     };
@@ -93,6 +118,7 @@ describe('自动治理纯规则策略（配置 / 防刷摘要 / 高危拦截 / �
     expect(hasAutoPromoteConflict([activeNav, activeLookup], conflictingNav, hex('9'))).toBe(true);
     expect(hasAutoPromoteConflict([activeNav, activeLookup], conflictingNav, hex('1'))).toBe(false);
     expect(hasAutoPromoteConflict([activeNav, activeLookup], conflictingLookup, hex('8'))).toBe(true);
+    expect(hasAutoPromoteConflict([activeNav, activeLookup], conflictingPanelLookup, hex('6'))).toBe(true);
     expect(hasAutoPromoteConflict([activeNav, activeLookup], unrelatedLookup, hex('7'))).toBe(false);
   });
 });

@@ -53,9 +53,22 @@ export default defineUnlistedScript(() => {
     .grip:focus-visible, .fallback button:focus-visible { outline: 2px solid var(--wg-focus); outline-offset: 3px; }
     [hidden] { display: none !important; }
   `;
-  const frame = document.createElement('iframe');
-  frame.title = 'WebGuide AI';
-  frame.hidden = true;
+  const extensionOrigin = `chrome-extension://${browser.runtime.id}`;
+  function createFrame() {
+    const next = document.createElement('iframe');
+    next.title = 'WebGuide AI';
+    next.hidden = true;
+    next.addEventListener('load', event => {
+      if (next !== frame) return;
+      // 登记凭据只交给 iframe 中的扩展页面，不随 src 属性公开；即便首屏加载超过 2 秒也允许补发握手自愈。
+      if (event.isTrusted && registration && frameState !== 'ready') {
+        next.contentWindow?.postMessage({ type: dockRegister, registration }, extensionOrigin);
+      }
+      if (event.isTrusted && frameState === 'ready') cardNavigated = true;
+    });
+    return next;
+  }
+  let frame = createFrame();
   const fallback = document.createElement('div');
   fallback.className = 'fallback';
   fallback.textContent = '此页面无法嵌入 WebGuide 卡片。';
@@ -99,14 +112,6 @@ export default defineUnlistedScript(() => {
   let keyboardRestore = false;
   let gripBounds: DockGrip | undefined;
   const motion = createDockMotion();
-  const extensionOrigin = `chrome-extension://${browser.runtime.id}`;
-  frame.addEventListener('load', event => {
-    // 登记凭据只交给 iframe 中的扩展页面，不随 src 属性公开。
-    if (event.isTrusted && registration && frameState === 'loading') {
-      frame.contentWindow?.postMessage({ type: dockRegister, registration }, extensionOrigin);
-    }
-    if (event.isTrusted && frameState === 'ready') cardNavigated = true;
-  });
   const dragActions = {
     anchor: () => position,
     pin(next: DockPosition, save = true) {
@@ -218,12 +223,19 @@ export default defineUnlistedScript(() => {
         // 任务结束、状态球撤走以后，仍然留一个球可以打开结果。
         if (folded) observeStatus.observe(document.documentElement, { childList: true });
         if (message.kind === 'show' && registration !== message.registration) {
+          const hadSameUrl = previousUrl === message.url;
           previousUrl = message.url;
           registration = message.registration;
           cardNavigated = false;
           clearTimeout(fallbackTimer);
           frameState = 'loading';
           gripBounds = undefined;
+          if (hadSameUrl) {
+            // 同一地址在隐藏态 iframe 上重复赋值容易被浏览器合并忽略；轮换登记口令时直接重建 iframe。
+            const replacement = createFrame();
+            frame.replaceWith(replacement);
+            frame = replacement;
+          }
           frame.src = message.url;
           fallbackTimer = setTimeout(() => { frameState = 'failed'; render(); }, 2_000);
         }
@@ -235,12 +247,12 @@ export default defineUnlistedScript(() => {
           ? [bounds[0], bounds[1], bounds[2], bounds[3]] : undefined;
         frame.style.height = `${Math.round(message.height)}px`;
       } else if (message.kind === 'hide' || message.kind === 'close') {
+        clearTimeout(fallbackTimer);
         host.hidden = true;
         observeStatus.disconnect();
         stopLayout?.();
         stopLayout = undefined;
         if (message.kind === 'close') {
-          clearTimeout(fallbackTimer);
           previousUrl = '';
           registration = undefined;
           frame.removeAttribute('src');

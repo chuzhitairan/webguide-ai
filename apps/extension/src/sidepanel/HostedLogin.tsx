@@ -5,7 +5,10 @@
  * 核心能力：导出 `HostedLogin`，调用 `src/guide/hosted-client.ts` 的 `signInHosted` / `signOutHosted` 执行外部 OAuth（开放授权登录）并在退出时触发 `onLogout`；使用 `AbortController`（异步取消控制器）在手动取消或组件卸载时中止未完成登录。
  */
 import { useEffect, useRef, useState } from 'react';
+import { hostedOrigin } from '@webguide/shared/hosted';
 import { signInHosted, signOutHosted } from '../guide/hosted-client.js';
+
+const privacyUrl = hostedOrigin + '/privacy';
 
 export function HostedLogin({ signedIn, onLogout }: { signedIn: boolean; onLogout(): void }) {
   const [busy, setBusy] = useState<'signin' | 'signout'>();
@@ -23,8 +26,9 @@ export function HostedLogin({ signedIn, onLogout }: { signedIn: boolean; onLogou
       await signInHosted(task.signal);
       setMessage('');
     } catch (error) {
-      setMessage(task.signal.aborted ? '' : error instanceof Error && error.name !== 'TimeoutError'
-        ? error.message : '登录已超时，可以重新开始。');
+      setMessage(task.signal.aborted ? ''
+        : error instanceof TypeError ? '网络连接失败，请稍后重试。'
+          : error instanceof Error && error.name !== 'TimeoutError' ? error.message : '登录已超时，可以重新开始。');
     } finally {
       login.current = null;
       setBusy(undefined);
@@ -40,7 +44,7 @@ export function HostedLogin({ signedIn, onLogout }: { signedIn: boolean; onLogou
   }
 
   return <div className="settings">
-    <p className="setting-note">托管仅向获邀 GitHub 账号开放。任务目标与必要的页面线索经 WebGuide 服务发给模型。</p>
+    <p className="setting-note">托管仅向获邀 GitHub 账号开放。任务目标与必要的页面线索经 WebGuide 服务发给模型，详见 <a href={privacyUrl} target="_blank" rel="noopener noreferrer">隐私政策</a>。</p>
     <div className="actions">
       {signedIn ? <><span>托管已登录</span><button type="button" className="quiet" disabled={Boolean(busy)}
         onClick={() => void signOut()}>退出托管</button></> : busy === 'signin'

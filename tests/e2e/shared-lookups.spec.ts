@@ -15,7 +15,9 @@ const query = 'Windows installer';
 const site = 'downloads.example.test';
 const origin = 'https://' + site;
 const submitted: unknown[] = [];
+const submittedInstallIds: (string | undefined)[] = [];
 const sharedRequests: string[] = [];
+const uuidV4Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 let server: ReturnType<typeof createApp>;
 let serverGov: ReturnType<typeof createInMemoryGovernance>;
 
@@ -24,9 +26,12 @@ async function prepare(panel: Page, calls: GuideRequest[]) {
   await panel.getByText('模型设置', { exact: true }).click();
   await expect(panel.getByRole('checkbox', { name: '使用导航经验' })).toBeChecked();
   await panel.getByText('模型设置', { exact: true }).click();
-  await connectV2Directory(panel, server, (method, pathname, body) => {
+  await connectV2Directory(panel, server, (method, pathname, body, headers) => {
     sharedRequests.push(`${method} ${pathname}`);
-    if (pathname === governedCandidatesPath && method === 'POST') submitted.push(body);
+    if (pathname === governedCandidatesPath && method === 'POST') {
+      submitted.push(body);
+      submittedInstallIds.push(headers?.['x-webguide-install-id']);
+    }
   });
   await context.route(origin + '/downloads/release/**', route => {
     const pathname = new URL(route.request().url()).pathname;
@@ -100,6 +105,10 @@ test.describe('两份独立的浏览器配置通过 v2 治理目录共享搜索�
       // 未经审核发布前，公开目录不包含新提交候选。
       expect((await list()).json().entries).toEqual([]);
       expect(submitted).toEqual([{ site, term: query, query, panel: { role: 'table', label: 'File / Platform / MD5' } }]);
+      const storedInstallId = await panel.evaluate(async () =>
+        (await Reflect.get(globalThis, 'chrome').storage.local.get('guide-install-id'))['guide-install-id'] as string | undefined);
+      expect(storedInstallId).toMatch(uuidV4Pattern);
+      expect(submittedInstallIds).toEqual([storedInstallId]);
 
       const [pending] = await serverGov.listCandidates(server, site);
       const retry = await server.inject({ method: 'POST', url: governedCandidatesPath, payload: submitted[0] as object });
@@ -126,8 +135,11 @@ test.describe('两份独立的浏览器配置通过 v2 治理目录共享搜索�
       expect(calls).toHaveLength(1);
       expect(calls[0].reads[0]?.query).toMatchObject({ type: 'search', query, region: expect.any(Number) });
       const [published] = (await server.inject({ url: governedCatalogPath, query: { site } })).json().entries as GovernedSharedExperience[];
+      const bInstallId = await panel.evaluate(async () =>
+        (await Reflect.get(globalThis, 'chrome').storage.local.get('guide-install-id'))['guide-install-id'] as string | undefined);
+      expect(bInstallId).toMatch(uuidV4Pattern);
       await expect.poll(() => serverGov.outcomeLog).toEqual([expect.objectContaining({
-        site, id: published.id, versionId: published.versionId, outcome: 'matched',
+        site, id: published.id, versionId: published.versionId, installId: bInstallId, outcome: 'matched',
       })]);
       calls.length = 0;
       await guide(panel, activate, '31312', 'ARM64');

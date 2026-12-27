@@ -32,9 +32,10 @@ export const modelProviders = {
 export type ProviderId = keyof typeof modelProviders | 'custom' | 'hosted';
 export const hostedPreset = { address: hostedOrigin, name: 'WebGuide AI 托管' };
 export const modelProviderGroups = [
-  { label: '国内与校内服务', providers: ['deepseek', 'tongji', 'qwen', 'kimi', 'glm', 'doubao', 'minimax', 'ernie', 'hunyuan'] },
+  { label: '国内模型服务', providers: ['deepseek', 'qwen', 'kimi', 'glm', 'doubao', 'minimax', 'ernie', 'hunyuan'] },
   { label: '国际模型服务', providers: ['openai', 'anthropic', 'gemini', 'grok', 'mistral'] },
   { label: '模型聚合与推理平台', providers: ['openrouter', 'siliconflow', 'groq'] },
+  { label: '校内服务（可选）', providers: ['tongji'] },
 ] as const satisfies { label: string; providers: readonly (keyof typeof modelProviders)[] }[];
 export type ModelSettings = { provider: ProviderId; address: string; name: string; useExperience: boolean; useWebSearch: boolean };
 type SavedSettings = Partial<ModelSettings> & { useDeepSeekSearch?: boolean };

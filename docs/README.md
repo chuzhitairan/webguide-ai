@@ -1,14 +1,14 @@
 # WebGuide AI 项目文档中心
 
-> 更新于 2026-12-14 · 当前发布基线：**v0.0.12**（Phase 1–3 全栈能力均已合入并完成生产部署）。
+> 更新于 2026-12-27 · 当前发布基线：**v0.1.0**（Phase 1–3 全栈能力、自动治理闭环与商店上架合规均已落地）。
 >
-> **快捷入口**　[项目首页](../README.md) · [系统架构与源码导读](ARCHITECTURE.md) · [安装与使用](../README.md#安装与使用) · [产品主页](https://webguide.chuzhitairan.com/) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
+> **快捷入口**　[项目首页](../README.md) · [系统架构与源码导读](ARCHITECTURE.md) · [安装与使用](../README.md#安装与使用) · [产品主页](https://webguide.chuzhitairan.com/) · [隐私政策](https://webguide.chuzhitairan.com/privacy) · [控制台公开演示](https://webguide.chuzhitairan.com/console/)
 
-WebGuide AI 让用户用自然语言在真实网页上获得实时高亮引导，全程由用户自己点击操作，再由扩展重新观察 DOM 并用确定性规则核验终点。本页汇总 **v0.0.12 当前基线**、**按角色的阅读路径**、**完整文档导航**以及**真正待完成的后续工作**。
+WebGuide AI 让用户用自然语言在真实网页上获得实时高亮引导，全程由用户自己点击操作，再由扩展重新观察 DOM 并用确定性规则核验终点。本页汇总 **v0.1.0 当前基线**、**按角色的阅读路径**、**完整文档导航**以及**真正待完成的后续工作**。
 
 ---
 
-## 1. 当前系统基线（v0.0.12）
+## 1. 当前系统基线（v0.1.0）
 
 Phase 1（引导可靠性）、Phase 2（MySQL/Redis 经验治理与邀请制托管）与 Phase 3（控制台与可复现评测）均已落地并上线，各核心模块现状如下：
 
@@ -16,10 +16,10 @@ Phase 1（引导可靠性）、Phase 2（MySQL/Redis 经验治理与邀请制托
 | --- | --- | --- |
 | **引导 Harness 与现场核验** | 自然语言目标理解、首读快照（≤40 节点）+ 批量按需补看、屏外自动滚动定位、双层请求预算（任务 12 次 / 单轮 3 次 & 45 秒）、17 个模型预设与可选联网开页；收尾前在浏览器内按入口／到达／设置生效／展开四类条件做确定性 DOM 核验；公开浮窗经内部一次性凭据与 `documentId` 登记防伪造。 | [ADR-001](design/ADR-001-会话协调与现场核验.md) · [导航 Harness 设计](design/WebGuideAI-导航-Harness-设计.md) |
 | **本机与共享经验学习** | 自动从已核验操作沉淀入口、查找词、标题字号设置、同页多步状态路线（已在 OpenStreetMap 实测零模型请求复现三步切换底图）与同站跨页多跳路线（已在 W3C 与独立试用库复验）；支持目标改述复用，复用失败时自动回退普通模型引导。 | [经验模块设计](design/WebGuideAI-经验模块设计.md) · [真实站点验证](design/导航Harness-真实站点验证-2026-11-23.md) |
-| **MySQL / Redis 经验治理** | 扩展贡献统一进入候选池，维护者审核与发布管理员带 `expectedGeneration` 乐观锁创建不可变快照并支持回滚；热读走 Redis Lua 单调世代缓存 + Single-Flight（100/1,000 站点 4,000 并发读将 MySQL 查询降至 75 / 516 次，P95 降至 10.76 / 40.12 ms）；写入口前置 Redis ZSET 滑动窗口限流；独立 Worker 经 Transactional Outbox + Redis Streams 异步汇总 30 天命中／失配统计并自愈。 | [ADR-002](design/ADR-002-经验目录与托管边界.md) · [Phase 2 提案](design/WebGuideAI-Phase2-端云与经验治理提案.md) |
+| **MySQL / Redis 经验治理** | 扩展贡献统一进入候选池，支持维护者审核、发布管理员带 `expectedGeneration` 乐观锁发布／回滚，以及多源防刷自动晋升与 7 天高失配自动熔断（生产已启用 `WG_AUTO_GOVERNANCE_ENABLED=1`）；热读走 Redis Lua 单调世代缓存 + Single-Flight（100/1,000 站点 4,000 并发读将 MySQL 查询降至 75 / 516 次，P95 降至 10.76 / 40.12 ms）；写入口前置 Redis ZSET 滑动窗口限流；独立 Worker 经 Transactional Outbox + Redis Streams 异步汇总 30 天命中／失配统计并自愈。 | [ADR-002](design/ADR-002-经验目录与托管边界.md) · [Phase 2 提案](design/WebGuideAI-Phase2-端云与经验治理提案.md) |
 | **邀请制托管 AI 网关** | 默认保留自带 Key 直连（密钥仅存当前浏览器会话）；获邀账号可通过双层 PKCE GitHub OAuth 登录托管模式，经服务端脱敏与防提示注入、复杂度路由、三态半开熔断、原子预留结算账本与 SSE 推流。线上 Edge 实测 **774 ms** 完成引导，返回响应头后主动中止 **568 ms** 即时取消上游。 | [ADR-002](design/ADR-002-经验目录与托管边界.md) · [上线验收清单](../deploy/trials/上线验收清单.md) |
 | **控制台与可复现评测** | `/console/` 提供经验治理工作台、Agent Trace 阶段甘特图与 Harness Eval 配对对比；公网演示读取构建校验过的静态快照，物理零数据库查询。30 次固定基准试次达成 **24/24 正例完成、6/6 反例 0 误收尾**，导出任务复用经验将模型调用从 2 次降至 0 次。 | [ADR-003](design/ADR-003-控制台与可复现评测.md) · [Phase 3 提案](design/WebGuideAI-Phase3-控制台与评测提案.md) |
-| **生产部署与隔离运维** | 单机分层 Docker Compose 部署（MySQL 768 MiB + Redis 192 MiB `noeviction` + API 192 MiB + Worker 128 MiB），前置 Caddy 负责 TLS、官网 `/`、控制台 `/console/` + CSP 及旧版 v1 协议兼容；上线验收官网／控制台／健康入口均 200，主机仍余约 2 GiB 内存，保留完整回退归档。 | [部署与运维指南](../deploy/trials/README.md) · [上线验收清单](../deploy/trials/上线验收清单.md) |
+| **生产部署与隔离运维** | 单机分层 Docker Compose 部署（MySQL 768 MiB + Redis 192 MiB `noeviction` + API 192 MiB + Worker 128 MiB），生产存储已全面收敛至 MySQL + Redis（无 SQLite）；前置 Caddy 负责 TLS、官网 `/`、隐私政策 `/privacy`、控制台 `/console/` + CSP；上线验收全链路 200，主机仍余约 2 GiB 内存，配合 GitHub Actions 按路径自动部署与 N/N-1 滚动回退。 | [部署与运维指南](../deploy/trials/README.md) · [上线验收清单](../deploy/trials/上线验收清单.md) |
 
 ---
 
