@@ -1,3 +1,9 @@
+/**
+ * API 服务基础监听地址与本机直连代理配置解析器。
+ *
+ * 校验 `WG_HOST` / `WG_PORT` 监听范围、`chrome-extension://` 来源格式，
+ * 以及本机 `/api/v1/guide` 模式所需的模型地址与访问令牌。
+ */
 import { configureModel } from '@webguide/model-client/guide';
 import type { ModelConfig } from '@webguide/model-client/guide';
 import type { GuideService } from './app.js';

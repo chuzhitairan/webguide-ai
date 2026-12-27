@@ -1,3 +1,8 @@
+/**
+ * 容器内运维 CLI：通过本机回环地址与静态 Bearer 令牌调用经验治理管理接口。
+ *
+ * 支持查看候选与发布历史，以及执行审核（`review`）、发布、回滚、停用与恢复操作。
+ */
 import { readConfig } from '../config.js';
 
 const [command, site, reference, value, ...tail] = process.argv.slice(2);

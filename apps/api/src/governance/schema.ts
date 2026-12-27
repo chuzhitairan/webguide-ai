@@ -1,3 +1,10 @@
+/**
+ * Phase 2 MySQL 8 经验治理子系统的建表 DDL 定义集合。
+ *
+ * 涵盖站点世代指针、逻辑经验与内容版本、投稿候选池、不可变发布快照、
+ * 15 分钟分发凭据、去重核验与日维度统计、操作审计及 Transactional Outbox 事件表。
+ */
+
 // 发布清单用单独表保存。同一经验可以有多个版本，每次发布固定引用其中一个。
 export const governanceSchema = [
   `CREATE TABLE IF NOT EXISTS experience_sites (

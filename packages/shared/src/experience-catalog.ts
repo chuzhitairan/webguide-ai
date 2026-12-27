@@ -1,3 +1,9 @@
+/**
+ * 内置静态经验目录（`experience-catalog.json`）的类型契约与按站点筛选工具。
+ *
+ * 定义 `ExperienceEntry`、`ExperienceHint` 与 `VerifiedDestination` 数据结构，
+ * 为当前站点筛出未停用的历史线索，并校验已登记的 HTTPS 开页目的地归属。
+ */
 export interface ExperienceEntry {
   id: string;
   revision: number;

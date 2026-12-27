@@ -1,3 +1,9 @@
+/**
+ * OpenAI Responses API 与 Chat Completions 联网搜索传输适配器。
+ *
+ * 负责拼装 Responses 接口请求体（含 xAI Grok 参数差异）及提取助手正文与 `url_citation` 引用来源，
+ * 并提供 OpenAI 兼容模式下的 `gpt-5-search-api` 搜索参数与引用解析函数。
+ */
 import { modelOutputTokens } from './model-endpoint.js';
 import type { ModelTransport, SearchSource } from './model-transport.js';
 

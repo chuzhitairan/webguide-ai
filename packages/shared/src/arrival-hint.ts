@@ -1,3 +1,8 @@
+/**
+ * 跨页到达提示（`/api/v1/experience/arrival-hint`）的共享协议常量与校验器。
+ *
+ * 定义 64 位十六进制经验键（SHA-256 摘要）及脱敏到达证据、到达区域提示的运行时格式校验。
+ */
 import { hostedOrigin } from './hosted.js';
 
 export const arrivalHintPath = '/api/v1/experience/arrival-hint';

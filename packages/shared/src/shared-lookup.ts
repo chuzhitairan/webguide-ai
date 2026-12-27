@@ -1,3 +1,13 @@
+/**
+ * 共享经验目录（v2 经验治理接口）的跨端数据结构与严格白名单校验器。
+ *
+ * 职责范围：
+ * - 定义 v2 治理接口路径常量（目录拉取、候选投稿、分发凭证、核验回传）及过期上限；
+ * - 描述 5 类可跨用户复用的经验载荷：词条搜索（lookup）、入口归属（entrance）、字号调节（heading）、
+ *   同页多步交互（interaction）与跨页导航路线（navigation）；
+ * - 提供 `parseSharedExperience` 与 `parseGovernedExperienceCatalog`，仅放行短标签、控件角色与
+ *   哈希键，从协议源头拦住页面原文、账号数字串与私有网址进入共享经验库。
+ */
 import { isExperienceKey } from './arrival-hint.js';
 import { hostedOrigin } from './hosted.js';
 import { interactionFields, interactionStepLimit, isLookupQuery, pointRoles } from './guide-protocol.js';

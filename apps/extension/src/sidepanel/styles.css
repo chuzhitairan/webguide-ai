@@ -1,5 +1,5 @@
 /* 扩展交互主界面（原生侧栏、页内浮窗与独立小窗）的共享布局与控件样式表。 */
-@import '../ui/theme.css';
+@import '@webguide/shared/theme.css';
 
 :root {
   font-family: Inter, "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;

@@ -1,3 +1,8 @@
+/**
+ * Harness Eval 评测报告的幂等入库与只读查询存储。
+ *
+ * 导入时对报告对象按递归键序规范化并计算 SHA-256 作为稳定主键，在单事务内以行锁避免重复写入试次明细。
+ */
 import { createHash } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import type { EvalReport, EvalRun, EvalTrial } from '@webguide/shared/harness-eval';

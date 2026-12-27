@@ -1,3 +1,9 @@
+/**
+ * Phase 2/3 邀请制托管网关与扩展诊断身份的 MySQL 8 建表 DDL 定义。
+ *
+ * 包含账号与角色主表（`hosted_accounts`）、托管与诊断两套隔离的一次性登录/会话表、
+ * 托管引导请求流水表、日维度 Token 预算表与上游模型尝试计费账本。
+ */
 function extensionSignins(table: 'hosted_signins' | 'trace_signins') {
   return `CREATE TABLE IF NOT EXISTS ${table} (
     id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,

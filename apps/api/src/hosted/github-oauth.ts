@@ -1,3 +1,9 @@
+/**
+ * GitHub OAuth 2.0（PKCE S256）底层协议与加密原语工具。
+ *
+ * 负责生成 32 字节随机凭据、SHA-256 摘要与 PKCE 挑战值、恒定时间密钥比对、
+ * Cookie 解析，以及向 GitHub 换取访问令牌并查询数字账号 ID（全程 `redirect: 'error'`）。
+ */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { hostedAuthPath, hostedOrigin } from '@webguide/shared/hosted';
 

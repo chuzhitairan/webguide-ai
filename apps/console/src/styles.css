@@ -1,4 +1,7 @@
-@import '../../extension/src/ui/theme.css';
+/**
+ * Web 治理控制台全局样式表（复用 `@webguide/shared/theme.css` 跨端设计令牌，保持官网、扩展与控制台视觉统一）。
+ */
+@import '@webguide/shared/theme.css';
 
 :root {
   color-scheme: light;

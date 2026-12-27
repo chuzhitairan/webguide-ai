@@ -43,7 +43,7 @@ flowchart LR
 | `src/page/renderer.ts` | 基于 `driver.js` 渲染蓝框与气泡，自动避让侧边栏且保持整页可正常点击与输入 |
 | `src/page/` 其他模块 | 页面变化监听（`observer.ts`）、浮窗拖拽/停靠/悬浮球（`dock-*.ts`、`compact-guide.ts`）、字号测量与站点状态采集（`font-size.ts`、`site-state.ts`、`interaction-trace.ts`、`panel-disclosure.ts`） |
 | `src/sidepanel/` | React 交互组件：`App.tsx` 主面板、`QuickGuide.tsx` 使用指南、`HostedLogin.tsx` 托管登录、`SharingSettings.tsx` 经验共享、`TraceSettings.tsx` 诊断开关与 `styles.css` |
-| `src/ui/`、`public/icon/` | 共享视觉令牌 `theme.css`（同时被 [Web 控制台](../console/README.md)复用）与扩展多尺寸图标 |
+| `src/ui/`、`public/icon/` | CSS 原始导入类型声明（`style-imports.d.ts`）与扩展多尺寸图标（共享视觉令牌已抽离至 `@webguide/shared/theme.css`） |
 
 ## 开发、构建与调试命令
 

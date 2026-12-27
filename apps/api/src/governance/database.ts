@@ -1,3 +1,8 @@
+/**
+ * MySQL 8 连接池封装、全量表结构迁移入口与事务执行模板。
+ *
+ * 为同机小内存环境配置连接池与排队上限，并通过 `inTransaction` 统一处理提交、回滚与连接归还。
+ */
 import { createPool } from 'mysql2/promise';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { governanceSchema } from './schema.js';

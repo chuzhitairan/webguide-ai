@@ -1,3 +1,9 @@
+/**
+ * 邀请制托管网关环境变量解析与强校验模块。
+ *
+ * 读取 GitHub 白名单数字账号、1~2 个托管模型（含费率版本与日配额）及全局/单用户日预算，
+ * 并强制要求主备模型具备不同编号与不同接口域名来源，避免同源故障导致双模型同时失效。
+ */
 import { configureModel } from '@webguide/model-client/guide';
 import type { ModelConfig } from '@webguide/model-client/guide';
 import type { GitHubConfig } from './identity.js';

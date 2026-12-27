@@ -49,7 +49,7 @@ COPY --from=build /app/apps/api/dist ./apps/api/dist
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 COPY --from=build /app/packages/model-client/dist ./packages/model-client/dist
 
-# 提前建好旧版 SQLite 数据挂载目录并授权给普通账号 node，最小权限原则：禁止以 root 运行服务。
+# 预留运维导入/导出目录 /data 并授权给普通账号 node，最小权限原则：禁止以 root 运行服务。
 RUN install -d -o node -g node -m 0750 /data
 USER node
 

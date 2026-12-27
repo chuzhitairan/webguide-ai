@@ -1,3 +1,9 @@
+/**
+ * Web 控制台统一同源请求封装与错误消息提取器。
+ *
+ * 强制携带同源 Cookie（`credentials: 'same-origin'`）、禁止重定向（`redirect: 'error'`），
+ * 并在所有写请求中透传防 CSRF 请求头 `X-WebGuide-CSRF`。
+ */
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }

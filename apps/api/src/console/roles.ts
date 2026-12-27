@@ -1,3 +1,8 @@
+/**
+ * 控制台账号角色授权 CLI（供容器内管理员运维使用）。
+ *
+ * 按 GitHub 数字 ID 登记或变更 `user` / `maintainer` / `admin` 角色，并强制写入审计原因。
+ */
 import { consoleRoles } from '@webguide/shared/console';
 import type { ConsoleRole } from '@webguide/shared/console';
 import { openGovernanceDatabase } from '../governance/database.js';

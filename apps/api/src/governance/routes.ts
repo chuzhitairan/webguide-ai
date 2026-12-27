@@ -153,7 +153,7 @@ export function registerArrivalHintRoutes(app: FastifyInstance, arrivalHints?: A
 
 export function registerGovernanceRoutes(app: FastifyInstance, service: GovernanceService) {
   app.addHook('onClose', () => service.close());
-  // 封装在独立插件内，使这里的统一错误处理器不影响旧版 v1 路由的响应格式。
+  // 封装在独立插件内，使这里的统一错误处理器不影响同级 `/api/v1/guide` 等路由的响应格式。
   void app.register(async routes => {
     routes.setErrorHandler((error, request, reply) => {
       if (error instanceof GovernanceError) return replyGovernanceError(reply, error);

@@ -1,3 +1,8 @@
+/**
+ * 端云协同导航诊断追踪（Agent Trace）的协议常量、类型契约与入站校验器。
+ *
+ * 定义引导阶段与结果枚举、扩展批量上报载荷（`TraceBatch`）、服务端模型尝试明细及公开演示快照的格式约束。
+ */
 import { exactObject } from './console.js';
 import { hostedAuthPath, isHostedRequestId } from './hosted.js';
 
