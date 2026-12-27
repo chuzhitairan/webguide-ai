@@ -24,7 +24,7 @@ flowchart LR
 | 目录 / 模块 | 职责定位 |
 | --- | --- |
 | 根目录核心（`app.ts`、`server.ts`、`config.ts`、`http-utils.ts`、`experience.ts`、`experience-identity.ts`） | Fastify 应用工厂、启动入口、端口与本机代理配置校验、共用 HTTP 工具（`asRecord` / 恒定时间 `matchBearerToken` / 进程内兜底限流 / 治理错误响应）、内置静态经验加载与 SHA-256 稳定经验编号 |
-| `src/governance/` | **Phase 2 经验治理与到达线索**：MySQL 8.4 候选池/审核/世代发布与回滚、跨页到达线索存储（`arrival-hints.ts`）、Redis 7.4 目录缓存与滑动窗口限流、Outbox 事件派发与后台消费者 `worker.ts`，以及迁移与内网管理 CLI |
+| `src/governance/` | **Phase 2 经验治理与自动自进化**：MySQL 8.4 候选池/审核/世代发布与回滚、多源防刷自动晋升与高失配自动熔断（`auto-governance.ts`）、跨页到达线索存储（`arrival-hints.ts`）、Redis 7.4 目录缓存与滑动窗口限流、Outbox 事件派发与后台消费者 `worker.ts`，以及迁移与内网管理 CLI |
 | `src/hosted/` | **Phase 2 邀请制托管网关**：GitHub OAuth 双层 PKCE + 七态登录机、SSE 流式引导（`reply.hijack()` 实时传导断连取消）、主备复杂度路由与三态半开熔断器、InnoDB 固定加锁顺序 Token 预留结算账本与入站观察脱敏 |
 | `src/console/` | **Phase 3 Web 控制台后端**：同源 HttpOnly Cookie + `X-WebGuide-CSRF` + RBAC（`user` / `maintainer` / `admin`）、站点趋势与用量只读聚合视图、角色授权与公开目录快照导出 CLI |
 | `src/trace/` | **端云诊断存储**：`navigation_traces` / `navigation_trace_spans` 持久化，按 `(run_id, sequence)` 幂等去重并强校验 `runId` 与托管 `requestId` 的账号归属，数据保留 30 天 |
@@ -45,7 +45,7 @@ flowchart LR
 | --- | --- | --- |
 | 基础监听 | `WG_HOST`（默认 `127.0.0.1`）、`WG_PORT`（默认 `43130`） | HTTP 服务监听地址与端口 |
 | 本机代理（可选） | `WG_MODEL_BASE_URL`、`WG_MODEL_NAME`、`WG_MODEL_API_KEY`、`WG_MODEL_REASONING_EFFORT`、`WG_CLIENT_TOKEN`、`WG_ALLOWED_EXTENSION_ORIGINS`、`WG_EXPERIENCE_ENABLED` | 仅本地调试 `/api/v1/guide` 时配置，示例见 [`.env.example`](.env.example) |
-| 治理与 Redis | `WG_GOVERNANCE_DB_URL`、`WG_GOVERNANCE_REDIS_URL`、`WG_GOVERNANCE_TRUST_PROXY`、`WG_GOVERNANCE_ADMIN_ACTOR`、`WG_GOVERNANCE_ADMIN_TOKEN` | 启用 MySQL 治理、Redis 缓存/限流、单跳 Caddy 代理信任与容器内维护凭据（令牌 32–128 字符） |
+| 治理与 Redis | `WG_GOVERNANCE_DB_URL`、`WG_GOVERNANCE_REDIS_URL`、`WG_GOVERNANCE_TRUST_PROXY`、`WG_GOVERNANCE_ADMIN_ACTOR`、`WG_GOVERNANCE_ADMIN_TOKEN`、`WG_AUTO_GOVERNANCE_ENABLED`、`WG_AUTO_PROMOTE_MIN_SOURCES` | 启用 MySQL 治理、Redis 缓存/限流、单跳 Caddy 代理信任、容器内维护凭据与可选多源自动晋升/高失配自动熔断策略 |
 | 托管与控制台 | `WG_HOSTED_ENABLED`、`WG_CONSOLE_ENABLED`、`WG_HOSTED_GITHUB_ID`、`WG_HOSTED_GITHUB_SECRET`、`WG_HOSTED_GITHUB_USERS`、`WG_HOSTED_MODELS`、`WG_HOSTED_DAILY_TOKENS`、`WG_HOSTED_USER_DAILY_TOKENS` | 启用邀请制托管与 Web 控制台；生产模板见 [`deploy/trials/.env.example`](../../deploy/trials/.env.example) |
 
 ## 内置 CLI 维护命令

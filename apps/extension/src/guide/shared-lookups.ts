@@ -113,10 +113,12 @@ function flush() {
   // 发送失败时保留队列，下次引导自动重试；仅 2xx（含 202 Accepted）或永久格式错误 400 出队。
   sending = sending.then(async () => {
     await updates;
+    const installId = await getInstallId();
     for (const entry of await readOutbox()) {
       if (!await sharedExperienceEnabled()) return;
       const response = await fetch(governedCandidatesUrl, {
-        method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', credentials: 'omit', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-WebGuide-Install-Id': installId },
         body: JSON.stringify(entry), signal: AbortSignal.timeout(requestTimeMs),
       });
       if (!response.ok && response.status !== 400) return;

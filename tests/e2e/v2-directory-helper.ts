@@ -338,10 +338,14 @@ export function connectV2Directory(
     const url = new URL(request.url());
     const payload = request.postData() ?? undefined;
     track?.(request.method(), url.pathname, payload ? request.postDataJSON() : undefined);
+    const installHeader = request.headers()['x-webguide-install-id'];
     const reply = await directory.inject({
       method: request.method() === 'POST' ? 'POST' : 'GET',
       url: url.pathname + url.search,
-      headers: payload ? { 'content-type': 'application/json' } : {},
+      headers: {
+        ...(payload ? { 'content-type': 'application/json' } : {}),
+        ...(installHeader ? { 'x-webguide-install-id': installHeader } : {}),
+      },
       payload,
     });
     await route.fulfill({

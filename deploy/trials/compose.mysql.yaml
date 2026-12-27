@@ -39,6 +39,9 @@ services:
       # 内部运维 CLI 令牌与默认操作人名称（仅内网可用，公网由 Caddy 拦截隔离）。
       WG_GOVERNANCE_ADMIN_TOKEN: ${WG_GOVERNANCE_ADMIN_TOKEN:-}
       WG_GOVERNANCE_ADMIN_ACTOR: ${WG_GOVERNANCE_ADMIN_ACTOR:-}
+      # 自动治理策略（默认关闭；设 1 开启多源防刷自动晋升，默认至少 3 个独立来源）。
+      WG_AUTO_GOVERNANCE_ENABLED: ${WG_AUTO_GOVERNANCE_ENABLED:-0}
+      WG_AUTO_PROMOTE_MIN_SOURCES: ${WG_AUTO_PROMOTE_MIN_SOURCES:-3}
     # 必须等 MySQL 健康检查通过后再启动 API，防止启动瞬间报连接拒绝。
     depends_on:
       mysql:

@@ -3,6 +3,8 @@ import type { Pool, PoolConnection } from 'mysql2/promise';
 import { parseSharedExperience, sharedLookupLifetimeMs, sharedLookupLimit } from '@webguide/shared/shared-lookup';
 import type { SharedExperience, SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { experienceHash, sharedExperienceId } from '../experience-identity.js';
+import { autoGovernanceActor, hasAutoPromoteConflict, isHighRiskCandidate } from './auto-governance.js';
+import type { AutoGovernanceConfig, CandidateObserver } from './auto-governance.js';
 import { inTransaction, rows } from './database.js';
 
 /**
@@ -168,8 +170,22 @@ export type CatalogSnapshot = { site: string; generation: number; releaseId: str
   entries: (SharedExperience & { versionId: string })[] };
 export type ImportedExperience = SharedExperience & { pausedReason?: string };
 type PublishedCatalog = { site: string; releaseId: string; generation: number; synchronization?: 'current' | 'pending' };
+export type SubmitResult = { id: string; candidateId: string; status: string; promoted?: PublishedCatalog };
 
-export function createGovernedCatalog(database: Pool, now = Date.now) {
+async function activeSnapshotPayloads(transaction: PoolConnection, release: string | null, time: number) {
+  if (!release) return [];
+  const stored = await rows<{ experience_id: string; payload: string }>(transaction, `SELECT c.experience_id, v.payload
+    FROM catalog_release_entries c
+    JOIN governed_experiences e ON e.id = c.experience_id
+    JOIN governed_versions v ON v.id = c.version_id
+    WHERE c.release_id = ? AND e.paused_reason IS NULL AND c.expires_at > ? ORDER BY c.position`, [release, time]);
+  return stored.flatMap(row => {
+    const parsed = parseSharedExperience(JSON.parse(row.payload));
+    return parsed ? [{ ...parsed, id: row.experience_id }] : [];
+  });
+}
+
+export function createGovernedCatalog(database: Pool, now = Date.now, autoGovernance?: AutoGovernanceConfig) {
   return {
     async read(site: string): Promise<CatalogSnapshot> {
       // 单条 LEFT JOIN 一次取回站点世代号与当前发布清单，避免先查站点再查条目产生两次往返或跨版本读裂。
@@ -187,24 +203,72 @@ export function createGovernedCatalog(database: Pool, now = Date.now) {
         }) };
     },
 
-    submit(entry: SharedExperienceInput, source: 'public' | 'legacy') {
+    submit(entry: SharedExperienceInput, source: 'public' | 'legacy', observer?: CandidateObserver): Promise<SubmitResult> {
       return inTransaction(database, async transaction => {
         const id = sharedExperienceId(entry);
-        await lockSite(transaction, entry.site, true);
+        const siteRow = await lockSite(transaction, entry.site, true);
         const time = now();
         const version = await ensureVersion(transaction, entry, id, time);
-        const [known] = await rows<{ id: string; status: string }>(transaction,`
-          SELECT id, status FROM experience_candidates WHERE version_id = ?`, [version]);
-        if (known) return { id, candidateId: known.id, status: known.status };
-        await transaction.execute(`UPDATE experience_candidates SET status = 'expired'
-          WHERE site = ? AND status = 'pending' AND received_at <= ?`, [entry.site, time - sharedLookupLifetimeMs]);
-        const [count] = await rows<{ total: number }>(transaction,
-          `SELECT COUNT(*) AS total FROM experience_candidates WHERE site = ? AND status = 'pending'`, [entry.site]);
-        if (count.total >= candidateLimit) throw new GovernanceError(429, '该站点的待审经验已满，请稍后再试。');
-        const candidateId = randomUUID();
-        await transaction.execute(`INSERT INTO experience_candidates (id, site, version_id, source, received_at)
-          VALUES (?, ?, ?, ?, ?)`, [candidateId, entry.site, version, source, time]);
-        return { id, candidateId, status: 'pending' };
+        const [known] = await rows<{ id: string; status: string; received_at: number }>(transaction, `
+          SELECT id, status, received_at FROM experience_candidates WHERE version_id = ?`, [version]);
+        let candidateId: string;
+        let status: string;
+        let receivedAt: number;
+        if (known) {
+          candidateId = known.id;
+          status = known.status;
+          receivedAt = Number(known.received_at);
+        } else {
+          await transaction.execute(`UPDATE experience_candidates SET status = 'expired'
+            WHERE site = ? AND status = 'pending' AND received_at <= ?`, [entry.site, time - sharedLookupLifetimeMs]);
+          const [count] = await rows<{ total: number }>(transaction,
+            `SELECT COUNT(*) AS total FROM experience_candidates WHERE site = ? AND status = 'pending'`, [entry.site]);
+          if (count.total >= candidateLimit) throw new GovernanceError(429, '该站点的待审经验已满，请稍后再试。');
+          candidateId = randomUUID();
+          status = 'pending';
+          receivedAt = time;
+          await transaction.execute(`INSERT INTO experience_candidates (id, site, version_id, source, received_at)
+            VALUES (?, ?, ?, ?, ?)`, [candidateId, entry.site, version, source, time]);
+        }
+
+        // 对未过期的待审候选记录独立来源佐证（按来源 IP 哈希与安装 ID 哈希双重去重防刷票）。
+        const stillPending = status === 'pending' && receivedAt > time - sharedLookupLifetimeMs;
+        if (observer && stillPending) {
+          await transaction.execute(`INSERT IGNORE INTO experience_candidate_votes
+            (candidate_id, source_hash, install_hash, observed_at) VALUES (?, ?, ?, ?)`,
+          [candidateId, observer.sourceHash, observer.installHash, time]);
+        }
+
+        // 自动晋升四道安全闸门：多源佐证达标 + 非人工停用条目 + 非高危敏感动作 + 无现网路线冲突且未超容。
+        if (autoGovernance?.enabled && observer && stillPending) {
+          const [votes] = await rows<{ total: number }>(transaction,
+            'SELECT COUNT(*) AS total FROM experience_candidate_votes WHERE candidate_id = ?', [candidateId]);
+          if (Number(votes.total) >= autoGovernance.minPromoteSources && !isHighRiskCandidate(entry)) {
+            const [experience] = await rows<{ paused_reason: string | null }>(transaction,
+              'SELECT paused_reason FROM governed_experiences WHERE id = ?', [id]);
+            if (experience && experience.paused_reason === null) {
+              const before = await snapshotEntries(transaction, siteRow.current_release, time);
+              const nextEntries: SnapshotEntry[] = [
+                { experience_id: id, version_id: version, expires_at: time + sharedLookupLifetimeMs },
+                ...before.filter(item => item.experience_id !== id),
+              ];
+              if (nextEntries.length <= sharedLookupLimit) {
+                const activePayloads = await activeSnapshotPayloads(transaction, siteRow.current_release, time);
+                if (!hasAutoPromoteConflict(activePayloads, entry, id)) {
+                  const reason = `自动晋升：已获 ${Number(votes.total)} 个独立来源交叉验证`;
+                  await transaction.execute(`UPDATE experience_candidates SET status = 'approved', reviewed_at = ?
+                    WHERE id = ?`, [time, candidateId]);
+                  await audit(transaction, entry.site, autoGovernanceActor, 'approved', candidateId, reason, time);
+                  await audit(transaction, entry.site, autoGovernanceActor, 'release-target', candidateId, reason, time);
+                  const promoted = await writeRelease(transaction, entry.site, siteRow, nextEntries, 'publish',
+                    siteRow.current_release, autoGovernanceActor, reason, time);
+                  return { id, candidateId, status: 'approved', promoted };
+                }
+              }
+            }
+          }
+        }
+        return { id, candidateId, status };
       });
     },
 

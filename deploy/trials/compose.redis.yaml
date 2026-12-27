@@ -44,6 +44,8 @@ services:
     environment:
       WG_GOVERNANCE_DB_URL: ${WG_GOVERNANCE_DB_URL:?Set WG_GOVERNANCE_DB_URL}
       WG_GOVERNANCE_REDIS_URL: ${WG_GOVERNANCE_REDIS_URL:?Set WG_GOVERNANCE_REDIS_URL}
+      WG_AUTO_GOVERNANCE_ENABLED: ${WG_AUTO_GOVERNANCE_ENABLED:-0}
+      WG_AUTO_PROMOTE_MIN_SOURCES: ${WG_AUTO_PROMOTE_MIN_SOURCES:-3}
     depends_on:
       webguide-trials:
         condition: service_healthy
