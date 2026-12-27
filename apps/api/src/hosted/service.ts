@@ -1,3 +1,9 @@
+/**
+ * 邀请制托管 AI 网关子系统的依赖装配器。
+ *
+ * 组合 GitHub 扩展登录身份、Token 预留结算账本、三态熔断模型网关、Redis 并发槽位闸门，
+ * 以及按来源 IP、登录账号与轮询维度拆分的滑动窗口限流器。
+ */
 import type { Pool } from 'mysql2/promise';
 import type { ExperienceCatalog } from '@webguide/shared/experience-catalog';
 import { createSharedWindow } from '../governance/rate-limit.js';
