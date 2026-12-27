@@ -1,3 +1,9 @@
+/**
+ * Phase 3 Web 治理控制台的 MySQL 8 建表 DDL 定义。
+ *
+ * 包含控制台一次性 OAuth 登录表（`console_signins`）、Web 会话表（`console_sessions`）
+ * 及账号角色变更审计流水表（`console_role_audit`）。
+ */
 export const consoleSchema = [
   `CREATE TABLE IF NOT EXISTS console_signins (
     id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,

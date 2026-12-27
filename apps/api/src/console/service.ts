@@ -1,3 +1,8 @@
+/**
+ * Phase 3 Web 控制台与扩展诊断上传子系统的服务装配器。
+ *
+ * 组合 Web 身份鉴权、管理只读视图、Eval 评测库、诊断 Trace 存储及各自的 Redis 滑动窗口限流器。
+ */
 import type { Pool } from 'mysql2/promise';
 import { createSharedWindow } from '../governance/rate-limit.js';
 import type { GovernanceRedis } from '../governance/redis.js';
