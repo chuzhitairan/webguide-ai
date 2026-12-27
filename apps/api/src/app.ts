@@ -21,9 +21,9 @@ import { matchBearerToken } from './http-utils.js';
  * - `/health`：存活探针，始终开启。
  * - `/api/v1/experience/arrival-hint`、`/api/v1/experience/evidence`：到达线索（MySQL / 内存测试实现）读写接口。
  * - `/api/v2/experience/*`、`/api/v2/admin/experience/*`：Phase 2 经验治理公开/运维接口。
- * - `/api/v2/hosted/*`：Phase 2 邀请制托管登录与 SSE 引导网关。
- * - `/api/v2/console/*`、`/api/v2/trace/*`：Phase 3 Web 控制台与扩展诊断上传接口。
- * - `/api/v2/hosted/auth/callback`：统一 GitHub OAuth 回调，按短效 Cookie 区分 3 条登录流。
+ * - `/api/v2/auth/github/*`、`/api/v2/guide/stream`：Phase 2 邀请制托管登录与 SSE 引导网关。
+ * - `/api/v2/console/*`、`/api/v2/auth/github/trace/*`、`/api/v2/traces/batches`：Phase 3 Web 控制台与扩展诊断上传接口。
+ * - `/api/v2/auth/github/callback`：统一 GitHub OAuth 回调，按短效 Cookie 区分 3 条登录流。
  * - `/api/v1/guide`：本机直连代理接口，仅允许回环地址上的授权扩展调用。
  */
 

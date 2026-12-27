@@ -33,6 +33,8 @@ export function App({ dock = false }: { dock?: boolean }) {
   const [view, setView] = useState(initialGuideView);
   const [sharing, setSharing] = useState<boolean | undefined | null>(null);
   const [ready, setReady] = useState(!dock);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [editing, setEditing] = useState(false);
   const [showWindowActions, setShowWindowActions] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
@@ -87,10 +89,10 @@ export function App({ dock = false }: { dock?: boolean }) {
   }, [hosted]);
 
   useEffect(() => {
-    if (!fixingModel) return;
+    if (!fixingModel || hosted) return;
     if (modelDetails.current) modelDetails.current.open = true;
     panel.current?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
-  }, [fixingModel]);
+  }, [fixingModel, hosted]);
 
   function control(command: GuideControl): Promise<GuideViewState | undefined> {
     if (windowId.current === undefined) return Promise.resolve(undefined);
@@ -123,7 +125,12 @@ export function App({ dock = false }: { dock?: boolean }) {
       windowId.current = id;
       if (!dock) port = browser.runtime.connect({ name: nativePanelPort + id });
       const accepted = await control({ kind: 'expand' });
-      if (!mounted || !accepted) return;
+      if (!mounted) return;
+      if (!accepted) {
+        if (dock) setLoadFailed(true);
+        return;
+      }
+      setLoadFailed(false);
       const [model, preferences] = await Promise.all([
         browser.storage.session.get([modelSessionKey, goalDraftKey(id)]),
         browser.storage.local.get([modelSettingsKey, ...sharingPreferenceKeys]),
@@ -139,14 +146,14 @@ export function App({ dock = false }: { dock?: boolean }) {
       if (session) { setModelKey(session.key); setHasSavedKey(Boolean(session.key)); }
       if (!sharingUpdated) setSharing(sharingPreference(preferences));
       setReady(true);
-    })().catch(() => {});
+    })().catch(() => { if (mounted && dock) setLoadFailed(true); });
     return () => {
       mounted = false;
       port?.disconnect();
       browser.runtime.onMessage.removeListener(onUpdate);
       browser.storage.onChanged.removeListener(onSharingChanged);
     };
-  }, [dock]);
+  }, [dock, retryCount]);
 
   useEffect(() => {
     if (!dock || !ready || !panel.current) return;
@@ -221,7 +228,9 @@ export function App({ dock = false }: { dock?: boolean }) {
   function start(resume: boolean, options = settings) {
     setAnswer('');
     if (dock) condense.current = 'waiting';
-    void control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume });
+    void control({ kind: 'start', goal, settings: options, key: modelKey, allowOpenPage, resume }).then(next => {
+      if (next && next.status.kind === 'paused') condense.current = null;
+    });
   }
 
   let pauseOrContinue: ReactNode;
@@ -349,7 +358,10 @@ export function App({ dock = false }: { dock?: boolean }) {
     </div>
   </> : showStatusBanner && <p className="guide-state" data-kind={status.kind} role="status">{status.text}</p>;
 
-  if (!ready) return <main className="panel" aria-busy="true"><p>正在打开 WebGuide AI…</p></main>;
+  if (!ready) return <main className="panel" aria-busy={!loadFailed}>
+    <p>{loadFailed ? '连接扩展后台超时，可以重新尝试。' : '正在打开 WebGuide AI…'}</p>
+    {loadFailed && <button type="button" onClick={() => { setLoadFailed(false); setRetryCount(count => count + 1); }}>重新连接</button>}
+  </main>;
 
   if (!dock && view.compact) return <main className="panel">
     {heading}

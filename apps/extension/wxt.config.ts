@@ -15,7 +15,10 @@ export default defineConfig({
   webExt: { disabled: true },
   manifest: {
     name: 'WebGuide AI',
-    icons: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
+    description: '网页操作引导助手：说出目标，在当前页面高亮下一步并跟进核验，不替你代点或提交。',
+    homepage_url: 'https://webguide.chuzhitairan.com/',
+    minimum_chrome_version: '126',
+    icons: { 16: 'icon/16.png', 24: 'icon/24.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
     action: {
       default_title: '打开 WebGuide AI',
       default_icon: { 16: 'icon/16.png', 24: 'icon/24.png', 32: 'icon/32.png' },

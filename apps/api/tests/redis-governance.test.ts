@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { experienceEvidencePath } from '@webguide/shared/experience-evidence';
 import { governedCandidatesPath, governedCatalogPath } from '@webguide/shared/shared-lookup';
 import { createApp } from '../src/app.js';
+import { createMysqlArrivalHintStore } from '../src/governance/arrival-hints.js';
+import { defaultAutoGovernanceConfig, observerFromRequest } from '../src/governance/auto-governance.js';
 import { createGovernedCatalog } from '../src/governance/catalog.js';
 import { migrateGovernanceDatabase, openGovernanceDatabase, rows } from '../src/governance/database.js';
 import { createDirectoryCache, withDirectoryCache } from '../src/governance/directory-cache.js';
@@ -56,7 +59,9 @@ describe.skipIf(!redisUrl || !databaseUrl)('Redis 目录、限流和 Outbox', ()
 
     offline = true;
     const app = createApp(undefined, undefined, undefined, {
-      catalog: decorated, outcomes: createGovernanceOutcomes(database), admitWrite: createGovernanceWriteLimit(transport),
+      catalog: decorated, outcomes: createGovernanceOutcomes(database),
+      arrivalHints: createMysqlArrivalHintStore(database),
+      admitWrite: createGovernanceWriteLimit(transport),
       close: async () => {},
     });
     try {
@@ -67,6 +72,11 @@ describe.skipIf(!redisUrl || !databaseUrl)('Redis 目录、限流和 Outbox', ()
       const denied = await app.inject({ method: 'POST', url: governedCandidatesPath,
         payload: { site, term: 'CSV', query: 'export CSV', panel: { label: 'Export', role: 'table' } } });
       expect(denied.statusCode).toBe(503);
+      const deniedArrival = await app.inject({
+        method: 'POST', url: experienceEvidencePath,
+        payload: { kind: 'arrival', site, runId: randomUUID(), proof: { key: 'a'.repeat(64), destinationKey: 'b'.repeat(64), area: 'main' } },
+      });
+      expect(deniedArrival.statusCode).toBe(503);
     } finally {
       read.mockRestore();
       await app.close();
@@ -132,10 +142,33 @@ describe.skipIf(!redisUrl || !databaseUrl)('Redis 目录、限流和 Outbox', ()
     expect(await shortQueue.consume()).toBe(1);
     expect(await rows(database, 'SELECT matched, mismatch FROM experience_outcome_daily WHERE version_id = ?',
       [version.versionId])).toEqual([{ matched: 1, mismatch: 0 }]);
-    await setTimeout(260);
+    await setTimeout(350);
     const emptySite = await cache.probe(second.site);
     expect(await cache.fill(second, emptySite)).toBe(0); // 清理过期记录后，旧命名空间不可回填。
     expect(await cache.fill(second, await cache.probe(second.site))).toBe(1);
+  });
+
+  it('自动晋升通过 withDirectoryCache.submit() 立即失效旧缓存，热读立刻可见新版本', async () => {
+    const autoCatalog = createGovernedCatalog(database, Date.now, {
+      ...defaultAutoGovernanceConfig, enabled: true, minPromoteSources: 3,
+    });
+    const decorated = withDirectoryCache(autoCatalog, createDirectoryCache(redis));
+    const site = siteName();
+    // 先将空目录写入 Redis 缓存（generation = 0）。
+    expect(await decorated.read(site)).toMatchObject({ site, generation: 0, entries: [] });
+
+    const entry = { site, term: 'Keyboard shortcuts', query: 'shortcuts', panel: { label: 'Help', role: 'dialog' } };
+    for (let i = 1; i <= 2; i++) {
+      const pending = await decorated.submit(entry, 'public', observerFromRequest(`198.51.100.${i}`, randomUUID()));
+      expect(pending.status).toBe('pending');
+    }
+    const promoted = await decorated.submit(entry, 'public', observerFromRequest('198.51.100.3', randomUUID()));
+    expect(promoted.status).toBe('approved');
+    expect(promoted.promoted).toMatchObject({ site, generation: 1 });
+
+    // 缓存已被 advance() 推进失效，下一次读取直接返回新晋升的 generation 1，而非旧空快照。
+    const fresh = await decorated.read(site);
+    expect(fresh).toMatchObject({ site, generation: 1, entries: [{ term: 'Keyboard shortcuts' }] });
   });
 
   it('发布提交后缓存同步失败，待处理事件经 Redis 丢失和租约恢复后刷新目录', async () => {

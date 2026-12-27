@@ -10,6 +10,8 @@
   color-scheme: light;
 }
 body { margin: 0; }
+a { color: var(--wg-blue-deep); text-underline-offset: 2px; }
+a:hover { color: var(--wg-blue); }
 .panel { padding: 16px 14px 20px; max-width: 38rem; margin: 0 auto; }
 .panel-heading, .brand, .actions { display: flex; align-items: center; gap: 8px; }
 .panel-heading { justify-content: space-between; }

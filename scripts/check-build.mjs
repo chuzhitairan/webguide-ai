@@ -12,6 +12,10 @@ const manifest = JSON.parse(await readFile(join(production, 'manifest.json'), 'u
 const { version } = JSON.parse(await readFile(new URL('../apps/extension/package.json', import.meta.url), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.version, version, '扩展清单和 package.json 的版本应一致');
+assert.ok(typeof manifest.description === 'string' && manifest.description.trim().length > 0 && manifest.description.length <= 132,
+  '商店要求 manifest.description 非空且不超过 132 字符');
+assert.equal(manifest.homepage_url, 'https://webguide.chuzhitairan.com/');
+assert.equal(manifest.minimum_chrome_version, '126', '代码使用 URL.parse()，需声明最低 Chromium 126');
 assert.ok(manifest.side_panel?.default_path && manifest.background?.service_worker);
 assert.deepEqual(manifest.host_permissions, ['*://*/*']);
 assert.equal(manifest.optional_host_permissions?.length ?? 0, 0);

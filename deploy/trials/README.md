@@ -1,24 +1,22 @@
 # WebGuide AI 生产部署与运维指南
 
-本目录存放 WebGuide AI `v0.0.12` 的完整服务端编排与网关配置。当前生产环境运行 **Caddy + Fastify API + 独立后台消费者（Worker）+ MySQL 8.4 + Redis 7.4 + 官网与 `/console/` 静态站点**，同时保留 `records` 卷中的旧 SQLite 数据库以兼容早期扩展的到达线索与试用记录。首次上线或整套切换请配合 [线上启用与验收清单](上线验收清单.md) 逐项核对。
+本目录存放 WebGuide AI `v0.1.0` 的完整服务端编排与网关配置。当前生产环境运行 **Caddy + Fastify API + 独立后台消费者（Worker）+ MySQL 8.4 + Redis 7.4 + 官网（含 `/privacy`）与 `/console/` 静态站点**，全部持久化数据已统一收敛至 MySQL 8.4 与 Redis 7.4。首次上线或整套切换请配合 [线上启用与验收清单](上线验收清单.md) 逐项核对。
 
 ## 生产架构与容器资源配额
 
 ```mermaid
 flowchart LR
-  User["浏览器（官网 / 控制台 / MV3 扩展）"]
-  Caddy["Caddy（TLS · 静态主页与 /console/ · 路径重写与 SSE 透传）"]
+  User["浏览器（官网 / 隐私政策 / 控制台 / MV3 扩展）"]
+  Caddy["Caddy（TLS · 静态主页、/privacy 与 /console/ · 路径重写与 SSE 透传）"]
   API["webguide-trials（Fastify 5 API · 端口 43130）"]
-  Worker["experience-worker（Outbox 消费者与 TTL 清理）"]
-  MySQL[("MySQL 8.4（治理 / 托管 / Trace / Eval）")]
+  Worker["experience-worker（Outbox 消费者、自动熔断巡检与 TTL 清理）"]
+  MySQL[("MySQL 8.4（治理 / 到达线索 / 托管 / Trace / Eval）")]
   Redis[("Redis 7.4（缓存 / 限流 / Outbox Stream）")]
-  SQLite[("records 卷（v1 线索与旧版兼容）")]
 
   User -->|"HTTPS"| Caddy
   Caddy -->|"https-gateway_default"| API
   API <-->|"governance 内网"| MySQL
   API <-->|"governance 内网"| Redis
-  API <--> SQLite
   Worker <-->|"governance 内网"| MySQL
   Worker <-->|"governance 内网"| Redis
 ```
@@ -38,8 +36,8 @@ flowchart LR
 
 | 层级与文件 | 职责说明 |
 | --- | --- |
-| 1. [`compose.yaml`](compose.yaml) | 基础 Fastify API 容器（`Dockerfile` 多阶段构建）、`records` SQLite 数据卷、`https-gateway_default` 外部网络与健康检查 |
-| 2. [`compose.mysql.yaml`](compose.mysql.yaml) | 引入 MySQL 8.4、`governance` 隔离内网、`governance_mysql` 卷、API 容器配额及 `WG_GOVERNANCE_*` 环境变量 |
+| 1. [`compose.yaml`](compose.yaml) | 基础 Fastify API 容器（`Dockerfile` 多阶段构建）、`https-gateway_default` 外部网络与 `/health` 探针 |
+| 2. [`compose.mysql.yaml`](compose.mysql.yaml) | 引入 MySQL 8.4、`governance` 隔离内网、`governance_mysql` 卷、API 容器配额、`WG_GOVERNANCE_*` 与自动治理 `WG_AUTO_GOVERNANCE_*` 环境变量 |
 | 3. [`compose.redis.yaml`](compose.redis.yaml) | 引入 Redis 7.4 与 `experience-worker` 消费者，固定共用镜像 `webguide-api:local`，开启 `WG_GOVERNANCE_TRUST_PROXY=1` |
 | 4. [`compose.hosted.yaml`](compose.hosted.yaml) | 注入邀请制托管开关、GitHub OAuth、白名单数字 ID、主备模型配置与每日 Token 配额 |
 | 5. [`compose.console.yaml`](compose.console.yaml) | 注入 `WG_CONSOLE_ENABLED`（启用 Web 控制台会话/只读视图，以及 Worker 的 30 天 Trace 过期清理） |
@@ -102,11 +100,11 @@ docker compose -f compose.yaml -f compose.mysql.yaml -f compose.redis.yaml -f co
 ### 发布产品主页、控制台静态站点与 Caddy 网关
 
 1. **构建控制台静态产物（通用）**：在仓库根目录执行 `npm run build:console`，产出位于 `apps/console/dist/`。如需更新三份公开只读快照（`demo/{directory,trace,eval}.json`），请先按下方命令生成并人工核对，再重新构建。
-2. **核对产品主页（通用）**：检查 [website/](../../website/) 中的 `index.html`、`styles.css`、`motion.js`、`demo.js`，确认页面展示的扩展版本与 GitHub Release ZIP 一致。
+2. **核对产品主页与隐私政策（通用）**：检查 [website/](../../website/) 中的 `index.html`、`privacy.html`、`favicon.svg`、`styles.css`、`motion.js`、`demo.js`，确认页面展示的扩展版本与 GitHub Release ZIP 一致。
 3. **同步至当前线上服务器目录**：
    - API 编排与代码位于 `/opt/webguide-trials/`；
-   - 主页 4 个文件放入 `/opt/https-gateway/caddy/public/webguide/`；
-   - `apps/console/dist/` 的内容放入 `/opt/https-gateway/caddy/public/webguide/console/`（部署时建议先上传指纹化 `assets/*`，再替换入口文件）；
+   - `website/` 中的全部非 Markdown 静态资源放入 `/opt/https-gateway/caddy/public/webguide/`（保留 `/console/` 子目录）；
+   - `apps/console/dist/` 的内容放入 `/opt/https-gateway/caddy/public/webguide/console/`（部署时建议先上传指纹化 `assets/*` 与 `favicon.svg`，再替换入口文件）；
    - 将本目录 [`webguide.caddy`](webguide.caddy) 同步到 `/opt/https-gateway/caddy/sites/webguide.caddy`。
 4. **验证并热加载 Caddy**（在服务器 `/opt/https-gateway/` 执行）：
 
@@ -115,7 +113,7 @@ docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile
 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 ```
 
-5. **上线后抽查**：确认 `/`、`/console/`、`/console/trace`、`/console/eval`、`/healthz` 返回 `200`，响应头含控制台 CSP，缺失的 `/console/assets/missing.js` 返回 `404`，`/api/v2/experience/catalog` 与到达线索接口均正常可读。
+5. **上线后抽查**：确认 `/`、`/privacy`、`/favicon.svg`、`/console/`、`/console/favicon.svg`、`/console/trace`、`/console/eval`、`/healthz` 返回 `200`，响应头含控制台 CSP，缺失的 `/console/assets/missing.js` 返回 `404`，`/api/v2/experience/catalog` 与到达线索接口均正常可读。
 
 ### 升级服务、自动部署与回滚
 

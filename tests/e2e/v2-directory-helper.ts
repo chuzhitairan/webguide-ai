@@ -331,14 +331,15 @@ export function createInMemoryGovernance(now = Date.now) {
 export function connectV2Directory(
   panel: Page,
   directory: ReturnType<typeof createApp>,
-  track?: (method: string, pathname: string, body?: unknown) => void,
+  track?: (method: string, pathname: string, body?: unknown, headers?: Record<string, string>) => void,
 ) {
   return panel.context().route(hostedOrigin + governedExperiencePath + '/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
     const payload = request.postData() ?? undefined;
-    track?.(request.method(), url.pathname, payload ? request.postDataJSON() : undefined);
-    const installHeader = request.headers()['x-webguide-install-id'];
+    const headers = request.headers();
+    track?.(request.method(), url.pathname, payload ? request.postDataJSON() : undefined, headers);
+    const installHeader = headers['x-webguide-install-id'];
     const reply = await directory.inject({
       method: request.method() === 'POST' ? 'POST' : 'GET',
       url: url.pathname + url.search,

@@ -36,6 +36,7 @@ jobs:
   # ==================== 任务 0：变更路径分流（约 5 秒） ====================
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       deploy_api: ${{ steps.filter.outputs.deploy_api }}
       deploy_website: ${{ steps.filter.outputs.deploy_website }}
@@ -102,9 +103,12 @@ jobs:
 
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
-            # 忽略所有 Markdown 文档（含各子包 README.md），避免改文档触发生产发布。
+            # 忽略所有 Markdown 文档及纯单测文件，避免改文档或测试触发不必要的生产发布。
             [[ "$file" == *.md ]] && continue
-            if [[ "$file" =~ ^(apps/api/|packages/|deploy/trials/Dockerfile|deploy/trials/compose.*\.yaml$|\.dockerignore$|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$) ]]; then
+            if [[ "$file" =~ ^(apps/api/tests/|packages/[^/]+/tests/) ]]; then
+              continue
+            fi
+            if [[ "$file" =~ ^(apps/api/|packages/|deploy/trials/Dockerfile(\.dockerignore)?$|deploy/trials/compose.*\.yaml$|package(-lock)?\.json$|tsconfig\.base\.json$|\.node-version$) ]]; then
               deploy_api=true
             fi
             if [[ "$file" =~ ^website/ ]]; then
@@ -222,15 +226,17 @@ jobs:
           "$NEW/compose-run" up -d --wait </dev/null
           ln -sfn "$NEW" /opt/webguide-trials/.rollouts/current
 
-          # 硬性断言：确认在线 API 与 Worker 容器均已实际切换到刚构建的 webguide-api:local 镜像
+          # 硬性断言：确认在线 API 与 Worker 容器均已实际切换到刚构建的 webguide-api:local 镜像且 Worker 稳定运行
           EXPECTED_IMG="$(docker image inspect -f '{{.Id}}' webguide-api:local)"
           API_IMG="$(docker inspect -f '{{.Image}}' webguide-trials-webguide-trials-1)"
           WORKER_IMG="$(docker inspect -f '{{.Image}}' webguide-trials-experience-worker-1)"
-          echo "Image check: expected=${EXPECTED_IMG:0:19} api=${API_IMG:0:19} worker=${WORKER_IMG:0:19}"
+          WORKER_STATUS="$(docker inspect -f '{{.State.Status}}:{{.RestartCount}}' webguide-trials-experience-worker-1)"
+          echo "Image check: expected=${EXPECTED_IMG:0:19} api=${API_IMG:0:19} worker=${WORKER_IMG:0:19} workerState=${WORKER_STATUS}"
           [ "$API_IMG" = "$EXPECTED_IMG" ]
           [ "$WORKER_IMG" = "$EXPECTED_IMG" ]
+          [ "$WORKER_STATUS" = "running:0" ]
 
-          # 自动瘦身：仅保留最近 2 个发布目录（当前版 N 与上一稳定版 N-1），清理过期镜像与缓存
+          # 自动瘦身：仅保留最近 2 个发布目录（当前版 N 与上一稳定版 N-1），仅清理 24 小时前的悬空镜像与缓存以保护同机其他服务
           CURRENT_REAL="$(readlink -f /opt/webguide-trials/.rollouts/current)"
           kept=0
           for dir in $(ls -1dt /opt/webguide-trials/.rollouts/*/ 2>/dev/null || true); do
@@ -244,22 +250,26 @@ jobs:
             echo "清理过期发布目录: $dir"
             rm -rf "$dir"
           done
-          docker image prune -f
-          docker builder prune -f
+          docker image prune -f --filter "until=24h"
+          docker builder prune -f --filter "until=24h"
           REMOTE
 
-      # 2. 官网静态文件同步（website/）
+      # 2. 官网静态文件同步（website/ 全部非 Markdown 静态资源，保留 /console/ 子目录）
       - name: Sync homepage static files
         if: needs.changes.outputs.deploy_website == 'true'
         run: |
           set -euo pipefail
-          ssh prod "mkdir -p /tmp/webguide-homepage-staging"
-          scp website/index.html website/styles.css website/motion.js website/demo.js prod:/tmp/webguide-homepage-staging/
-          ssh prod 'bash -s' <<'REMOTE'
+          ARCHIVE="/tmp/webguide-homepage-${SHORT_SHA:0:7}.tar.gz"
+          tar --exclude='*.md' -czf "$ARCHIVE" -C website .
+          scp "$ARCHIVE" "prod:$ARCHIVE"
+          rm -f "$ARCHIVE"
+          ssh prod ARCHIVE="$ARCHIVE" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          chmod 644 /tmp/webguide-homepage-staging/*
-          mv -f /tmp/webguide-homepage-staging/* /opt/https-gateway/caddy/public/webguide/
-          rmdir /tmp/webguide-homepage-staging
+          STAGING="$(mktemp -d /tmp/webguide-homepage-XXXXXX)"
+          trap 'rm -rf "$STAGING" "$ARCHIVE"' EXIT
+          tar -xzf "$ARCHIVE" -C "$STAGING"
+          find "$STAGING" -type f -exec chmod 644 {} +
+          cp -a "$STAGING/." /opt/https-gateway/caddy/public/webguide/
           REMOTE
 
       # 3. Web 控制台构建与静态资源零白屏同步（apps/console/）
@@ -276,22 +286,25 @@ jobs:
           npm install --global npm@11.19.1
           npm ci
           npm run build:console
-          tar -czf /tmp/console-dist.tar.gz -C apps/console/dist .
-          scp /tmp/console-dist.tar.gz prod:/tmp/console-dist.tar.gz
-          rm -f /tmp/console-dist.tar.gz
-          ssh prod 'bash -s' <<'REMOTE'
+          ARCHIVE="/tmp/console-dist-${SHORT_SHA:0:7}.tar.gz"
+          tar -czf "$ARCHIVE" -C apps/console/dist .
+          scp "$ARCHIVE" "prod:$ARCHIVE"
+          rm -f "$ARCHIVE"
+          ssh prod ARCHIVE="$ARCHIVE" 'bash -s' <<'REMOTE'
           set -euo pipefail
           TARGET="/opt/https-gateway/caddy/public/webguide/console"
-          STAGING="/tmp/webguide-console-staging"
-          rm -rf "$STAGING"
-          mkdir -p "$STAGING" "$TARGET/assets" "$TARGET/demo"
-          tar -xzf /tmp/console-dist.tar.gz -C "$STAGING"
-          rm -f /tmp/console-dist.tar.gz
+          STAGING="$(mktemp -d /tmp/webguide-console-XXXXXX)"
+          trap 'rm -rf "$STAGING" "$ARCHIVE"' EXIT
+          mkdir -p "$TARGET/assets" "$TARGET/demo"
+          tar -xzf "$ARCHIVE" -C "$STAGING"
 
-          # 先放置指纹化静态资源与演示快照，再原子替换 index.html，避免切换瞬间出现 404 白屏
+          # 先放置指纹化静态资源、演示快照与顶层图标，再原子替换 index.html，避免切换瞬间出现 404 白屏
           cp -a "$STAGING/assets/." "$TARGET/assets/"
           if [ -d "$STAGING/demo" ]; then
             cp -a "$STAGING/demo/." "$TARGET/demo/"
+          fi
+          if [ -f "$STAGING/favicon.svg" ]; then
+            cp -p "$STAGING/favicon.svg" "$TARGET/favicon.svg"
           fi
           mv -f "$STAGING/index.html" "$TARGET/index.html"
 
@@ -303,7 +316,6 @@ jobs:
               rm -f "$existing"
             fi
           done
-          rm -rf "$STAGING"
           REMOTE
 
       # 4. Caddy 网关路由同步（先 validate 校验，失败自动回滚，通过后零停机热重载）
@@ -336,7 +348,7 @@ jobs:
           ssh prod 'bash -s' <<'REMOTE'
           set -euo pipefail
           BASE="https://webguide.chuzhitairan.com"
-          for path in "/healthz" "/" "/console/" "/api/v2/experience/catalog?site=www.python.org" "/api/v1/experience/arrival-hint?site=www.python.org&key=0000000000000000000000000000000000000000000000000000000000000000"; do
+          for path in "/healthz" "/" "/privacy" "/favicon.svg" "/console/" "/console/favicon.svg" "/api/v2/experience/catalog?site=www.python.org" "/api/v1/experience/arrival-hint?site=www.python.org&key=0000000000000000000000000000000000000000000000000000000000000000"; do
             code="$(curl -sS -o /dev/null -w "%{http_code}" "${BASE}${path}")"
             echo "GET ${path} -> HTTP ${code}"
             [ "$code" = "200" ]

@@ -100,8 +100,8 @@ https://webguide.chuzhitairan.com {
 	# 规范化控制台子路径末尾斜杠（308 永久重定向且保留请求方法）。
 	redir /console /console/ 308
 
-	# 控制台静态资源（带哈希指纹的 JS/CSS 和公开演示 JSON）：缺失直接返回 404，禁止回退成 index.html。
-	@consoleFiles path /console/assets/* /console/demo/*
+	# 控制台静态资源（带哈希指纹的 JS/CSS、图标和公开演示 JSON）：缺失直接返回 404，禁止回退成 index.html。
+	@consoleFiles path /console/assets/* /console/demo/* /console/favicon.svg
 	handle @consoleFiles {
 		root * /etc/caddy/public/webguide
 		header X-Content-Type-Options nosniff
@@ -118,8 +118,17 @@ https://webguide.chuzhitairan.com {
 		file_server
 	}
 
-	# 产品宣传官网（website/ 的 4 个静态文件），挂在根路径 /。
-	@homepage path / /index.html /styles.css /motion.js /demo.js
+	# 公开隐私政策页（兼容无后缀 /privacy 与 /privacy.html，供商店审核与扩展内直达）。
+	@privacyPage path /privacy /privacy.html
+	handle @privacyPage {
+		root * /etc/caddy/public/webguide
+		header Cache-Control "no-cache"
+		rewrite * /privacy.html
+		file_server
+	}
+
+	# 产品宣传官网（website/ 静态资源），挂在根路径 /。
+	@homepage path / /index.html /styles.css /motion.js /demo.js /favicon.svg
 	handle @homepage {
 		root * /etc/caddy/public/webguide
 		header Cache-Control "no-cache"

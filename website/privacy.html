@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="WebGuide AI 隐私政策：说明网页线索读取、本地脱敏、模型直连、经验共享与可选托管服务的数据处理边界。">
+  <meta name="theme-color" content="#f8faff">
+  <title>隐私政策 — WebGuide AI</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="site-header-inner shell">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span> WebGuide AI</a>
+      <nav aria-label="网站导航">
+        <a href="/#journey">使用场景</a>
+        <a href="/#install">安装指南</a>
+        <a href="/console/">控制台</a>
+        <a class="nav-repository" href="https://github.com/chuzhitairan/webguide-ai">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1" class="shell privacy-doc">
+    <p class="eyebrow">PRIVACY POLICY</p>
+    <h1>WebGuide AI 隐私政策</h1>
+    <p class="privacy-meta">生效与更新日期：2026 年 12 月 27 日 · 适用版本：WebGuide AI 浏览器扩展（Chrome / Edge）与配套站点</p>
+
+    <section class="privacy-card">
+      <h2>1. 核心承诺</h2>
+      <p>WebGuide AI 仅在你<strong>主动点击启动引导</strong>后才在当前标签页按需读取结构化界面线索，并在页面上渲染高亮指引。我们<strong>不代替你点击、输入或提交任何操作</strong>，<strong>不截取网页屏幕截图</strong>，<strong>不出售用户数据</strong>，也不将数据用于广告投放或第三方模型训练。</p>
+    </section>
+
+    <section class="privacy-card">
+      <h2>2. 我们处理哪些数据（以及绝不读取什么）</h2>
+      <ul>
+        <li><strong>绝不读取的敏感内容</strong>：扩展在浏览器本地解析 DOM 时，跳过隐藏节点、跳过密码框与普通表单输入值（<code>&lt;input&gt;</code> / <code>&lt;textarea&gt;</code> / 可编辑正文内容），且不读取浏览器 Cookie 或第三方站点登录凭据。</li>
+        <li><strong>引导所需的结构化线索</strong>：你输入的任务目标、当前站点主机名与页面标题、以及经脱敏和数量上限截断的可见控件语义标签（角色、短名称、展开/勾选等状态）。</li>
+        <li><strong>本地持久化存储</strong>：模型选择、浮窗停靠位置与本机学习经验保存在浏览器本地 <code>storage.local</code>；API 密钥与会话令牌仅保存在当前浏览器会话的 <code>storage.session</code>，关闭浏览器后自动清除。</li>
+      </ul>
+    </section>
+
+    <section class="privacy-card">
+      <h2>3. 四种功能模式的数据流向</h2>
+      <ul>
+        <li><strong>默认模式：自带 API 密钥直连（BYOK）</strong>：扩展从后台脚本直接向你配置的 HTTPS 模型服务商发送目标与脱敏页面线索，<strong>不经过 WebGuide AI 服务器</strong>，受你所选模型服务商的隐私政策约束。</li>
+        <li><strong>可选功能：共享导航经验（首次弹窗征得同意，默认需主动开启）</strong>：仅上传通用站点主机名、按钮短标签、查找词、页面匹配哈希摘要及匿名安装随机编号（UUID）对应的命中/失配计数。<strong>不上传任务原文、网页正文、表单内容或个人账号</strong>。你可随时在扩展面板的「经验共享」中一键关闭。</li>
+        <li><strong>可选功能：邀请制 WebGuide 托管模型（需主动 GitHub 登录）</strong>：仅向白名单内的 GitHub 数字账号开放。引导请求经 WebGuide 服务端二次脱敏（过滤邮箱、疑似 API Key 与密码赋值串）后转发至托管上游模型；服务端仅记录请求计数、脱敏次数与 Token 计费汇总（明细保留 30 天，账本保留 90 天，到期自动清理），<strong>不落盘完整网页证据或任务原文</strong>。</li>
+        <li><strong>可选功能：导航诊断 Trace（默认关闭，需主动 GitHub 登录）</strong>：仅上传引导各阶段名称、耗时毫秒数与状态枚举，用于本人在控制台查看性能瀑布流；不含任务原文、网页正文或截图。记录仅本人可见，保留 30 天后自动清除，可随时在「导航诊断」中关闭。</li>
+      </ul>
+    </section>
+
+    <section class="privacy-card">
+      <h2>4. 权限说明（Manifest V3）</h2>
+      <ul>
+        <li><code>host_permissions (*://*/*)</code> 与 <code>scripting</code>：支持在任意普通网站及跨页面跳转后按需注入引导脚本并高亮下一步；平时不向任何网页预注入代码。</li>
+        <li><code>webNavigation</code>：跟踪页面跳转与文档编号（<code>documentId</code>），防止旧页面的过期结果误渲染到新页面。</li>
+        <li><code>sidePanel</code> 与 <code>activeTab</code>：提供浏览器原生侧边栏交互，并在站点权限受限时作为兜底访问当前活动标签页。</li>
+        <li><code>storage</code>：在本地保存用户偏好、会话密钥、本机经验与离线贡献队列。</li>
+      </ul>
+    </section>
+
+    <section class="privacy-card">
+      <h2>5. 数据控制、删除与联系方式</h2>
+      <p>你可以随时在扩展内关闭「经验共享」或「导航诊断」、退出 GitHub 登录，或通过卸载扩展立即清除全部本机数据。如需删除与你 GitHub 数字账号关联的托管账本或诊断记录，或对本隐私政策有任何疑问，请通过项目开源仓库提交 Issue 联系维护者：<a href="https://github.com/chuzhitairan/webguide-ai/issues">github.com/chuzhitairan/webguide-ai/issues</a>。</p>
+    </section>
+
+    <section class="privacy-card">
+      <h2>6. English Summary (For Browser Store Reviewers)</h2>
+      <p>WebGuide AI is a Manifest V3 browser guidance extension. It injects scripts strictly on demand after user initiation, never captures screenshots, never reads password or form input values, and never auto-clicks or submits on behalf of the user. By default (BYOK mode), goals and minimized structured DOM labels are sent directly from the extension background worker to the user's chosen HTTPS model provider without passing through WebGuide servers. Optional features — anonymous Shared Experience (opt-in dialog, no goal text or PII), invite-only Hosted Guidance (GitHub OAuth, 30/90-day metered retention without storing raw page content), and personal Diagnostic Traces (opt-in GitHub OAuth, timing/stage telemetry only, 30-day retention) — can be disabled at any time. We never sell user data or use it for advertising.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer shell">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span> WebGuide AI</a>
+    <div class="footer-links">
+      <a href="/console/">控制台</a>
+      <a href="/privacy" aria-current="page">隐私政策</a>
+      <a href="https://github.com/chuzhitairan/webguide-ai">项目仓库</a>
+    </div>
+  </footer>
+</body>
+</html>

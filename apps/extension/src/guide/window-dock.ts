@@ -28,6 +28,12 @@ type DockEvents = {
 // 网页卡片、小窗口和收起后的球都是同一窗口的显示方式。引导任务由 controller 管理。
 export function createWindowDock(extensionOrigin: string, events: DockEvents) {
   const docks = new Map<number, Dock | null>();
+  const revisions = new Map<number, number>();
+  const bump = (windowId: number) => {
+    const next = (revisions.get(windowId) ?? 0) + 1;
+    revisions.set(windowId, next);
+    return next;
+  };
   const dockKey = (windowId: number) => `webguide-dock:${windowId}`;
   const popupOwnerKey = (popupId: number) => `webguide-popup-owner:${popupId}`;
 
@@ -52,17 +58,18 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     return browser.tabs.sendMessage<DockPageUpdate, boolean>(tabId, message, { frameId: 0, documentId });
   }
 
-  function hideDockPage(tabId?: number, kind: 'hide' | 'close' = 'hide') {
-    if (tabId !== undefined) void sendPage(tabId, { type: dockMessage, kind }).catch(() => {});
+  function hideDockPage(tabId?: number, kind: 'hide' | 'close' = 'hide', documentId?: string) {
+    if (tabId !== undefined) void sendPage(tabId, { type: dockMessage, kind }, documentId).catch(() => {});
   }
 
   function discardDock(dock: Dock, kind: 'hide' | 'close' = 'hide') {
-    hideDockPage(dock.tabId, kind);
+    hideDockPage(dock.tabId, kind, dock.parentDocumentId);
     if (dock.popup?.id !== undefined) void browser.windows.remove(dock.popup.id).catch(() => {});
   }
 
   async function closeDock(windowId: number, dock: Dock | undefined) {
     if (dock && docks.get(windowId) !== dock) return;
+    bump(windowId);
     const closed = events.closed(windowId);
     if (dock) {
       // 先忘掉停靠状态，换页回调就不会重新挂出球。
@@ -100,10 +107,11 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     if (dock && docks.get(windowId) === dock && matchesDock(windowId, dock, sender) && dock.documentId === sender.documentId) return dock;
   }
 
-  async function renderDockPage(windowId: number, dock: Dock) {
+  async function renderDockPage(windowId: number, dock: Dock, expectedRevision?: number) {
     const { tabId, folded } = dock;
     if (tabId === undefined) return;
-    const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded;
+    const isCurrent = () => docks.get(windowId) === dock && dock.tabId === tabId && dock.folded === folded
+      && (expectedRevision === undefined || revisions.get(windowId) === expectedRevision);
     const parent = await browser.webNavigation.getFrame({ tabId, frameId: 0 });
     if (!isCurrent()) return;
     const parentDocumentId = parent?.documentId;
@@ -126,19 +134,21 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
   }
 
   async function followDock(windowId: number, tabId: number) {
+    const rev = bump(windowId);
     const dock = await getDock(windowId);
-    if (!dock || dock.popup) return;
+    if (!dock || dock.popup || revisions.get(windowId) !== rev) return;
     const tab = await browser.tabs.get(tabId);
-    if (docks.get(windowId) !== dock || !tab.active || tab.windowId !== windowId || !isWebAddress(tab.url)) return;
+    if (revisions.get(windowId) !== rev || docks.get(windowId) !== dock || !tab.active || tab.windowId !== windowId || !isWebAddress(tab.url)) return;
     void events.checkTaskTab(windowId).catch(() => {});
     if (dock.tabId !== tabId) {
-      hideDockPage(dock.tabId);
+      hideDockPage(dock.tabId, 'hide', dock.parentDocumentId);
       dock.tabId = tabId;
       dock.parentDocumentId = undefined;
       dock.documentId = undefined;
       await rememberDock(windowId, dock);
+      if (revisions.get(windowId) !== rev) return;
     }
-    await renderDockPage(windowId, dock);
+    await renderDockPage(windowId, dock, rev);
   }
 
   async function restoreDockWindow(windowId: number, dock: Dock) {
@@ -155,22 +165,26 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
   }
 
   async function showDockWindow(windowId: number, tabId?: number) {
+    const rev = bump(windowId);
     const previous = await getDock(windowId);
+    if (revisions.get(windowId) !== rev) return;
     if (previous?.popup) {
       if (previous.popup.id === undefined || await restoreDockWindow(windowId, previous)) return;
     }
+    if (revisions.get(windowId) !== rev) return;
     if (previous) discardDock(previous);
     const popup: NonNullable<Dock['popup']> = {};
     const dock: Dock = { tabId, registration: crypto.randomUUID(), popup };
     await rememberDock(windowId, dock);
+    if (revisions.get(windowId) !== rev) return;
     try {
       const opened = await browser.windows.create({ type: 'popup', url: dockUrl(windowId), width: 372, height: 500 });
       popup.id = opened?.id;
-      if (docks.get(windowId) === dock) {
+      if (docks.get(windowId) === dock && revisions.get(windowId) === rev) {
         // 即使后台休眠，系统关闭小窗口时也能找到原来的引导窗口。
         const owner = popup.id === undefined ? {} : { [popupOwnerKey(popup.id)]: windowId };
         await browser.storage.session.set({ [dockKey(windowId)]: dock, ...owner });
-        if (docks.get(windowId) === dock) events.expanded(windowId);
+        if (docks.get(windowId) === dock && revisions.get(windowId) === rev) events.expanded(windowId);
       } else if (popup.id !== undefined) {
         await browser.windows.remove(popup.id).catch(() => {});
       }
@@ -184,14 +198,17 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
   }
 
   async function showDock(windowId: number, tabId: number) {
+    const rev = bump(windowId);
     const previous = await getDock(windowId);
+    if (revisions.get(windowId) !== rev) return;
     if (previous?.tabId === tabId && previous.popup && await restoreDockWindow(windowId, previous)) return;
+    if (revisions.get(windowId) !== rev) return;
     const sameTab = previous?.tabId === tabId && !previous.popup ? previous : undefined;
     const dock = sameTab ?? { tabId, registration: crypto.randomUUID() };
     if (previous && previous !== dock) discardDock(previous);
     if (sameTab?.documentId) {
       const intact = await sendPage(tabId, { type: dockMessage, kind: 'check-card' }, dock.parentDocumentId).catch(() => false);
-      if (docks.get(windowId) !== dock || dock.tabId !== tabId) return;
+      if (revisions.get(windowId) !== rev || docks.get(windowId) !== dock || dock.tabId !== tabId) return;
       if (!intact) {
         // 正常收起保留卡片里的输入。文档被换过时由本次用户操作重新登记。
         dock.registration = crypto.randomUUID();
@@ -200,24 +217,28 @@ export function createWindowDock(extensionOrigin: string, events: DockEvents) {
     }
     dock.folded = undefined;
     await rememberDock(windowId, dock);
+    if (revisions.get(windowId) !== rev) return;
     try {
-      await renderDockPage(windowId, dock);
-      if (docks.get(windowId) === dock && !dock.folded) events.expanded(windowId);
+      await renderDockPage(windowId, dock, rev);
+      if (revisions.get(windowId) === rev && docks.get(windowId) === dock && !dock.folded) events.expanded(windowId);
     } catch {
-      if (docks.get(windowId) === dock && !dock.folded) await showDockWindow(windowId, tabId);
+      if (revisions.get(windowId) === rev && docks.get(windowId) === dock && !dock.folded) await showDockWindow(windowId, tabId);
     }
   }
 
   async function foldDock(windowId: number, dock: Dock) {
     if (docks.get(windowId) !== dock) return;
+    const rev = bump(windowId);
     dock.folded = true;
     await rememberDock(windowId, dock);
-    if (docks.get(windowId) !== dock || !dock.folded) return;
+    if (revisions.get(windowId) !== rev || docks.get(windowId) !== dock || !dock.folded) return;
     if (dock.popup?.id !== undefined) await browser.windows.update(dock.popup.id, { state: 'minimized' });
-    if (dock.folded) await renderDockPage(windowId, dock);
+    if (revisions.get(windowId) === rev && dock.folded) await renderDockPage(windowId, dock, rev);
   }
 
   async function windowRemoved(windowId: number) {
+    bump(windowId);
+    revisions.delete(windowId);
     const dock = docks.get(windowId);
     if (dock) discardDock(dock);
     docks.delete(windowId);

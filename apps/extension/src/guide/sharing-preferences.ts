@@ -10,11 +10,11 @@ const sharingKey = 'guide-shared-lookups-enabled';
 const oldConsentKey = 'webguide-trial-consent';
 export const sharingPreferenceKeys = [sharingKey, oldConsentKey];
 
-// 已保存的共享选择优先。旧版只填过试用确认时，沿用当时默认开启的共享设置。
+// 已保存的共享选择优先。旧版明确同意过试用确认时，沿用开启状态；明确拒绝或未选择时不自动开启。
 export function sharingPreference(values: Record<string, unknown>): boolean | undefined {
   const saved = values[sharingKey];
   if (typeof saved === 'boolean') return saved;
-  if (typeof values[oldConsentKey] === 'boolean') return true;
+  if (values[oldConsentKey] === true) return true;
 }
 
 export async function sharedExperienceEnabled() {
