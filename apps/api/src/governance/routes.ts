@@ -3,6 +3,7 @@ import { arrivalHintPath, isExperienceKey } from '@webguide/shared/arrival-hint'
 import { experienceEvidencePath, parseExperienceEvidence } from '@webguide/shared/experience-evidence';
 import { isExperienceSite, parseSharedExperience } from '@webguide/shared/shared-lookup';
 import type { ArrivalHintStore } from './arrival-hints.js';
+import { observerFromRequest } from './auto-governance.js';
 import type { GovernedCatalog } from './catalog.js';
 import type { ReleaseAction } from './catalog.js';
 import { GovernanceError } from './catalog.js';
@@ -170,8 +171,12 @@ export function registerGovernanceRoutes(app: FastifyInstance, service: Governan
       else limitCandidates();
       const entry = parseSharedExperience(request.body);
       if (!entry) throw new GovernanceError(400, '经验格式不正确。');
-      const candidate = await service.catalog.submit(entry, 'public');
-      return reply.code(202).send(candidate);
+      const headerInstall = request.headers['x-webguide-install-id'];
+      const installId = typeof headerInstall === 'string' && uuid(headerInstall) ? headerInstall : undefined;
+      const { id, candidateId, status } = await service.catalog.submit(
+        entry, 'public', observerFromRequest(request.ip, installId),
+      );
+      return reply.code(202).send({ id, candidateId, status });
     });
     const limitDistributions = writeLimit();
     routes.post(governancePath + '/distributions', { bodyLimit: 1024 }, async request => {

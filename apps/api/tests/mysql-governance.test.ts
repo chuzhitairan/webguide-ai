@@ -6,6 +6,7 @@ import { sharedLookupLifetimeMs } from '@webguide/shared/shared-lookup';
 import type { SharedExperienceInput } from '@webguide/shared/shared-lookup';
 import { createApp } from '../src/app.js';
 import { createMysqlArrivalHintStore, pruneArrivalRecords } from '../src/governance/arrival-hints.js';
+import { defaultAutoGovernanceConfig, observerFromRequest, sweepAutoPause } from '../src/governance/auto-governance.js';
 import { createGovernedCatalog, candidateLimit } from '../src/governance/catalog.js';
 import { openGovernanceDatabase, migrateGovernanceDatabase, rows } from '../src/governance/database.js';
 import { createGovernanceOutcomes } from '../src/governance/outcomes.js';
@@ -164,5 +165,74 @@ describe.skipIf(!databaseUrl)('MySQL 经验治理', () => {
     expect(await lookup()).toBeNull();
     expect((await arrivalHints.experienceOutcomes(site)).size).toBe(0);
     time -= sharedLookupLifetimeMs + 1;
+  });
+
+  it('自动晋升防单源刷票，凑齐 3 个独立来源后自动发布，并拦截高危与已停用条目', async () => {
+    const autoConfig = { ...defaultAutoGovernanceConfig, enabled: true, minPromoteSources: 3 };
+    const autoCatalog = createGovernedCatalog(database, () => time, autoConfig);
+    const autoOutcomes = createGovernanceOutcomes(database, () => time);
+    const site = testSite();
+    const safeEntry = lookup(site, 'Dark Mode');
+
+    // 同一个 IP 伪造 3 个不同安装 ID 只算 1 票，不会自动晋升。
+    for (let i = 0; i < 3; i++) {
+      const res = await autoCatalog.submit(safeEntry, 'public', observerFromRequest('198.51.100.1', randomUUID()));
+      expect(res.status).toBe('pending');
+    }
+    // 同一个安装 ID 换 3 个 IP 也只算 1 票，仍不足 3 个独立来源。
+    const fixedInstall = randomUUID();
+    for (let i = 0; i < 3; i++) {
+      const res = await autoCatalog.submit(safeEntry, 'public', observerFromRequest(`198.51.100.${10 + i}`, fixedInstall));
+      expect(res.status).toBe('pending');
+    }
+    expect((await autoCatalog.read(site)).entries).toEqual([]);
+
+    // 第 3 个真正独立的 (IP, installId) 佐证到达后，自动批准并发布上线（generation -> 1）。
+    const promoted = await autoCatalog.submit(safeEntry, 'public', observerFromRequest('198.51.100.99', randomUUID()));
+    expect(promoted.status).toBe('approved');
+    expect(promoted.promoted).toMatchObject({ site, generation: 1 });
+    const active = await autoCatalog.read(site);
+    expect(active.generation).toBe(1);
+    expect(active.entries).toHaveLength(1);
+    const [{ id, versionId }] = active.entries;
+
+    // 高危操作条目即使有 3 个独立来源也留在待审池，不自动发布。
+    const riskyEntry: SharedExperienceInput = {
+      site, kind: 'entrance', subjectRole: 'row',
+      panel: { role: 'dialog', label: '账户管理' }, control: { role: 'button', label: '注销账号' },
+    };
+    for (let i = 0; i < 3; i++) {
+      const res = await autoCatalog.submit(riskyEntry, 'public', observerFromRequest(`203.0.113.${i + 1}`, randomUUID()));
+      expect(res.status).toBe('pending');
+    }
+    expect((await autoCatalog.read(site)).entries).toHaveLength(1);
+
+    // 单个安装 ID 刷 5 次失配不会触发自动熔断（防单人恶意下架）。
+    const singleAttacker = randomUUID();
+    for (let i = 0; i < 5; i++) {
+      const { credential } = await autoOutcomes.issue({ site, id, versionId, installId: singleAttacker });
+      await autoOutcomes.record({ site, id, versionId, installId: singleAttacker, credential, outcome: 'mismatch' });
+    }
+    expect(await sweepAutoPause(database, autoCatalog, autoConfig, () => time)).toEqual([]);
+
+    // 补齐到 3 个独立安装 ID 报失配（失配率 >= 50%，总样本 >= 5）后，自动熔断停用并写审计。
+    for (let i = 0; i < 2; i++) {
+      const installId = randomUUID();
+      const { credential } = await autoOutcomes.issue({ site, id, versionId, installId });
+      await autoOutcomes.record({ site, id, versionId, installId, credential, outcome: 'mismatch' });
+    }
+    const paused = await sweepAutoPause(database, autoCatalog, autoConfig, () => time);
+    expect(paused).toMatchObject([{ site, experienceId: id, generation: 2, mismatchInstalls: 3 }]);
+    expect((await autoCatalog.read(site)).entries).toEqual([]);
+    const audits = await rows<{ actor: string; action: string }>(database,
+      'SELECT actor, action FROM governance_audit WHERE site = ? ORDER BY id', [site]);
+    expect(audits.some(row => row.actor === 'auto-governance' && row.action === 'publish')).toBe(true);
+    expect(audits.some(row => row.actor === 'auto-governance' && row.action === 'pause')).toBe(true);
+
+    // 已被停用的逻辑经验，即使收到不同来源的重新提交，也绝不会被自动复活。
+    for (let i = 0; i < 3; i++) {
+      await autoCatalog.submit(safeEntry, 'public', observerFromRequest(`192.0.2.${i + 1}`, randomUUID()));
+    }
+    expect((await autoCatalog.read(site)).entries).toEqual([]);
   });
 });

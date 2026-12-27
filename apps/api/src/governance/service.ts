@@ -5,6 +5,7 @@
  * Redis 热读缓存与限流、邀请制托管网关及 Web 治理控制台。
  */
 import { createMysqlArrivalHintStore } from './arrival-hints.js';
+import { readAutoGovernanceConfig } from './auto-governance.js';
 import { createGovernedCatalog } from './catalog.js';
 import { openGovernanceDatabase } from './database.js';
 import { createDirectoryCache, withDirectoryCache } from './directory-cache.js';
@@ -35,14 +36,16 @@ export async function openGovernanceService(env: NodeJS.ProcessEnv): Promise<Gov
   }
   const database = openGovernanceDatabase(address);
   try {
+    const autoGovernance = readAutoGovernanceConfig(env);
     // 显式执行迁移后才能切换生产读写，配置错误时要在服务启动前发现。
     await database.query('SELECT generation FROM experience_sites LIMIT 0');
+    await database.query('SELECT candidate_id FROM experience_candidate_votes LIMIT 0');
     await database.query('SELECT id FROM arrival_hints LIMIT 0');
     if (hosted) await database.query('SELECT id FROM hosted_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM console_sessions LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM navigation_traces LIMIT 0');
     if (webEnabled) await database.query('SELECT id FROM harness_eval_runs LIMIT 0');
-    const catalog = createGovernedCatalog(database);
+    const catalog = createGovernedCatalog(database, Date.now, autoGovernance);
     const hostedCatalog = hosted ? loadExperienceCatalog() : undefined;
     const redis = redisAddress && openGovernanceRedis(redisAddress);
     return {

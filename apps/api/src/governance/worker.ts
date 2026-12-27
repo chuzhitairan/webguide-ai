@@ -1,7 +1,9 @@
 import { setTimeout } from 'node:timers/promises';
 import { pruneArrivalRecords } from './arrival-hints.js';
+import { readAutoGovernanceConfig, sweepAutoPause } from './auto-governance.js';
+import { createGovernedCatalog } from './catalog.js';
 import { openGovernanceDatabase } from './database.js';
-import { createDirectoryCache } from './directory-cache.js';
+import { createDirectoryCache, withDirectoryCache } from './directory-cache.js';
 import { createOutboxWorker } from './outbox.js';
 import { openGovernanceRedis } from './redis.js';
 import { pruneHostedRecords } from '../hosted/metering.js';
@@ -25,7 +27,10 @@ if (!address || !redisAddress) throw new Error('经验消费者需要 MySQL 和 
 
 const database = openGovernanceDatabase(address, 4);
 const redis = openGovernanceRedis(redisAddress);
-const worker = createOutboxWorker(database, redis, createDirectoryCache(redis));
+const cache = createDirectoryCache(redis);
+const autoGovernance = readAutoGovernanceConfig(process.env);
+const catalog = withDirectoryCache(createGovernedCatalog(database, Date.now, autoGovernance), cache);
+const worker = createOutboxWorker(database, redis, cache);
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { stopping = true; });
 
@@ -41,6 +46,10 @@ try {
       const done = await worker.consume();
       if (Date.now() >= nextPrune) {
         nextPrune = Date.now() + 60_000;
+        if (autoGovernance.enabled) {
+          const paused = await sweepAutoPause(database, catalog, autoGovernance);
+          if (paused.length) console.info('[auto-governance] 已自动熔断失配经验', JSON.stringify(paused));
+        }
         await pruneArrivalRecords(database);
         if (process.env.WG_HOSTED_ENABLED === '1') await pruneHostedRecords(database);
         if (process.env.WG_CONSOLE_ENABLED === '1') await pruneNavigationTraces(database);

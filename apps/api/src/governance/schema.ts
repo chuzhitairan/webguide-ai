@@ -44,6 +44,15 @@ export const governanceSchema = [
     FOREIGN KEY (version_id) REFERENCES governed_versions(id),
     INDEX review_queue (site, status, received_at)
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS experience_candidate_votes (
+    candidate_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    source_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    install_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    observed_at BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (candidate_id, source_hash),
+    UNIQUE KEY by_install (candidate_id, install_hash),
+    FOREIGN KEY (candidate_id) REFERENCES experience_candidates(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS catalog_releases (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     site VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

@@ -151,6 +151,13 @@ export function withDirectoryCache(catalog: GovernedCatalog, cache: ReturnType<t
       inFlight.set(site, request);
       return request;
     },
+    async submit(...args) {
+      const submitted = await catalog.submit(...args);
+      if (submitted.promoted) {
+        await cache.advance(submitted.promoted.site, submitted.promoted.generation).catch(() => {});
+      }
+      return submitted;
+    },
     async release(...args) {
       const published = await catalog.release(...args);
       const synchronization = await cache.advance(published.site, published.generation)
