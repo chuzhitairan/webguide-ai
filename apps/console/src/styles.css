@@ -1,3 +1,6 @@
+/**
+ * Web 治理控制台全局样式表（复用扩展端的 `theme.css` 设计令牌，保持官网、扩展与控制台视觉统一）。
+ */
 @import '../../extension/src/ui/theme.css';
 
 :root {

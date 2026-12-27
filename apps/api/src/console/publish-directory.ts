@@ -1,3 +1,8 @@
+/**
+ * 控制台公开目录快照（`demo/directory.json`）导出 CLI。
+ *
+ * 从 MySQL 读取指定站点的脱敏聚合指标（世代、活跃数与 30 天命中/失配），经共享契约校验后防覆盖写出。
+ */
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isPublicDirectory } from '@webguide/shared/console';

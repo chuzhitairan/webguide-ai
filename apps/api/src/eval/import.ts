@@ -1,3 +1,8 @@
+/**
+ * Harness Eval 评测报告入库 CLI（限制 ≤ 512 KiB）。
+ *
+ * 校验本地 JSON 报告符合共享协议契约后，幂等导入 MySQL 评测档案库并输出报告摘要 ID。
+ */
 import { readFile, stat } from 'node:fs/promises';
 import { isEvalReport } from '@webguide/shared/harness-eval';
 import { openGovernanceDatabase } from '../governance/database.js';

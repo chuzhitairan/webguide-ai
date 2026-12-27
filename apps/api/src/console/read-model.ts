@@ -1,3 +1,9 @@
+/**
+ * Web 治理控制台只读查询模型与冲突检测工具。
+ *
+ * 提供游标分页站点列表、30 天命中/失配趋势补零聚合、已停用条目列表、
+ * 个人当日托管用量汇总、脱敏公开目录快照导出及同起点同控件多目的地冲突检测。
+ */
 import type { Pool } from 'mysql2/promise';
 import type { DirectoryStatus, OutcomeDay, PublicDirectory } from '@webguide/shared/console';
 import { isSharedNavigation, sharedLookupLifetimeMs } from '@webguide/shared/shared-lookup';

@@ -1,3 +1,9 @@
+/**
+ * 端云导航诊断追踪（Agent Trace）的 MySQL 8 建表 DDL 定义。
+ *
+ * 包含按用户归属与 30 天保留期索引的任务头表（`navigation_traces`）
+ * 及级联删除的阶段跨度明细表（`navigation_trace_spans`）。
+ */
 export const navigationTraceSchema = [
   `CREATE TABLE IF NOT EXISTS navigation_traces (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,

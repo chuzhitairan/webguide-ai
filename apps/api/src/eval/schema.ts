@@ -1,3 +1,8 @@
+/**
+ * 自动化导航评测（Harness Eval）档案库的 MySQL 8 建表 DDL 定义。
+ *
+ * 包含评测批次元数据表（`harness_eval_runs`）及按 `(run_id, case_id, trial_num, strategy)` 去重的试次结果表。
+ */
 export const evalSchema = [
   `CREATE TABLE IF NOT EXISTS harness_eval_runs (
     id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
