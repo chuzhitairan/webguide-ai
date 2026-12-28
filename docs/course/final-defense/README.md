@@ -6,12 +6,13 @@
 
 | 文件 | 用途说明 |
 | --- | --- |
-| **[WebGuideAI-期末答辩.pptx](WebGuideAI-期末答辩.pptx)** | 16:9 原生可编辑 PowerPoint 演示文稿（按 Anthropic PPTX Skill 结构化构建，含产品同源蓝白 Theme、两套 Slide Master 版式、原生形状/流程图、P08 原生可编辑压测柱状图与每页完整讲者备注） |
-| **[WebGuideAI-期末答辩.pdf](WebGuideAI-期末答辩.pdf)** | 16:9 只读 PDF（由本机 Microsoft PowerPoint 直接从 `.pptx` 导出，与 PPTX 版面 1:1 一致，可作主放映或保底） |
-| **[全页预览.png](全页预览.png)** | 10 页缩略总览图（由 Microsoft PowerPoint 实渲单页图拼装） |
+| **[WebGuideAI-期末答辩.html](WebGuideAI-期末答辩.html)** | **主放映版**：基于 `op7418/guizang-ppt-skill` Style A（电子杂志 × 品牌校准温润瓷白靛蓝）构建的单文件互动网页 PPT，支持 `←/→` 翻页、`P` 双屏演讲者模式（内嵌提词卡与计时器）、`ESC` 总览与 `B` 静态模式 |
+| **[WebGuideAI-期末答辩.pdf](WebGuideAI-期末答辩.pdf)** | **矢量保底版**：16:9 高清矢量 PDF（Chromium 直出，零字体偏移、零网络依赖，任何电脑全屏即放） |
+| **[WebGuideAI-期末答辩.pptx](WebGuideAI-期末答辩.pptx)** | **PowerPoint 同步兼容包**：16:9 同步画面（内嵌 1920×1080 无损帧与逐页讲者备注），供仅装有 PowerPoint 的场景备用 |
+| **[全页预览.png](全页预览.png)** | 10 页缩略总览图 |
 | **[主讲讲稿与实操清单.md](主讲讲稿与实操清单.md)** | 11 分 45 秒逐页口语讲稿、上台前 5 分钟预检清单、终端实操命令与断网应急预案 |
 | **[答辩问答与全员小抄.md](答辩问答与全员小抄.md)** | 3 道小组固定必考题答法 + 4 位组员各自 1 页大白话速成卡 + 组长高阶追问弹药库 |
-| **[source/build.mjs](source/build.mjs)** | 原生 PPTX 构建源码（搭配 [source/render-assets.mjs](source/render-assets.mjs) 矢量图标渲染器、[source/make-preview.mjs](source/make-preview.mjs) 总览拼接器与素材目录 [source/assets/](source/assets/)） |
+| **[source/build.mjs](source/build.mjs)** | 幻灯片复现构建源码（搭配 [source/render-assets.mjs](source/render-assets.mjs) 矢量插画渲染器与素材目录 [source/assets/](source/assets/)） |
 
 ## 10 页节奏总览（共 11 分 45 秒）
 
@@ -30,6 +31,6 @@
 
 ## 说明与核对记录
 
-- **统一视觉与原生清晰度**：整套 10 页幻灯片采用与 `packages/shared/theme.css`、`website/styles.css` 完全同源的蓝白视觉系统（深海蓝墨 `#152139` / 冰白纸面 `#F8FAFF` / 品牌主蓝 `#1949DA`），所有文字、卡片、流程图、箭头及 P08 压测柱状图均为原生可编辑 PowerPoint 矢量元素（零整页 AI 栅格图模糊问题），仅对自定义扁平线稿小插画和图标使用 3× 高分透明矢量渲染 PNG。
-- **Microsoft PowerPoint 实机验证**：已通过本机桌面版 Microsoft PowerPoint（Office 16）无报错打开、直接导出 `WebGuideAI-期末答辩.pdf` 及 10 张 1920×1080 单页图，并逐页人工视觉复核与精修，确认无文字溢出、无叠字、无图表错位。
-- **复现构建**：如需修改源码后重新生成，依次执行 `node docs/course/final-defense/source/render-assets.mjs`（仅改动图标时）与 `node docs/course/final-defense/source/build.mjs`（需设置 `NODE_PATH` 指向 `pptxgenjs` 所在目录，并通过官方 `apply_theme.js` 写入主题 XML）。
+- **温和视觉与轻字重图**：基于 `op7418/guizang-ppt-skill` Style A（电子杂志 × 电子墨水）官方模板，通过官方 `gz-theme.mjs brand "#1949DA" --family magazine` 将产品品牌蓝校准为温润低彩度瓷白靛蓝（纸面 `#EDEEF2` / 深靛墨 `#0C1936` / 靛青 `#3B5AA1`），明暗页面交替（`light` / `dark` / `hero dark`）；全套以高清产品截图、3× 矢量线稿插画及内联矢量架构/双闭环/柱状图为主角，大幅精简页面文字密度，把详细解说沉淀到内置 `P` 演讲者模式提词卡中。
+- **质量核验**：已通过 `guizang-ppt-skill` 官方 `validate-presenter-mode.mjs` 校验（10 页、10 份提词卡、0 errors、0 warnings），并逐页渲染 1920×1080 PNG 人工复核确认无文字溢出、无叠字、无中文糊字。
+- **复现构建**：如需改动后重新生成全套同步产物，在仓库根目录执行 `node docs/course/final-defense/source/build.mjs`（如修改 P02 矢量插画先执行 `node docs/course/final-defense/source/render-assets.mjs`）。答辩现场推荐直接用 Chrome/Edge 打开 `WebGuideAI-期末答辩.html`（按 `P` 进入双屏演讲模式，或按 `B` 切静态模式），也可直接全屏放映 `WebGuideAI-期末答辩.pdf`。
