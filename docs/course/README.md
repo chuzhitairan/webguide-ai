@@ -53,7 +53,7 @@
 ## 四、2027-01-08 12:00 封存前剩余事项
 
 - [x] 补齐 23 条故事五环终版追溯矩阵、正式《AI 使用报告》、最新 `v0.1.0`《测试报告》、《设计与迭代评审记录》、全量 4 篇 ADR 索引与 `README.md` 首页直链入口。
-- [ ] 在 GitHub 建立并关联 M1 / M2 迭代里程碑，若成员交叉复核 T01–T07 发现真实缺陷，按 `bug` Issue → PR → Review 闭环跟踪。
+- [x] 已在 GitHub 关闭旧 W10/W11 里程碑，建立 [M1](https://github.com/chuzhitairan/webguide-ai/milestone/3) / [M2](https://github.com/chuzhitairan/webguide-ai/milestone/4) 迭代里程碑与验收 Issue（`#109`–`#112`），为全部 23 条 Story Issue 补齐真实 PR/源码/测试追溯备注，并完成真实文档行号漂移缺陷 [Issue #113](https://github.com/chuzhitairan/webguide-ai/issues/113) 的 `bug` 跟踪闭环。
 - [ ] 完成 5 位成员的真实贡献互评表（D10）、12 分钟现场双里程碑演示 + 非功能验证彩排、应急录屏及每位成员的个人问答准备。
 
 详细课程时间表与教师原始评分要求见 [课程任务与时间节点](课程任务与时间节点.md)。
