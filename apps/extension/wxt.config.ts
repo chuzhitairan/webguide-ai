@@ -14,13 +14,14 @@ export default defineConfig({
   zip: { artifactTemplate: 'webguide-ai-v{{version}}-chrome-edge{{modeSuffix}}.zip' },
   webExt: { disabled: true },
   manifest: {
-    name: 'WebGuide AI',
-    description: '网页操作引导助手：说出目标，在当前页面高亮下一步并跟进核验，不替你代点或提交。',
-    homepage_url: 'https://webguide.chuzhitairan.com/',
+    default_locale: 'zh_CN',
+    name: '__MSG_extName__',
+    description: '__MSG_extDescription__',
+    homepage_url: 'https://chuzhitairan.github.io/webguide-ai/',
     minimum_chrome_version: '126',
     icons: { 16: 'icon/16.png', 24: 'icon/24.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },
     action: {
-      default_title: '打开 WebGuide AI',
+      default_title: '__MSG_actionTitle__',
       default_icon: { 16: 'icon/16.png', 24: 'icon/24.png', 32: 'icon/32.png' },
     },
     permissions: ['sidePanel', 'activeTab', 'scripting', 'storage', 'webNavigation'],

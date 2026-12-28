@@ -12,10 +12,19 @@ const manifest = JSON.parse(await readFile(join(production, 'manifest.json'), 'u
 const { version } = JSON.parse(await readFile(new URL('../apps/extension/package.json', import.meta.url), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.version, version, '扩展清单和 package.json 的版本应一致');
-assert.ok(typeof manifest.description === 'string' && manifest.description.trim().length > 0 && manifest.description.length <= 132,
-  '商店要求 manifest.description 非空且不超过 132 字符');
-assert.equal(manifest.homepage_url, 'https://webguide.chuzhitairan.com/');
+assert.equal(manifest.default_locale, 'zh_CN', '扩展应声明默认语言以支持中英双语商店页');
+assert.equal(manifest.name, '__MSG_extName__');
+assert.equal(manifest.description, '__MSG_extDescription__');
+assert.equal(manifest.homepage_url, 'https://chuzhitairan.github.io/webguide-ai/');
 assert.equal(manifest.minimum_chrome_version, '126', '代码使用 URL.parse()，需声明最低 Chromium 126');
+for (const locale of ['zh_CN', 'en']) {
+  const messages = JSON.parse(await readFile(join(production, '_locales', locale, 'messages.json'), 'utf8'));
+  assert.ok(typeof messages.extName?.message === 'string' && messages.extName.message.trim().length > 0, `${locale} 缺少 extName`);
+  assert.ok(typeof messages.actionTitle?.message === 'string' && messages.actionTitle.message.trim().length > 0, `${locale} 缺少 actionTitle`);
+  const desc = messages.extDescription?.message;
+  assert.ok(typeof desc === 'string' && desc.trim().length > 0 && desc.length <= 132,
+    `${locale} extDescription 非空且不得超过 132 字符`);
+}
 assert.ok(manifest.side_panel?.default_path && manifest.background?.service_worker);
 assert.deepEqual(manifest.host_permissions, ['*://*/*']);
 assert.equal(manifest.optional_host_permissions?.length ?? 0, 0);
