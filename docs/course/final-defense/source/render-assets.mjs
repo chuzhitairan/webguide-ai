@@ -19,23 +19,23 @@ fs.mkdirSync(KIT_DIR, { recursive: true });
 const requireRepo = createRequire(path.join(REPO_ROOT, 'package.json'));
 const { chromium } = requireRepo('playwright');
 
-// WebGuide AI 官方设计令牌（同源 packages/shared/theme.css）
+// Guizang Style A 品牌校准温润瓷白靛蓝令牌（由 gz-theme.mjs brand "#1949DA" --family magazine 生成）
 const T = {
-  ink: '#152139',
-  muted: '#4D5C73',
-  line: '#DCE4F1',
-  lineDark: '#BBC9E0',
-  paper: '#F8FAFF',
+  ink: '#0C1936',
+  muted: '#5A6680',
+  line: '#CED1DA',
+  lineDark: '#9CA6BA',
+  paper: '#EDEEF2',
   surface: '#FFFFFF',
-  blue: '#1949DA',
-  blueDeep: '#153AAB',
-  bluePale: '#EDF2FF',
+  blue: '#3B5AA1',
+  blueDeep: '#2C4682',
+  bluePale: '#E4EAF6',
   brand: '#1745CA',
   markBack: '#A9C4FF',
   markFront: '#EDF4FF',
-  success: '#14674E',
-  successBg: '#EDF8F2',
-  successLine: '#CDE6D9',
+  success: '#2E6B4F',
+  successBg: '#EBF5F0',
+  successLine: '#BFD9CC',
   attention: '#8B561E',
   attentionBg: '#FFF5E6',
   attentionLine: '#EAD6B8',
