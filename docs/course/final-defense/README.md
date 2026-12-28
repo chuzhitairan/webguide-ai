@@ -6,12 +6,12 @@
 
 | 文件 | 用途说明 |
 | --- | --- |
-| **[WebGuideAI-期末答辩.pptx](WebGuideAI-期末答辩.pptx)** | 16:9 演示文稿（内嵌每页高清 1920×1080 画面与完整演讲者备注） |
-| **[WebGuideAI-期末答辩.pdf](WebGuideAI-期末答辩.pdf)** | 16:9 高清只读 PDF（Chromium 矢量直出，零字体偏移，可作主放映或保底） |
-| **[全页预览.png](全页预览.png)** | 10 页缩略总览图 |
+| **[WebGuideAI-期末答辩.pptx](WebGuideAI-期末答辩.pptx)** | 16:9 原生可编辑 PowerPoint 演示文稿（按 Anthropic PPTX Skill 结构化构建，含产品同源蓝白 Theme、两套 Slide Master 版式、原生形状/流程图、P08 原生可编辑压测柱状图与每页完整讲者备注） |
+| **[WebGuideAI-期末答辩.pdf](WebGuideAI-期末答辩.pdf)** | 16:9 只读 PDF（由本机 Microsoft PowerPoint 直接从 `.pptx` 导出，与 PPTX 版面 1:1 一致，可作主放映或保底） |
+| **[全页预览.png](全页预览.png)** | 10 页缩略总览图（由 Microsoft PowerPoint 实渲单页图拼装） |
 | **[主讲讲稿与实操清单.md](主讲讲稿与实操清单.md)** | 11 分 45 秒逐页口语讲稿、上台前 5 分钟预检清单、终端实操命令与断网应急预案 |
 | **[答辩问答与全员小抄.md](答辩问答与全员小抄.md)** | 3 道小组固定必考题答法 + 4 位组员各自 1 页大白话速成卡 + 组长高阶追问弹药库 |
-| **[source/build.mjs](source/build.mjs)** | 幻灯片复现构建源码与素材目录（[source/assets/](source/assets/)） |
+| **[source/build.mjs](source/build.mjs)** | 原生 PPTX 构建源码（搭配 [source/render-assets.mjs](source/render-assets.mjs) 矢量图标渲染器、[source/make-preview.mjs](source/make-preview.mjs) 总览拼接器与素材目录 [source/assets/](source/assets/)） |
 
 ## 10 页节奏总览（共 11 分 45 秒）
 
@@ -30,6 +30,6 @@
 
 ## 说明与核对记录
 
-- 全部 10 页均已逐页渲染 PNG 进行高分辨率视觉复核，确认无文字截断、无叠字、无中文糊字。
-- 本机环境未安装桌面版 Microsoft PowerPoint，PPTX 文件由 `PptxGenJS` 按 16:9 规范生成并内嵌无损画面与演讲者备注，建议答辩前在教室/个人电脑的 PowerPoint 或 WPS 中打开翻页实测一次；如遇环境差异可直接全屏放映同步生成的 `WebGuideAI-期末答辩.pdf`。
-- 如需重新生成全套产物，在仓库根目录执行 `node docs/course/final-defense/source/build.mjs`（需先在临时工具目录安装 `pptxgenjs`，默认脚本路径见源码头部）。
+- **统一视觉与原生清晰度**：整套 10 页幻灯片采用与 `packages/shared/theme.css`、`website/styles.css` 完全同源的蓝白视觉系统（深海蓝墨 `#152139` / 冰白纸面 `#F8FAFF` / 品牌主蓝 `#1949DA`），所有文字、卡片、流程图、箭头及 P08 压测柱状图均为原生可编辑 PowerPoint 矢量元素（零整页 AI 栅格图模糊问题），仅对自定义扁平线稿小插画和图标使用 3× 高分透明矢量渲染 PNG。
+- **Microsoft PowerPoint 实机验证**：已通过本机桌面版 Microsoft PowerPoint（Office 16）无报错打开、直接导出 `WebGuideAI-期末答辩.pdf` 及 10 张 1920×1080 单页图，并逐页人工视觉复核与精修，确认无文字溢出、无叠字、无图表错位。
+- **复现构建**：如需修改源码后重新生成，依次执行 `node docs/course/final-defense/source/render-assets.mjs`（仅改动图标时）与 `node docs/course/final-defense/source/build.mjs`（需设置 `NODE_PATH` 指向 `pptxgenjs` 所在目录，并通过官方 `apply_theme.js` 写入主题 XML）。
