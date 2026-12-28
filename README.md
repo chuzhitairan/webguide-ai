@@ -34,7 +34,7 @@ flowchart LR
 
     subgraph Edge["生产网关（Caddy · webguide.chuzhitairan.com）"]
         Web["静态官网 / 与控制台 /console/（含 CSP 与公开演示快照）"]
-        Proxy["HTTPS 反向代理（/api/v1/*、/api/v2/*、SSE 流式透传）"]
+        Proxy["HTTPS 反向代理（/api/v2/*、到达线索接口与 SSE 流式透传）"]
     end
 
     SW -->|"经验目录同步、邀请制 SSE 托管、可选 Trace 上传"| Proxy
@@ -158,15 +158,18 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 ## 课程设计与期末答辩
 
-**[历次课堂展示与交付物总览](docs/course/README.md)** · [课程安排与评分依据](docs/course/课程任务与时间节点.md) · [迭代验收计划](docs/course/week15/验收计划.md)
+> 课程评分仓库封存时间：**2027-01-08 12:00** · 对应版本标签：**[`v0.1.0`](https://github.com/chuzhitairan/webguide-ai/releases/tag/v0.1.0)** · **[课程展示与答辩证据总览](docs/course/README.md)** · [课程安排与评分依据](docs/course/课程任务与时间节点.md)
 
-| 阶段 | 仓库入口 |
+| 评审材料类别 | 仓库直达入口 |
 | --- | --- |
-| 调研与需求 | [调研报告](docs/course/week10/调研报告.md) · [23 条用户故事](https://github.com/chuzhitairan/webguide-ai/labels/story) · [SRS v1.0](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0) |
-| 分析与设计 | [模型源码](models/README.md) · [追溯矩阵](docs/course/week12/追溯矩阵-v1.md) · [概要设计](docs/course/week14/README.md) · [ADR](docs/adr/ADR-004-候选与发布目录分离.md) · [详细设计与部署图](docs/course/week15/README.md) |
-| 测试与过程 | [测试计划](docs/course/week15/验收计划.md) · [CI](https://github.com/chuzhitairan/webguide-ai/actions/workflows/check.yml) · [里程碑](https://github.com/chuzhitairan/webguide-ai/milestones?state=all) · [版本标签](https://github.com/chuzhitairan/webguide-ai/tags) · [团队与 AI 使用台账](docs/course/week10/团队与过程台账.md) |
+| **调研与用户故事** | [需求调研报告](docs/course/week10/调研报告.md) · [发起人体验记录](docs/course/week10/发起人体验记录.md) · [开源项目调研](research/README.md) · [23 条用户故事 Issue（`story`）](https://github.com/chuzhitairan/webguide-ai/labels/story) |
+| **需求规格与变更** | **[SRS v1.0 Release](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0)** · [SRS v1.0 正文](docs/requirements/WebGuideAI-SRS-v1.0.md) · [需求变更记录（DC01–DC10 与基线声明）](docs/requirements/需求变更记录.md) |
+| **分析模型与全链追溯** | [分析模型图与 `.mmd`/`.puml`/`.drawio` 源码](models/README.md) · [25 张 CRC 职责卡](models/CRC职责卡.md) · **[23 条故事全链追溯矩阵（终版）](docs/course/追溯矩阵-终版.md)** |
+| **设计文档、ADR 与部署图** | [概要设计](docs/course/week14/README.md) · [API 契约](docs/course/week14/API契约.md) · [详细设计与部署图](docs/course/week15/README.md) · **[架构决策记录 ADR（001–004）](docs/adr/README.md)** · [生产部署指南](deploy/trials/README.md) |
+| **测试、评审与 CI 过程** | [验收测试计划（T01–T07）](docs/course/week15/验收计划.md) · **[测试报告与核心模块覆盖率声明](docs/course/测试报告.md)** · **[设计与迭代评审记录](docs/course/设计与迭代评审记录.md)** · [GitHub Actions CI](https://github.com/chuzhitairan/webguide-ai/actions/workflows/check.yml) · [里程碑](https://github.com/chuzhitairan/webguide-ai/milestones?state=all) · [Releases 与版本标签](https://github.com/chuzhitairan/webguide-ai/releases) |
+| **AI 使用与团队台账** | **[《AI 使用报告》（正式版）](docs/course/AI使用报告.md)** · [团队与过程台账](docs/course/week10/团队与过程台账.md) · [仓库协作规范](CONTRIBUTING.md) |
 
-分析建模以 SRS v1.0 的需求编号为依据，覆盖实时引导与经验复用。[需求基线 Release](https://github.com/chuzhitairan/webguide-ai/releases/tag/v1.0) · [原固定教程方案 v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md) · [导航 Harness 设计](docs/design/WebGuideAI-导航-Harness-设计.md)
+全部 23 条故事已贯通「需求 → 用例 → 模型 → 代码/PR → 测试用例」，分析建模与实现对照见 [终版追溯矩阵](docs/course/追溯矩阵-终版.md) · [原固定教程归档 v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md) · [导航 Harness 设计](docs/design/WebGuideAI-导航-Harness-设计.md)。
 
 ## 试用旧版实时引导
 
@@ -202,6 +205,6 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 
 ## AI 使用
 
-AI 辅助开展开源调研、文档整理、代码草稿与测试编写；团队成员负责架构拍板、源码核读、真人访谈、需求设计评审与发布放行。AI 使用工具、核查方式与实际修改／拒绝案例持续记录在 [过程台账](docs/course/week10/团队与过程台账.md)，协作约定见 [AGENTS.md](AGENTS.md)。
+AI 辅助开展开源调研、文档整理、代码草稿与测试编写；团队成员负责架构拍板、源码核读、真机实测、评审与生产发布放行。完整的工具清单、各阶段参与比例估算、人工把关机制及 4 个真实修改／拒绝 AI 产出的具体案例见 **[《AI 使用报告》（正式版）](docs/course/AI使用报告.md)**，过程流水见 [团队与过程台账](docs/course/week10/团队与过程台账.md)，协作约定见 [AGENTS.md](AGENTS.md)。
 
 [preview-zip]: https://github.com/chuzhitairan/webguide-ai/releases/download/v0.1.0/webguide-ai-v0.1.0-chrome-edge.zip
