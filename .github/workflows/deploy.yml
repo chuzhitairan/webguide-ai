@@ -267,9 +267,10 @@ jobs:
           set -euo pipefail
           STAGING="$(mktemp -d /tmp/webguide-homepage-XXXXXX)"
           trap 'rm -rf "$STAGING" "$ARCHIVE"' EXIT
-          tar -xzf "$ARCHIVE" -C "$STAGING"
+          tar --no-same-owner -xzf "$ARCHIVE" -C "$STAGING"
+          find "$STAGING" -type d -exec chmod 755 {} +
           find "$STAGING" -type f -exec chmod 644 {} +
-          cp -a "$STAGING/." /opt/https-gateway/caddy/public/webguide/
+          cp -r "$STAGING/." /opt/https-gateway/caddy/public/webguide/
           REMOTE
 
       # 3. Web 控制台构建与静态资源零白屏同步（apps/console/）
@@ -296,15 +297,16 @@ jobs:
           STAGING="$(mktemp -d /tmp/webguide-console-XXXXXX)"
           trap 'rm -rf "$STAGING" "$ARCHIVE"' EXIT
           mkdir -p "$TARGET/assets" "$TARGET/demo"
-          tar -xzf "$ARCHIVE" -C "$STAGING"
+          tar --no-same-owner -xzf "$ARCHIVE" -C "$STAGING"
+          find "$STAGING" -type f -exec chmod 644 {} +
 
           # 先放置指纹化静态资源、演示快照与顶层图标，再原子替换 index.html，避免切换瞬间出现 404 白屏
-          cp -a "$STAGING/assets/." "$TARGET/assets/"
+          cp -r "$STAGING/assets/." "$TARGET/assets/"
           if [ -d "$STAGING/demo" ]; then
-            cp -a "$STAGING/demo/." "$TARGET/demo/"
+            cp -r "$STAGING/demo/." "$TARGET/demo/"
           fi
           if [ -f "$STAGING/favicon.svg" ]; then
-            cp -p "$STAGING/favicon.svg" "$TARGET/favicon.svg"
+            cp "$STAGING/favicon.svg" "$TARGET/favicon.svg"
           fi
           mv -f "$STAGING/index.html" "$TARGET/index.html"
 
@@ -332,12 +334,12 @@ jobs:
           chmod 644 "$DST"
 
           cd /opt/https-gateway
-          if ! docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile; then
+          if ! docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile </dev/null; then
             echo "Caddy 配置校验失败，已自动还原上一版配置。"
             mv -f /tmp/webguide.caddy.bak "$DST"
             exit 1
           fi
-          docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+          docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null
           rm -f /tmp/webguide.caddy.bak
           REMOTE
 
