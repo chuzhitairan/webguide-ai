@@ -168,6 +168,7 @@ npm run check           # 一次跑完类型检查、ESLint、单测、API/控�
 | **设计文档、ADR 与部署图** | [概要设计](docs/course/week14/README.md) · [API 契约](docs/course/week14/API契约.md) · [详细设计与部署图](docs/course/week15/README.md) · **[架构决策记录 ADR（001–004）](docs/adr/README.md)** · [生产部署指南](deploy/trials/README.md) |
 | **测试、评审与 CI 过程** | [验收测试计划（T01–T07）](docs/course/week15/验收计划.md) · **[测试报告与核心模块覆盖率声明](docs/course/测试报告.md)** · **[设计与迭代评审记录](docs/course/设计与迭代评审记录.md)** · [GitHub Actions CI](https://github.com/chuzhitairan/webguide-ai/actions/workflows/check.yml) · [里程碑](https://github.com/chuzhitairan/webguide-ai/milestones?state=all) · [Releases 与版本标签](https://github.com/chuzhitairan/webguide-ai/releases) |
 | **AI 使用与团队台账** | **[《AI 使用报告》（正式版）](docs/course/AI使用报告.md)** · [团队与过程台账](docs/course/week10/团队与过程台账.md) · [仓库协作规范](CONTRIBUTING.md) |
+| **期末答辩演示包** | **[答辩材料总览](docs/course/final-defense/README.md)** · [答辩 PPTX](docs/course/final-defense/WebGuideAI-期末答辩.pptx) · [高清 PDF](docs/course/final-defense/WebGuideAI-期末答辩.pdf) · [主讲脚本与问答小抄](docs/course/final-defense/主讲讲稿与实操清单.md) |
 
 全部 23 条故事已贯通「需求 → 用例 → 模型 → 代码/PR → 测试用例」，分析建模与实现对照见 [终版追溯矩阵](docs/course/追溯矩阵-终版.md) · [原固定教程归档 v0.2](docs/requirements/WebGuideAI-SRS-v0.2.md) · [导航 Harness 设计](docs/design/WebGuideAI-导航-Harness-设计.md)。
 

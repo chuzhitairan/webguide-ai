@@ -22,6 +22,7 @@
 | **8. 测试计划、测试报告与 CI** | [验收测试计划（T01–T07）](week15/验收计划.md) · **[测试报告与覆盖率声明](测试报告.md)** · [CI Actions](https://github.com/chuzhitairan/webguide-ai/actions/workflows/check.yml) | ✅ Vitest 248/248 · E2E 141/141 · Eval 30/30 |
 | **9. 评审单、需求变更与迭代回顾** | **[设计与迭代评审记录](设计与迭代评审记录.md)** · [需求变更记录（DC01–DC10）](../requirements/需求变更记录.md) · [全部 13 个版本 Release](https://github.com/chuzhitairan/webguide-ai/releases) | ✅ 含 2 轮完整迭代与基线稳定性声明 |
 | **10. 正式《AI 使用报告》与过程台账** | **[《AI 使用报告》（正式版）](AI使用报告.md)** · [团队与过程台账](week10/团队与过程台账.md) | ✅ 工具/比例/人工关卡/4 个真实修改案例 |
+| **11. 期末答辩演示包与问答准备** | **[答辩 PPTX](final-defense/WebGuideAI-期末答辩.pptx)** · **[高清 PDF](final-defense/WebGuideAI-期末答辩.pdf)** · [12 分钟主讲脚本](final-defense/主讲讲稿与实操清单.md) · [8 分钟问答与全员小抄](final-defense/答辩问答与全员小抄.md) | ✅ 10 页图文精排 + 5 人分工小抄 |
 
 ---
 
