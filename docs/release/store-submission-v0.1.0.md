@@ -2,8 +2,8 @@
 
 > 安装包路径（运行 `npm run package:extension` 生成）：`apps/extension/.output/webguide-ai-v0.1.0-chrome-edge.zip`  
 > 商店图标素材：`docs/release/store-icon-300.png`（Edge 必填 300×300）、`docs/release/store-icon-128-padded.png`（Chrome 推荐 128×128 留白版）  
-> 公开隐私政策：`https://webguide.chuzhitairan.com/privacy`  
-> 官网主页：`https://webguide.chuzhitairan.com/`
+> 公开隐私政策（GitHub Pages 全球直达）：`https://chuzhitairan.github.io/webguide-ai/privacy.html`（镜像：`https://webguide.chuzhitairan.com/privacy`）  
+> 官网主页：`https://chuzhitairan.github.io/webguide-ai/`（镜像：`https://webguide.chuzhitairan.com/`）
 
 ---
 
@@ -51,7 +51,7 @@ WebGuide AI 是一款面向复杂网页的实时操作引导扩展（支持 Chro
 
 ## 三、隐私实践勾选清单（Privacy Practices）
 
-- **隐私政策链接**：`https://webguide.chuzhitairan.com/privacy`
+- **隐私政策链接**：`https://chuzhitairan.github.io/webguide-ai/privacy.html`
 - **收集的数据类型勾选**：
   - [x] **Website content**（仅在用户主动启动引导时读取脱敏后的结构化控件标签，发往用户自选的模型 API；不截屏、不读表单输入/密码）
   - [x] **Authentication information**（仅在用户主动选用 GitHub 托管模式或个人诊断 Trace 时使用 GitHub OAuth 数字账号 ID；默认自带 Key 直连模式无需登录）
@@ -84,9 +84,9 @@ Thank you for reviewing WebGuide AI!
    - Temporary low-cap API key (revoked after review): <paste temporary key if provided>
 
 3. Additional Demo / Public Console:
-   - Interactive product walkthrough & install guide: https://webguide.chuzhitairan.com/
+   - Interactive product walkthrough & install guide: https://chuzhitairan.github.io/webguide-ai/
+   - Privacy Policy (Chinese + English summary): https://chuzhitairan.github.io/webguide-ai/privacy.html
    - Public read-only Governance / Trace / Eval Console (no login required): https://webguide.chuzhitairan.com/console/
-   - Privacy Policy (Chinese + English summary): https://webguide.chuzhitairan.com/privacy
 ```
 
 ---

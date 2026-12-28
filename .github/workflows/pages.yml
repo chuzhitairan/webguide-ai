@@ -1,0 +1,42 @@
+# 将 website/ 静态官网与中英隐私政策发布到 GitHub Pages（https://chuzhitairan.github.io/webguide-ai/），
+# 供全球浏览器应用商店审核器（Edge / Chrome）稳定访问官网与隐私政策页面。
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - name: Prepare website bundle
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          cp website/index.html website/privacy.html website/styles.css website/motion.js website/demo.js website/favicon.svg _site/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

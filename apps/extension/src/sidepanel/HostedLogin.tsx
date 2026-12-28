@@ -5,10 +5,9 @@
  * 核心能力：导出 `HostedLogin`，调用 `src/guide/hosted-client.ts` 的 `signInHosted` / `signOutHosted` 执行外部 OAuth（开放授权登录）并在退出时触发 `onLogout`；使用 `AbortController`（异步取消控制器）在手动取消或组件卸载时中止未完成登录。
  */
 import { useEffect, useRef, useState } from 'react';
-import { hostedOrigin } from '@webguide/shared/hosted';
 import { signInHosted, signOutHosted } from '../guide/hosted-client.js';
 
-const privacyUrl = hostedOrigin + '/privacy';
+const privacyUrl = 'https://chuzhitairan.github.io/webguide-ai/privacy.html';
 
 export function HostedLogin({ signedIn, onLogout }: { signedIn: boolean; onLogout(): void }) {
   const [busy, setBusy] = useState<'signin' | 'signout'>();

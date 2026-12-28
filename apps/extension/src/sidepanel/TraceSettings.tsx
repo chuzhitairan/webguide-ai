@@ -6,10 +6,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { hostedOrigin } from '@webguide/shared/hosted';
 import { loadTraceSession, signInTrace, signOutTrace, traceSessionKey } from '../guide/hosted-client.js';
 
-const privacyUrl = hostedOrigin + '/privacy';
+const privacyUrl = 'https://chuzhitairan.github.io/webguide-ai/privacy.html';
 
 function traceErrorMessage(error: unknown) {
   if (error instanceof DOMException && error.name === 'TimeoutError') return '登录已超时，可以重新开始。';

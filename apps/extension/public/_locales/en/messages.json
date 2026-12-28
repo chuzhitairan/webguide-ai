@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "WebGuide AI",
+    "description": "Extension display name"
+  },
+  "extDescription": {
+    "message": "On-page AI guidance assistant: describe your goal, follow step-by-step highlights with real DOM verification—never auto-clicks.",
+    "description": "Extension short description (<= 132 chars)"
+  },
+  "actionTitle": {
+    "message": "Open WebGuide AI",
+    "description": "Toolbar button tooltip"
+  }
+}

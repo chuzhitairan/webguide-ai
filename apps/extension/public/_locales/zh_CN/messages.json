@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "WebGuide AI",
+    "description": "Extension display name"
+  },
+  "extDescription": {
+    "message": "网页操作引导助手：说出目标，在当前页面高亮下一步并跟进核验，不替你代点或提交。",
+    "description": "Extension short description (<= 132 chars)"
+  },
+  "actionTitle": {
+    "message": "打开 WebGuide AI",
+    "description": "Toolbar button tooltip"
+  }
+}
