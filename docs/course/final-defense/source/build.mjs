@@ -219,50 +219,37 @@ ${BRAND_THEME_CSS}
 }
 
 /* 基础杂志排版与克制动画节奏 */
-.slide { padding: 5vh 5.4vw 8vh 5.4vw; }
-.chrome { font-size: 13px; letter-spacing: 0.16em; opacity: 0.68; }
-.foot { font-size: 13px; letter-spacing: 0.14em; opacity: 0.56; }
-#hint { opacity: 0.68; }
-
-.wg-kicker {
-  font-family: var(--mono); font-size: 13px; font-weight: 600;
-  letter-spacing: 0.18em; text-transform: uppercase;
-  color: var(--accent-ink); margin-bottom: 0.9vh;
+.slide { padding: 5.2vh 5.6vw 6.4vh 5.6vw; }
+.chrome { font-size: 13px; letter-spacing: 0.14em; opacity: 0.56; }
+.wg-note-foot {
+  margin-top: auto; padding-top: 1.6vh;
+  font-size: 13.5px; color: var(--text-helper); opacity: 0.78;
 }
+#hint { opacity: 0.42 !important; }
+#nav { opacity: 0.72; }
+
 .wg-h1 {
   font-family: var(--serif-zh); font-weight: 700;
-  font-size: clamp(32px, 3vw, 54px); line-height: 1.18;
+  font-size: clamp(32px, 3.05vw, 54px); line-height: 1.18;
   color: var(--text-primary); letter-spacing: -0.01em;
 }
 .wg-sub {
-  font-family: var(--sans-zh); font-size: 19px; line-height: 1.65;
+  font-family: var(--sans-zh); font-size: 19px; line-height: 1.72;
   color: var(--text-secondary);
 }
 .wg-head-row {
   display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
-  margin-top: 1.8vh;
+  margin-top: 2.2vh;
 }
-.wg-live-pill {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 7px 15px; border-radius: 2px;
-  font-family: var(--mono); font-size: 12.5px; font-weight: 700; letter-spacing: 0.12em;
-  background: rgba(46, 107, 79, 0.12); color: #2E6B4F;
-  border: 1px solid rgba(46, 107, 79, 0.34); white-space: nowrap;
-}
-.slide.dark .wg-live-pill {
-  background: rgba(130, 224, 186, 0.14); color: #8FE6C0;
-  border-color: rgba(130, 224, 186, 0.36);
-}
-.wg-live-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 
 /* 统一克制分段交互开关（温润杂志风，绝不花哨） */
 .wg-seg {
-  display: inline-flex; align-items: center; gap: 4px; padding: 4px;
-  background: rgba(12, 25, 54, 0.06); border: 1px solid var(--line);
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px;
+  background: rgba(12, 25, 54, 0.05); border: 1px solid var(--line);
   border-radius: 3px; position: relative; z-index: 5;
 }
 .slide.dark .wg-seg {
-  background: rgba(255, 255, 255, 0.06); border-color: rgba(237, 238, 242, 0.22);
+  background: rgba(255, 255, 255, 0.05); border-color: rgba(237, 238, 242, 0.18);
 }
 .wg-seg button {
   appearance: none; border: none; background: transparent; cursor: pointer;
@@ -296,23 +283,25 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
 }
 
 /* P01 封面 */
-.p01-tags { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 3vh; }
-.p01-tag {
-  font-family: var(--sans-zh); font-size: 14px; font-weight: 500;
-  color: var(--text-secondary); padding: 6px 14px;
-  border: 1px solid var(--line); background: rgba(255,255,255,0.48);
+.p01-brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-family: var(--sans-zh); font-size: 16px; font-weight: 700;
+  letter-spacing: 0.06em; color: var(--accent-ink); margin-bottom: 2.2vh;
 }
-.p01-tag.acc {
-  color: var(--accent-ink); border-color: rgba(var(--accent-rgb), 0.38);
-  background: rgba(var(--accent-rgb), 0.08); font-family: var(--mono); font-weight: 600;
+.p01-brand-dot { width: 9px; height: 9px; border-radius: 2px; background: var(--accent); display: inline-block; }
+.p01-rule { width: 52px; height: 2px; background: var(--accent); opacity: 0.55; margin: 3.4vh 0 2.6vh; }
+.p01-meta {
+  display: flex; flex-direction: column; gap: 8px;
+  font-size: 15px; color: var(--text-secondary);
 }
+.p01-meta-url { font-family: var(--mono); font-size: 14.5px; color: var(--accent-ink); font-weight: 600; }
 .p01-shot {
   background: #ffffff; border: 1px solid var(--line);
-  padding: 12px; box-shadow: 0 28px 68px rgba(12, 25, 54, 0.11);
+  padding: 12px; box-shadow: 0 26px 64px rgba(12, 25, 54, 0.10);
 }
 .p01-shot img { display: block; width: 100%; height: auto; }
 .p01-cap {
-  margin-top: 10px; font-family: var(--mono); font-size: 12.5px;
+  margin-top: 10px; font-family: var(--sans-zh); font-size: 13px;
   color: var(--text-helper); display: flex; justify-content: space-between;
 }
 
@@ -352,14 +341,14 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
   padding: 7px 18px; border-radius: 2px;
 }
 .p02-sim-badge.muted { background: #E9EDF5; color: #4A5A75; }
-.p02-sim-badge.warn { background: #FFF4E5; color: #8B561E; border: 1px solid #E8CFA9; }
-.p02-sim-badge.ok { background: #EBF5F0; color: #2E6B4F; border: 1px solid #B9DAC9; }
+.p02-sim-badge.warn { background: #F6F2EA; color: #755B34; border: 1px solid #DDD0BA; }
+.p02-sim-badge.ok { background: #ECF4F0; color: #3A7359; border: 1px solid #C2DCD0; }
 .p02-sim-foot {
   display: flex; justify-content: space-between; align-items: center;
   font-size: 15px; color: var(--text-secondary); padding-top: 8px; border-top: 1px solid var(--line-subtle);
 }
 .p02-thesis {
-  margin-top: 2vh; padding-top: 1.5vh; border-top: 1px solid var(--line);
+  margin-top: 2.4vh; padding-top: 1.8vh; border-top: 1px solid var(--line);
   font-family: var(--serif-zh); font-size: 18px; color: var(--text-primary);
 }
 .p02-thesis strong { color: var(--accent-display); }
@@ -449,7 +438,7 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
 .p07-lbl { font-family: var(--serif-zh); font-size: 22px; font-weight: 700; color: var(--text-primary); }
 .p07-card.focus .p07-lbl { color: var(--accent-display); }
 .p07-meta { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--text-helper); }
-.p07-card.focus .p07-meta { color: #2E6B4F; }
+.p07-card.focus .p07-meta { color: #3A7359; }
 .p07-shot {
   position: relative; background: #ffffff; border: 1px solid var(--line); padding: 8px;
   box-shadow: 0 18px 42px rgba(12, 25, 54, 0.08);
@@ -575,51 +564,37 @@ const SLIDES_HTML = `
 <section class="slide light" data-slide-id="cover">
   <div class="chrome">
     <div>软件工程课程设计 · 期末答辩</div>
-    <div>VOL.01 · V0.1.0 LIVE</div>
+    <div>2026–2027</div>
   </div>
-  <div class="frame grid-2-6-6" style="align-items:center; flex:1; gap:4.5vw;">
+  <div class="frame grid-2-6-6" style="align-items:center; flex:1; gap:5vw;">
     <div>
-      <div class="wg-kicker" data-anim>WEBGUIDE AI · 网页抬头显示 HUD</div>
-      <h1 style="font-family:var(--serif-zh); font-weight:700; font-size:4.4vw; line-height:1.18; letter-spacing:-0.015em; color:var(--text-primary);" data-anim>
+      <div class="p01-brand" data-anim><span class="p01-brand-dot"></span>WebGuide AI</div>
+      <h1 style="font-family:var(--serif-zh); font-weight:700; font-size:4.35vw; line-height:1.18; letter-spacing:-0.015em; color:var(--text-primary);" data-anim>
         复杂网页，<br><span style="color:var(--accent-display);">下一步看得见。</span>
       </h1>
       <p class="wg-sub" style="margin-top:2.4vh;" data-anim>
         面向复杂网页软件的实时操作引导平台。<br>蓝框指路、人亲手点、程序直读 DOM 核验终点。
       </p>
-      <div class="p01-tags" data-anim>
-        <span class="p01-tag">Chrome / Edge MV3</span>
-        <span class="p01-tag">MySQL + Redis 治理</span>
-        <span class="p01-tag acc">webguide.chuzhitairan.com</span>
-      </div>
-      <div class="meta-row" style="margin-top:4.2vh; font-size:14px; color:var(--text-helper);" data-anim>
-        <span>主讲 @chuzhitairan</span><span>·</span><span>成员 @2454301 / @3377937120 / @6lose3 / @chaojizhu7</span>
+      <div class="p01-rule" data-anim></div>
+      <div class="p01-meta" data-anim>
+        <div><span class="p01-meta-url">webguide.chuzhitairan.com</span> &nbsp;·&nbsp; v0.1.0 已上线运行</div>
+        <div>WebGuide AI 五人项目小组</div>
       </div>
     </div>
     <div class="p01-shot" data-anim>
       <img src="${IMG.siteHero}" alt="WebGuide AI 公网官网实景">
-      <div class="p01-cap">
-        <span>公网线上实景 · v0.1.0 运行于腾讯云</span>
-        <span>HTTPS · 200 OK</span>
-      </div>
     </div>
-  </div>
-  <div class="foot">
-    <div>WebGuide AI · 2026–2027 期末答辩</div>
-    <div>01 / 10</div>
   </div>
 </section>
 
 <!-- ==================== P02 · 二维定位图 × 同屏交互模拟器（零文字罗列） ==================== -->
 <section class="slide light" data-slide-id="modes">
   <div class="chrome">
-    <div>第一幕 · 为什么还要做网页引导</div>
-    <div>ACT I · 02 / 10</div>
+    <div>01 · 产品定位</div>
+    <div>02 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>POSITIONING MAP · 二维定位与交互对比</div>
-      <h2 class="wg-h1" data-anim>全自动 Agent 越来越强，我们站在哪里？</h2>
-    </div>
+    <h2 class="wg-h1" data-anim>全自动 Agent 越来越强，我们站在哪里？</h2>
     <div class="wg-seg" data-p02-tabs data-anim>
       <button type="button" data-mode="chat">01 问大模型</button>
       <button type="button" data-mode="agent">02 全自动 Agent</button>
@@ -637,8 +612,8 @@ const SLIDES_HTML = `
           </marker>
         </defs>
         <!-- 右上黄金区微淡底色 -->
-        <rect x="322" y="42" width="272" height="170" rx="8" fill="rgba(59,90,161,0.08)" stroke="rgba(59,90,161,0.28)" stroke-dasharray="6 5"/>
-        <text x="582" y="66" text-anchor="end" font-family="Consolas, Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3B5AA1">高信任复杂网页 · 甜点区</text>
+        <rect x="322" y="42" width="272" height="170" rx="8" fill="rgba(59,90,161,0.07)" stroke="rgba(59,90,161,0.26)" stroke-dasharray="6 5"/>
+        <text x="582" y="66" text-anchor="end" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="600" fill="#3B5AA1">高信任复杂网页 · 甜点区</text>
 
         <!-- 十字虚线与坐标轴 -->
         <line x1="56" y1="212" x2="594" y2="212" stroke="#CED1DA" stroke-width="1.4" stroke-dasharray="5 5"/>
@@ -655,36 +630,36 @@ const SLIDES_HTML = `
 
         <!-- 节点 1：纯文字问大模型 -->
         <g class="p02-node" data-p02-node="chat">
-          <circle cx="188" cy="292" r="22" fill="#E9EDF5" stroke="#7E8799" stroke-width="2"/>
+          <circle cx="188" cy="292" r="22" fill="#ECEFF5" stroke="#8A94A8" stroke-width="2"/>
           <text x="188" y="298" text-anchor="middle" font-family="Consolas, sans-serif" font-size="15" font-weight="700" fill="#424E67">01</text>
           <text x="188" y="334" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="17" font-weight="700" fill="#0C1936">纯文字问大模型</text>
           <text x="188" y="356" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" fill="#5A6680">像电话问路 · 易指错</text>
         </g>
 
-        <!-- 节点 2：全自动 Agent -->
+        <!-- 节点 2：全自动 Agent（温润亚麻沙色） -->
         <g class="p02-node" data-p02-node="agent">
-          <circle cx="462" cy="292" r="22" fill="#FFF4E5" stroke="#C5985A" stroke-width="2"/>
-          <text x="462" y="298" text-anchor="middle" font-family="Consolas, sans-serif" font-size="15" font-weight="700" fill="#8B561E">02</text>
+          <circle cx="462" cy="292" r="22" fill="#F6F2EA" stroke="#B89A6D" stroke-width="2"/>
+          <text x="462" y="298" text-anchor="middle" font-family="Consolas, sans-serif" font-size="15" font-weight="700" fill="#755B34">02</text>
           <text x="462" y="334" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="17" font-weight="700" fill="#0C1936">全自动代操作 Agent</text>
           <text x="462" y="356" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" fill="#5A6680">像自动驾驶 · 跑腿高效但难托底</text>
         </g>
 
         <!-- 节点 3：WebGuide AI（高亮主坐标） -->
         <g class="p02-node" data-p02-node="hud">
-          <circle cx="462" cy="128" r="34" fill="rgba(59,90,161,0.16)" class="svg-pulse"/>
+          <circle cx="462" cy="128" r="34" fill="rgba(59,90,161,0.14)" class="svg-pulse"/>
           <circle cx="462" cy="128" r="24" fill="#3B5AA1" stroke="#FFFFFF" stroke-width="2.5"/>
           <text x="462" y="134" text-anchor="middle" font-family="Consolas, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">03</text>
           <text x="462" y="176" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="20" font-weight="700" fill="#3B5AA1">WebGuide AI</text>
-          <text x="462" y="198" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13.5" font-weight="600" fill="#2E6B4F">车载抬头显示 HUD · 本项目</text>
+          <text x="462" y="198" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13.5" font-weight="600" fill="#3A7359">车载抬头显示 HUD · 本项目</text>
         </g>
       </svg>
     </div>
 
-    <!-- 右：同屏三模式交互模拟窗（点击上方标签或左侧坐标点切换） -->
+    <!-- 右：同屏三模式交互模拟窗 -->
     <div class="p02-sim-wrap">
       <div class="p02-sim-top">
         <span style="font-family:var(--serif-zh); font-size:21px; font-weight:700; color:var(--text-primary);" id="p02-sim-title">WebGuide AI · 车载抬头显示 HUD</span>
-        <span style="font-family:var(--mono); font-size:12.5px; color:var(--text-helper);">点击标签或左图切换</span>
+        <span style="font-size:12.5px; color:var(--text-helper);">点击标签或左图切换</span>
       </div>
 
       <div class="p02-sim-stage">
@@ -711,108 +686,98 @@ const SLIDES_HTML = `
   <div class="p02-thesis" data-anim>
     <strong>长远价值：</strong>即便全自动操作继续跃升，我们沉淀的 <strong>DOM 核验裁判层 + 共享经验记忆层</strong>，仍是未来可靠 Agent 绕不开的底层基建。
   </div>
-  <div class="foot" style="margin-top:1.4vh;">
-    <div>WebGuide AI · 产品定位</div>
-    <div>02 / 10</div>
-  </div>
 </section>
 
 <!-- ==================== P03 · 端云协同全景图（动态流光 + 分组聚焦） ==================== -->
 <section class="slide dark" data-slide-id="architecture">
   <div class="chrome">
-    <div>第二幕 · 端云全栈架构</div>
-    <div>ACT II · 03 / 10</div>
+    <div>02 · 端云全栈架构</div>
+    <div>03 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>FULL-STACK ARCHITECTURE · 腾讯云线上实态</div>
-      <h2 class="wg-h1" data-anim>已上线运行的完整产品：从扩展到云端治理</h2>
-    </div>
-    <div style="display:flex; align-items:center; gap:14px;" data-anim>
-      <div class="wg-seg" data-p03-filter>
-        <button type="button" data-f="all" class="is-active">全景</button>
-        <button type="button" data-f="byok">默认直连</button>
-        <button type="button" data-f="cloud">云端治理</button>
-      </div>
-      <span class="wg-live-pill"><span class="wg-live-dot"></span>v0.1.0 LIVE</span>
+    <h2 class="wg-h1" data-anim>已上线运行的完整产品：从扩展到云端治理</h2>
+    <div class="wg-seg" data-p03-filter data-anim>
+      <button type="button" data-f="all" class="is-active">全景</button>
+      <button type="button" data-f="byok">默认直连</button>
+      <button type="button" data-f="cloud">云端治理</button>
     </div>
   </div>
 
-  <div style="flex:1; display:flex; align-items:center; justify-content:center; margin-top:1.2vh;" data-anim>
-    <svg id="p03-svg" viewBox="0 0 1680 610" width="100%" style="max-height:60vh; display:block;" xmlns="http://www.w3.org/2000/svg">
+  <div style="flex:1; display:flex; align-items:center; justify-content:center; margin-top:1.4vh;" data-anim>
+    <svg id="p03-svg" viewBox="0 0 1680 610" width="100%" style="max-height:65vh; display:block;" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 1 1 L 9 5 L 1 9 z" fill="#8FB3FF"/>
         </marker>
         <marker id="arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 1 1 L 9 5 L 1 9 z" fill="#D4DDF0"/>
+          <path d="M 1 1 L 9 5 L 1 9 z" fill="#C9D4E8"/>
         </marker>
       </defs>
 
-      <!-- 顶部 BYOK 直连虚线通道（带柔缓流光动效） -->
+      <!-- 顶部 BYOK 直连虚线通道 -->
       <g class="arch-grp" data-arch="byok">
         <path d="M 220 112 L 220 50 Q 220 36 234 36 L 1446 36 Q 1460 36 1460 50 L 1460 102"
-              fill="none" stroke="#8FB3FF" stroke-width="2.6" class="svg-flow-slow" marker-end="url(#arr-b)"/>
-        <rect x="650" y="16" width="380" height="40" rx="20" fill="#172B54" stroke="#8FB3FF" stroke-width="1.5"/>
+              fill="none" stroke="#8FB3FF" stroke-width="2.4" class="svg-flow-slow" marker-end="url(#arr-b)"/>
+        <rect x="650" y="16" width="380" height="40" rx="20" fill="#172B54" stroke="#8FB3FF" stroke-width="1.4"/>
         <text x="840" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="17" font-weight="600" fill="#D9E6FF">默认模式：个人 API Key 浏览器直连</text>
       </g>
 
       <!-- 左区：浏览器端 MV3 扩展 -->
       <g class="arch-grp" data-arch="both">
-        <rect x="20" y="114" width="400" height="390" rx="14" fill="rgba(255,255,255,0.05)" stroke="#8FB3FF" stroke-width="1.8"/>
+        <rect x="20" y="114" width="400" height="390" rx="14" fill="rgba(255,255,255,0.05)" stroke="#8FB3FF" stroke-width="1.6"/>
         <rect x="44" y="138" width="352" height="44" rx="6" fill="#3B5AA1"/>
         <text x="220" y="166" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">浏览器端 · Chrome / Edge 扩展</text>
 
-        <rect x="44" y="204" width="352" height="80" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.18)"/>
+        <rect x="44" y="204" width="352" height="80" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.16)"/>
         <text x="68" y="238" font-family="Noto Serif SC, serif" font-size="21" font-weight="700" fill="#EDEEF2">浮窗与悬浮球</text>
         <text x="68" y="266" font-family="Noto Sans SC, sans-serif" font-size="15.5" fill="#AEBBD4">无密钥登记防伪造 · 随时收起停框</text>
 
-        <rect x="44" y="302" width="352" height="80" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.18)"/>
+        <rect x="44" y="302" width="352" height="80" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.16)"/>
         <text x="68" y="336" font-family="Noto Serif SC, serif" font-size="21" font-weight="700" fill="#EDEEF2">轻量观察 × 蓝框核验</text>
         <text x="68" y="364" font-family="Noto Sans SC, sans-serif" font-size="15.5" fill="#AEBBD4">首读 ≤40 控件 · 四类确定性 DOM 核验</text>
 
-        <rect x="44" y="400" width="352" height="80" rx="8" fill="rgba(143,179,255,0.12)" stroke="#8FB3FF" stroke-width="1.2"/>
+        <rect x="44" y="400" width="352" height="80" rx="8" fill="rgba(143,179,255,0.11)" stroke="#8FB3FF" stroke-width="1.2"/>
         <text x="68" y="434" font-family="Noto Serif SC, serif" font-size="21" font-weight="700" fill="#8FB3FF">本机经验召回</text>
         <text x="68" y="462" font-family="Noto Sans SC, sans-serif" font-size="15.5" fill="#D4E2FF">复用已验证路径 · 0 次模型调用</text>
       </g>
 
       <!-- 中区：腾讯云上海 Docker 隔离内网 + 左右连线 -->
       <g class="arch-grp" data-arch="cloud">
-        <line x1="432" y1="310" x2="528" y2="310" stroke="#D4DDF0" stroke-width="2.5" marker-start="url(#arr-w)" marker-end="url(#arr-w)"/>
+        <line x1="432" y1="310" x2="528" y2="310" stroke="#C9D4E8" stroke-width="2.2" marker-start="url(#arr-w)" marker-end="url(#arr-w)"/>
         <text x="480" y="290" text-anchor="middle" font-family="Consolas, monospace" font-size="15" font-weight="700" fill="#D4DDF0">HTTPS</text>
         <text x="480" y="340" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14" fill="#AEBBD4">目录 / 托管</text>
 
-        <rect x="540" y="114" width="600" height="390" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.42)" stroke-width="2"/>
-        <rect x="564" y="138" width="552" height="44" rx="6" fill="rgba(237,238,242,0.14)"/>
+        <rect x="540" y="114" width="600" height="390" rx="14" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.34)" stroke-width="1.8"/>
+        <rect x="564" y="138" width="552" height="44" rx="6" fill="rgba(237,238,242,0.12)"/>
         <text x="840" y="166" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="18" font-weight="700" fill="#EDEEF2">云端服务 · 腾讯云上海 Docker 隔离内网</text>
 
-        <rect x="564" y="202" width="552" height="58" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.2)"/>
+        <rect x="564" y="202" width="552" height="58" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.16)"/>
         <text x="588" y="238" font-family="Noto Serif SC, serif" font-size="20" font-weight="700" fill="#EDEEF2">Caddy HTTPS 网关</text>
         <text x="1092" y="237" text-anchor="end" font-family="Consolas, monospace" font-size="15" fill="#8FB3FF">官网 · 控制台 · 严格 CSP</text>
 
-        <rect x="564" y="278" width="266" height="96" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.2)"/>
+        <rect x="564" y="278" width="266" height="96" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.16)"/>
         <text x="588" y="314" font-family="Noto Serif SC, serif" font-size="20" font-weight="700" fill="#EDEEF2">Fastify API</text>
         <text x="588" y="346" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#AEBBD4">经验治理 · 角色鉴权 · SSE 托管</text>
 
-        <rect x="850" y="278" width="266" height="96" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.2)"/>
+        <rect x="850" y="278" width="266" height="96" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.16)"/>
         <text x="874" y="314" font-family="Noto Serif SC, serif" font-size="20" font-weight="700" fill="#EDEEF2">后台 Worker</text>
         <text x="874" y="346" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#AEBBD4">命中汇总 · 自动熔断与清理</text>
 
-        <rect x="564" y="392" width="552" height="88" rx="8" fill="rgba(143,179,255,0.11)" stroke="#8FB3FF" stroke-width="1.2"/>
-        <line x1="840" y1="406" x2="840" y2="466" stroke="rgba(143,179,255,0.38)" stroke-width="1.5"/>
+        <rect x="564" y="392" width="552" height="88" rx="8" fill="rgba(143,179,255,0.10)" stroke="#8FB3FF" stroke-width="1.2"/>
+        <line x1="840" y1="406" x2="840" y2="466" stroke="rgba(143,179,255,0.34)" stroke-width="1.4"/>
         <text x="588" y="428" font-family="Noto Serif SC, serif" font-size="19.5" font-weight="700" fill="#FFFFFF">MySQL 8.4（仅内网）</text>
         <text x="588" y="458" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#C6D6F2">候选池 · 不可变发布 · Eval</text>
         <text x="864" y="428" font-family="Noto Serif SC, serif" font-size="19.5" font-weight="700" fill="#FFFFFF">Redis 7.4（仅内网）</text>
         <text x="864" y="458" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#C6D6F2">单调世代缓存 · 防刷限流</text>
 
-        <line x1="1152" y1="210" x2="1248" y2="210" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#arr-b)"/>
+        <line x1="1152" y1="210" x2="1248" y2="210" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#arr-b)"/>
         <text x="1200" y="192" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14" font-weight="600" fill="#8FB3FF">邀请制 SSE</text>
-        <line x1="1152" y1="408" x2="1248" y2="408" stroke="#D4DDF0" stroke-width="2.5" marker-start="url(#arr-w)" marker-end="url(#arr-w)"/>
+        <line x1="1152" y1="408" x2="1248" y2="408" stroke="#C9D4E8" stroke-width="2.2" marker-start="url(#arr-w)" marker-end="url(#arr-w)"/>
         <text x="1200" y="388" text-anchor="middle" font-family="Consolas, monospace" font-size="14" font-weight="700" fill="#D4DDF0">RBAC / 快照</text>
 
         <!-- 线上控制台 -->
-        <rect x="1260" y="322" width="400" height="182" rx="14" fill="rgba(255,255,255,0.08)" stroke="rgba(237,238,242,0.38)" stroke-width="1.6"/>
-        <text x="1288" y="360" font-family="Consolas, monospace" font-size="13.5" font-weight="700" fill="#8FE6C0" letter-spacing="2">WEB CONSOLE · PUBLIC</text>
+        <rect x="1260" y="322" width="400" height="182" rx="14" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.34)" stroke-width="1.5"/>
+        <text x="1288" y="360" font-family="Noto Sans SC, sans-serif" font-size="13.5" font-weight="600" fill="#89CBB2" letter-spacing="1.5">公网只读演示 · 管理员可登录</text>
         <text x="1288" y="404" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#FFFFFF">线上控制台 /console/</text>
         <text x="1288" y="442" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#C9D8F4">经验审核回滚 · Trace 瀑布图</text>
         <text x="1288" y="470" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#C9D8F4">Eval 对比（公开页 0 次 DB 查询）</text>
@@ -820,42 +785,33 @@ const SLIDES_HTML = `
 
       <!-- 右上：17 家大模型 -->
       <g class="arch-grp" data-arch="both">
-        <rect x="1260" y="114" width="400" height="182" rx="14" fill="rgba(143,179,255,0.12)" stroke="#8FB3FF" stroke-width="1.6"/>
-        <text x="1288" y="152" font-family="Consolas, monospace" font-size="13.5" font-weight="700" fill="#8FB3FF" letter-spacing="2">EXTERNAL LLMS</text>
+        <rect x="1260" y="114" width="400" height="182" rx="14" fill="rgba(143,179,255,0.10)" stroke="#8FB3FF" stroke-width="1.5"/>
+        <text x="1288" y="152" font-family="Noto Sans SC, sans-serif" font-size="13.5" font-weight="600" fill="#8FB3FF" letter-spacing="1.5">多模型兼容</text>
         <text x="1288" y="196" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#FFFFFF">17 家模型预设</text>
         <text x="1288" y="234" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#C9D8F4">默认 DeepSeek · 兼容 OpenAI /</text>
         <text x="1288" y="262" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#C9D8F4">Claude / Gemini，密钥仅存内存</text>
       </g>
 
       <!-- 底部三段演进时间线 -->
-      <line x1="120" y1="548" x2="1560" y2="548" stroke="rgba(237,238,242,0.26)" stroke-width="2"/>
-      <circle cx="260" cy="548" r="7" fill="#8FB3FF"/>
-      <text x="260" y="586" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#D4DDF0"><tspan font-weight="700" fill="#8FB3FF">M1 · v0.0.1–11</tspan>  实时引导与防幻觉</text>
-      <circle cx="840" cy="548" r="7" fill="#8FB3FF"/>
-      <text x="840" y="586" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#D4DDF0"><tspan font-weight="700" fill="#8FB3FF">M2 · v0.0.12</tspan>  云端治理与控制台</text>
-      <circle cx="1400" cy="548" r="9" fill="#8FE6C0"/>
-      <text x="1400" y="586" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#FFFFFF"><tspan font-weight="700" fill="#8FE6C0">当前 · v0.1.0</tspan>  防刷自动治理 · 腾讯云上线</text>
+      <line x1="120" y1="552" x2="1560" y2="552" stroke="rgba(237,238,242,0.22)" stroke-width="1.8"/>
+      <circle cx="260" cy="552" r="6.5" fill="#8FB3FF"/>
+      <text x="260" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#D4DDF0"><tspan font-weight="700" fill="#8FB3FF">M1 · v0.0.1–11</tspan>  实时引导与防幻觉</text>
+      <circle cx="840" cy="552" r="6.5" fill="#8FB3FF"/>
+      <text x="840" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#D4DDF0"><tspan font-weight="700" fill="#8FB3FF">M2 · v0.0.12</tspan>  云端治理与控制台</text>
+      <circle cx="1400" cy="552" r="8" fill="#89CBB2"/>
+      <text x="1400" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#FFFFFF"><tspan font-weight="700" fill="#89CBB2">当前 · v0.1.0</tspan>  防刷自动治理 · 腾讯云上线</text>
     </svg>
-  </div>
-
-  <div class="foot">
-    <div>WebGuide AI · 端云全栈架构</div>
-    <div>03 / 10</div>
   </div>
 </section>
 
 <!-- ==================== P04 · 现场演示 1 · M1（居中大实景图 + 直接引线标注） ==================== -->
 <section class="slide light" data-slide-id="demo-m1">
   <div class="chrome">
-    <div>第三幕 · 里程碑 M1 现场演示</div>
-    <div>ACT III · 04 / 10</div>
+    <div>03 · 现场演示 · M1 首次引导</div>
+    <div>04 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>LIVE DEMO 01 · 即将切换浏览器真机实操</div>
-      <h2 class="wg-h1" data-anim>眼见为实：真实网页上的蓝框指路</h2>
-    </div>
-    <span class="wg-live-pill" data-anim><span class="wg-live-dot"></span>LIVE DEMO · M1</span>
+    <h2 class="wg-h1" data-anim>眼见为实：真实网页上的蓝框指路</h2>
   </div>
 
   <div class="p04-canvas" data-anim>
@@ -863,7 +819,7 @@ const SLIDES_HTML = `
       <!-- 左侧引线标注 ① -->
       <div class="p04-callouts-left">
         <div class="p04-pin-card" data-p04-pin="1" style="margin-top: 26vh;">
-          <div class="p04-pin-k">PIN 01 · 起步</div>
+          <div class="p04-pin-k">01 · 起步</div>
           <div class="p04-pin-t">一句话说出目标</div>
           <div class="p04-pin-s">按真实页面实时定位，无需脚本</div>
         </div>
@@ -872,67 +828,55 @@ const SLIDES_HTML = `
       <!-- 中央大实景界面图 -->
       <div class="p04-img-box">
         <img src="${IMG.demoCard}" alt="Figma 真实蓝框高亮示意">
-        <div class="p01-cap" style="margin-top:10px;">
-          <span>真实网页蓝框示意 · 点击两侧标注可单点聚焦</span>
-          <span>v0.1.0 MV3</span>
+        <div class="p01-cap" style="margin-top:10px; justify-content:center;">
+          <span>点击两侧标注可单点聚焦 · 随后切真实浏览器实操</span>
         </div>
       </div>
 
       <!-- 右侧引线标注 ②③ -->
       <div class="p04-callouts-right">
         <div class="p04-pin-card" data-p04-pin="3">
-          <div class="p04-pin-k">PIN 03 · 随时可控</div>
+          <div class="p04-pin-k">03 · 随时可控</div>
           <div class="p04-pin-t">停止/换页即清框</div>
           <div class="p04-pin-s">代次令牌作废旧回复，零残留</div>
         </div>
         <div class="p04-pin-card" data-p04-pin="2">
-          <div class="p04-pin-k">PIN 02 · 人亲点</div>
+          <div class="p04-pin-k">02 · 人亲点</div>
           <div class="p04-pin-t">蓝框指路绝不代点</div>
           <div class="p04-pin-s">点击后重读 DOM，到达才收尾</div>
         </div>
       </div>
 
-      <!-- 直接指向截图对应坐标的 SVG 极细引线与锚点圆 -->
+      <!-- 统一品牌靛蓝引线与锚点圆 -->
       <svg class="p04-lines-overlay" viewBox="0 0 1660 660" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-        <!-- Pin 1 -> 底部蓝色图标与任务条 -->
         <g data-p04-line="1" class="arch-grp">
-          <path d="M 300 492 L 490 492" fill="none" stroke="#3B5AA1" stroke-width="2"/>
-          <circle cx="490" cy="492" r="11" fill="rgba(59,90,161,0.22)" class="svg-pulse"/>
+          <path d="M 300 492 L 490 492" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="490" cy="492" r="11" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
           <circle cx="490" cy="492" r="5" fill="#3B5AA1"/>
         </g>
-        <!-- Pin 2 -> 底部工具栏蓝框 Design 按钮 -->
         <g data-p04-line="2" class="arch-grp">
-          <path d="M 1360 486 L 1164 486 L 854 416" fill="none" stroke="#3B5AA1" stroke-width="2"/>
-          <circle cx="854" cy="416" r="12" fill="rgba(59,90,161,0.26)" class="svg-pulse"/>
+          <path d="M 1360 486 L 1164 486 L 854 416" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="854" cy="416" r="12" fill="rgba(59,90,161,0.22)" class="svg-pulse"/>
           <circle cx="854" cy="416" r="5.5" fill="#3B5AA1"/>
         </g>
-        <!-- Pin 3 -> 右侧属性栏 Draw 模式状态区 -->
         <g data-p04-line="3" class="arch-grp">
-          <path d="M 1360 176 L 1068 176" fill="none" stroke="#2E6B4F" stroke-width="2"/>
-          <circle cx="1068" cy="176" r="11" fill="rgba(46,107,79,0.22)" class="svg-pulse"/>
-          <circle cx="1068" cy="176" r="5" fill="#2E6B4F"/>
+          <path d="M 1360 176 L 1068 176" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="1068" cy="176" r="11" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
+          <circle cx="1068" cy="176" r="5" fill="#3B5AA1"/>
         </g>
       </svg>
     </div>
-  </div>
-
-  <div class="foot">
-    <div>WebGuide AI · 里程碑 M1 现场演示</div>
-    <div>04 / 10</div>
   </div>
 </section>
 
 <!-- ==================== P05 · 防幻觉（动态消歧开关 × 4 格微缩视觉证明） ==================== -->
 <section class="slide light" data-slide-id="anti-hallucination">
   <div class="chrome">
-    <div>第四幕（上）· 防幻觉机制</div>
-    <div>ACT IV · 05 / 10</div>
+    <div>04 · 防幻觉机制 · 模型提建议，程序做裁判</div>
+    <div>05 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>ANTI-HALLUCINATION · 模型提建议，程序做裁判</div>
-      <h2 class="wg-h1" data-anim>两个「Export settings」，怎么绝不指错？</h2>
-    </div>
+    <h2 class="wg-h1" data-anim>两个「Export settings」，怎么绝不指错？</h2>
     <div class="wg-seg" data-p05-toggle data-anim>
       <button type="button" data-verify="off">无核验（易指错）</button>
       <button type="button" data-verify="on" class="is-active">开启 DOM 核验</button>
@@ -944,19 +888,19 @@ const SLIDES_HTML = `
     <div class="p05-left">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <span style="font-family:var(--serif-zh); font-size:21px; font-weight:700; color:var(--text-primary);">目标：找到 <span style="color:var(--accent-display);">Pricing Card</span> 导出入口</span>
-        <span id="p05-status-badge" style="font-family:var(--mono); font-size:13px; font-weight:700; color:#2E6B4F; background:#EBF5F0; padding:5px 12px;">✓ 归属卡片核验通过 · 0 误报</span>
+        <span id="p05-status-badge" style="font-family:var(--sans-zh); font-size:13.5px; font-weight:600; color:#3A7359; background:#ECF4F0; padding:5px 12px; border-radius:2px;">✓ 归属卡片核验通过 · 0 误报</span>
       </div>
 
       <svg class="p05-mock-svg" viewBox="0 0 820 430" width="100%" style="display:block; margin:auto 0;" xmlns="http://www.w3.org/2000/svg">
-        <rect x="4" y="4" width="812" height="422" rx="12" fill="#F4F6FA" stroke="#C5CDDC" stroke-width="1.8"/>
+        <rect x="4" y="4" width="812" height="422" rx="12" fill="#F4F6FA" stroke="#C5CDDC" stroke-width="1.6"/>
         <path d="M 4 16 Q 4 4 16 4 L 804 4 Q 816 4 816 16 L 816 64 L 4 64 Z" fill="#0C1936"/>
         <text x="28" y="41" font-family="Noto Sans SC, sans-serif" font-size="16" font-weight="600" fill="#B5C4E0">设计画布 · 顶部工具栏</text>
 
-        <!-- 顶部同名干扰按钮 -->
-        <rect x="308" y="16" width="182" height="36" rx="6" fill="rgba(196,69,85,0.22)" stroke="#E87A86" stroke-width="2" stroke-dasharray="6 4"/>
-        <text x="399" y="40" text-anchor="middle" font-family="Consolas, sans-serif" font-size="15" font-weight="700" fill="#FFB3BC">Export settings</text>
-        <rect x="510" y="17" width="276" height="34" rx="17" fill="#A63442"/>
-        <text x="648" y="39" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14.5" font-weight="700" fill="#FFFFFF">✕ 干扰项：导出整张画稿</text>
+        <!-- 顶部同名干扰按钮（柔和灰玫瑰色，不刺眼） -->
+        <rect x="308" y="16" width="182" height="36" rx="6" fill="rgba(212,138,148,0.16)" stroke="#D48A94" stroke-width="1.6" stroke-dasharray="6 4"/>
+        <text x="399" y="40" text-anchor="middle" font-family="Consolas, sans-serif" font-size="15" font-weight="700" fill="#F0C4CA">Export settings</text>
+        <rect x="510" y="17" width="276" height="34" rx="17" fill="rgba(212,138,148,0.18)" stroke="rgba(212,138,148,0.52)" stroke-width="1.2"/>
+        <text x="648" y="39" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14" font-weight="600" fill="#F3CED3">✕ 干扰项：导出整张画稿</text>
 
         <!-- 左侧画布 -->
         <rect x="24" y="86" width="448" height="316" rx="10" fill="#FFFFFF" stroke="#DCE2EE" stroke-width="1.5"/>
@@ -967,7 +911,7 @@ const SLIDES_HTML = `
 
         <rect x="236" y="102" width="166" height="28" rx="4" fill="#3B5AA1"/>
         <text x="319" y="121" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">已选中 · Pricing Card</text>
-        <rect x="236" y="134" width="204" height="232" rx="10" fill="#EDF1FA" stroke="#3B5AA1" stroke-width="2.6"/>
+        <rect x="236" y="134" width="204" height="232" rx="10" fill="#EDF1FA" stroke="#3B5AA1" stroke-width="2.4"/>
         <text x="338" y="182" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="21" font-weight="700" fill="#0C1936">Pricing Card</text>
         <rect x="266" y="206" width="144" height="12" rx="6" fill="#C0CEEA"/>
         <rect x="266" y="232" width="108" height="12" rx="6" fill="#D5DFF2"/>
@@ -975,50 +919,50 @@ const SLIDES_HTML = `
         <text x="338" y="315" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">¥99 / 月</text>
 
         <!-- 右侧属性栏 -->
-        <rect x="492" y="86" width="304" height="316" rx="10" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="1.8"/>
-        <path d="M 492 96 Q 492 86 502 86 L 786 86 Q 796 86 796 96 L 796 132 L 492 132 Z" fill="#E6ECF8"/>
+        <rect x="492" y="86" width="304" height="316" rx="10" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="1.6"/>
+        <path d="M 492 96 Q 492 86 502 86 L 786 86 Q 796 86 796 96 L 796 132 L 492 132 Z" fill="#E7EDF8"/>
         <text x="514" y="116" font-family="Noto Sans SC, sans-serif" font-size="16.5" font-weight="700" fill="#2C4682">属性栏：Pricing Card</text>
         <rect x="514" y="156" width="260" height="26" rx="6" fill="#F1F4FA"/>
         <rect x="514" y="196" width="198" height="26" rx="6" fill="#F1F4FA"/>
 
         <!-- 正确按钮基础外观 -->
-        <rect x="522" y="262" width="244" height="48" rx="8" fill="#E4EAF6" stroke="#B5BAC6"/>
+        <rect x="522" y="262" width="244" height="48" rx="8" fill="#E7EDF8" stroke="#B5BAC6"/>
         <text x="644" y="292" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="17" font-weight="700" fill="#424E67">Export settings</text>
 
         <!-- 开启核验状态：精准靛蓝高亮 -->
         <g id="p05-right-ring" class="p05-state" style="opacity:1;">
-          <rect x="510" y="250" width="268" height="72" rx="12" fill="rgba(59,90,161,0.14)" stroke="#3B5AA1" stroke-width="3.2"/>
+          <rect x="510" y="250" width="268" height="72" rx="12" fill="rgba(59,90,161,0.13)" stroke="#3B5AA1" stroke-width="3"/>
           <rect x="522" y="262" width="244" height="48" rx="8" fill="#3B5AA1"/>
           <text x="644" y="292" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF">✓ Export settings</text>
-          <text x="644" y="362" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15.5" font-weight="700" fill="#2C4682">先验归属标题，再滚入精准高亮</text>
+          <text x="644" y="362" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15.5" font-weight="600" fill="#2C4682">先验归属标题，再滚入精准高亮</text>
         </g>
 
-        <!-- 无核验状态：置于最顶层，绝不被画布遮挡 -->
+        <!-- 无核验状态：柔和灰玫瑰高亮浮层 -->
         <g id="p05-wrong-ring" class="p05-state" style="opacity:0;">
-          <rect x="300" y="9" width="198" height="50" rx="10" fill="rgba(220,38,38,0.22)" stroke="#FF6B7A" stroke-width="3.5"/>
-          <polygon points="399,62 391,72 407,72" fill="#A63442"/>
-          <rect x="242" y="71" width="314" height="38" rx="6" fill="#A63442" stroke="#FFFFFF" stroke-width="1.5"/>
-          <text x="399" y="95" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14.5" font-weight="700" fill="#FFFFFF">✕ 幻觉翻车：指错整页按钮还报完成</text>
+          <rect x="300" y="9" width="198" height="50" rx="10" fill="rgba(196,102,114,0.22)" stroke="#E08B96" stroke-width="3"/>
+          <polygon points="399,62 391,72 407,72" fill="#9A4D57"/>
+          <rect x="242" y="71" width="314" height="38" rx="6" fill="#9A4D57" stroke="#FFFFFF" stroke-width="1.5"/>
+          <text x="399" y="95" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14.5" font-weight="600" fill="#FFFFFF">✕ 幻觉翻车：指错整页按钮还报完成</text>
         </g>
       </svg>
 
       <div class="p05-left-foot">
         <span><strong>裁判铁律：</strong>同名按钮必校验所属卡片与上下文；同栏重名则主动拦截，绝不盲指。</span>
-        <span style="font-family:var(--mono); font-size:12px; color:var(--text-helper);">右上角可切换对比</span>
+        <span style="font-size:12.5px; color:var(--text-helper);">右上角可切换对比</span>
       </div>
     </div>
 
-    <!-- 右：2×2 四格“✕ 假完成 → ✓ 真证据”微缩图文对照（用图取代四段说明字） -->
+    <!-- 右：2×2 四格“✕ 假完成 → ✓ 真证据”微缩图文对照 -->
     <div class="p05-proof-grid">
       <div class="p05-proof-card">
         <div class="p05-proof-hd"><span class="p05-proof-t">找入口核验</span><span class="p05-proof-n">01</span></div>
         <svg class="p05-proof-svg" viewBox="0 0 280 92" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F8EEF0" stroke="#D4A6AE" stroke-dasharray="4 3"/>
-          <text x="58" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#923E48">✕ 只亮区域标题</text>
-          <rect x="22" y="54" width="72" height="10" rx="4" fill="#E6C6CC"/>
-          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2.2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
-          <rect x="166" y="14" width="110" height="64" rx="6" fill="#EBF5F0" stroke="#2E6B4F" stroke-width="1.8"/>
-          <text x="221" y="40" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2E6B4F">✓ 唯一所属按钮</text>
+          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F7F0F1" stroke="#CFA4AA" stroke-dasharray="4 3"/>
+          <text x="58" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#8C4751">✕ 只亮区域标题</text>
+          <rect x="22" y="54" width="72" height="10" rx="4" fill="#E3C7CC"/>
+          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
+          <rect x="166" y="14" width="110" height="64" rx="6" fill="#ECF4F0" stroke="#3A7359" stroke-width="1.6"/>
+          <text x="221" y="40" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 唯一所属按钮</text>
           <rect x="184" y="50" width="74" height="18" rx="4" fill="#3B5AA1"/>
         </svg>
         <div class="p05-proof-k">同栏重名则主动拦截，绝不盲指</div>
@@ -1027,14 +971,14 @@ const SLIDES_HTML = `
       <div class="p05-proof-card">
         <div class="p05-proof-hd"><span class="p05-proof-t">到界面核验</span><span class="p05-proof-n">02</span></div>
         <svg class="p05-proof-svg" viewBox="0 0 280 92" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F8EEF0" stroke="#D4A6AE" stroke-dasharray="4 3"/>
-          <text x="58" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#923E48">✕ 列表页链接</text>
-          <line x1="20" y1="52" x2="96" y2="52" stroke="#C59AA3" stroke-width="2"/>
-          <line x1="20" y1="64" x2="78" y2="64" stroke="#D8BBC1" stroke-width="2"/>
-          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2.2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
-          <rect x="166" y="14" width="110" height="64" rx="6" fill="#EBF5F0" stroke="#2E6B4F" stroke-width="1.8"/>
-          <text x="221" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2E6B4F">✓ 详情页+正文</text>
-          <rect x="180" y="48" width="82" height="20" rx="3" fill="#CBE5D7"/>
+          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F7F0F1" stroke="#CFA4AA" stroke-dasharray="4 3"/>
+          <text x="58" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#8C4751">✕ 列表页链接</text>
+          <line x1="20" y1="52" x2="96" y2="52" stroke="#C79FA6" stroke-width="2"/>
+          <line x1="20" y1="64" x2="78" y2="64" stroke="#DABEC3" stroke-width="2"/>
+          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
+          <rect x="166" y="14" width="110" height="64" rx="6" fill="#ECF4F0" stroke="#3A7359" stroke-width="1.6"/>
+          <text x="221" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 详情页+正文</text>
+          <rect x="180" y="48" width="82" height="20" rx="3" fill="#CCE2D6"/>
         </svg>
         <div class="p05-proof-k">仅见列表标题继续指路，不提前收尾</div>
       </div>
@@ -1042,14 +986,14 @@ const SLIDES_HTML = `
       <div class="p05-proof-card">
         <div class="p05-proof-hd"><span class="p05-proof-t">改设置核验</span><span class="p05-proof-n">03</span></div>
         <svg class="p05-proof-svg" viewBox="0 0 280 92" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F8EEF0" stroke="#D4A6AE" stroke-dasharray="4 3"/>
-          <text x="58" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#923E48">✕ 仅展开菜单</text>
-          <rect x="28" y="50" width="60" height="18" rx="9" fill="#E2C8CD"/>
+          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F7F0F1" stroke="#CFA4AA" stroke-dasharray="4 3"/>
+          <text x="58" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#8C4751">✕ 仅展开菜单</text>
+          <rect x="28" y="50" width="60" height="18" rx="9" fill="#E0C7CC"/>
           <circle cx="38" cy="59" r="6" fill="#FFFFFF"/>
-          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2.2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
-          <rect x="166" y="14" width="110" height="64" rx="6" fill="#EBF5F0" stroke="#2E6B4F" stroke-width="1.8"/>
-          <text x="221" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2E6B4F">✓ 真实选中生效</text>
-          <rect x="191" y="50" width="60" height="18" rx="9" fill="#2E6B4F"/>
+          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
+          <rect x="166" y="14" width="110" height="64" rx="6" fill="#ECF4F0" stroke="#3A7359" stroke-width="1.6"/>
+          <text x="221" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 真实选中生效</text>
+          <rect x="191" y="50" width="60" height="18" rx="9" fill="#3A7359"/>
           <circle cx="241" cy="59" r="6" fill="#FFFFFF"/>
         </svg>
         <div class="p05-proof-k">实查选中态、主题或实测字号变化</div>
@@ -1058,11 +1002,11 @@ const SLIDES_HTML = `
       <div class="p05-proof-card">
         <div class="p05-proof-hd"><span class="p05-proof-t">网页外结果确认</span><span class="p05-proof-n">04</span></div>
         <svg class="p05-proof-svg" viewBox="0 0 280 92" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="14" width="108" height="64" rx="6" fill="#FFF5E6" stroke="#D4B07A" stroke-dasharray="4 3"/>
-          <text x="58" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#8B561E">? 已下载到电脑</text>
-          <text x="58" y="64" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="11.5" fill="#9C7338">浏览器不可见</text>
-          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2.2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
-          <rect x="166" y="14" width="110" height="64" rx="6" fill="#E4EAF6" stroke="#3B5AA1" stroke-width="1.8"/>
+          <rect x="4" y="14" width="108" height="64" rx="6" fill="#F6F2EA" stroke="#CBB794" stroke-dasharray="4 3"/>
+          <text x="58" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#755B34">? 已下载到电脑</text>
+          <text x="58" y="64" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="11.5" fill="#8C734B">浏览器不可见</text>
+          <path d="M 122 46 H 154" stroke="#3B5AA1" stroke-width="2"/><polygon points="150,41 160,46 150,51" fill="#3B5AA1"/>
+          <rect x="166" y="14" width="110" height="64" rx="6" fill="#E7EDF8" stroke="#3B5AA1" stroke-width="1.6"/>
           <text x="221" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2C4682">✓ 请用户亲眼确认</text>
           <text x="221" y="64" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="11.5" fill="#424E67">列清已核对项</text>
         </svg>
@@ -1070,24 +1014,16 @@ const SLIDES_HTML = `
       </div>
     </div>
   </div>
-
-  <div class="foot">
-    <div>WebGuide AI · 四类确定性 DOM 核验</div>
-    <div>05 / 10</div>
-  </div>
 </section>
 
 <!-- ==================== P06 · 核心双闭环（流光动效 + 4 步聚焦） ==================== -->
 <section class="slide dark" data-slide-id="dual-loop">
   <div class="chrome">
-    <div>第四幕（下）· 安全自进化闭环</div>
-    <div>ACT IV · 06 / 10</div>
+    <div>04 · 安全自进化闭环</div>
+    <div>06 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>DUAL CLOSED-LOOP · ADR-002 / ADR-004</div>
-      <h2 class="wg-h1" data-anim>核心双闭环：防幻觉引导 × 端云安全自进化</h2>
-    </div>
+    <h2 class="wg-h1" data-anim>核心双闭环：防幻觉引导 × 端云安全自进化</h2>
     <div class="wg-seg" data-p06-stage data-anim>
       <button type="button" data-st="all" class="is-active">全览</button>
       <button type="button" data-st="1">① 上环防幻觉</button>
@@ -1097,43 +1033,43 @@ const SLIDES_HTML = `
     </div>
   </div>
 
-  <div style="flex:1; display:flex; align-items:center; justify-content:center; margin-top:1vh;" data-anim>
-    <svg id="p06-svg" viewBox="0 0 1680 620" width="100%" style="max-height:62vh; display:block;" xmlns="http://www.w3.org/2000/svg">
+  <div style="flex:1; display:flex; align-items:center; justify-content:center; margin-top:1.4vh;" data-anim>
+    <svg id="p06-svg" viewBox="0 0 1680 620" width="100%" style="max-height:66vh; display:block;" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="dl-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M 1 1 L 9 5 L 1 9 z" fill="#8FB3FF"/>
         </marker>
         <marker id="dl-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-          <path d="M 1 1 L 9 5 L 1 9 z" fill="#8FE6C0"/>
+          <path d="M 1 1 L 9 5 L 1 9 z" fill="#89CBB2"/>
         </marker>
       </defs>
 
-      <!-- 外侧回流闭环（带柔缓流光粒子） -->
+      <!-- 外侧回流闭环 -->
       <g class="loop-grp" data-st-mask="4">
         <path d="M 1160 538 L 1160 578 L 28 578 L 28 42 L 800 42 L 800 84"
-              fill="none" stroke="rgba(143,179,255,0.34)" stroke-width="2.6"/>
+              fill="none" stroke="rgba(143,179,255,0.28)" stroke-width="2.4"/>
         <path d="M 1160 538 L 1160 578 L 28 578 L 28 42 L 800 42 L 800 84"
-              fill="none" stroke="#8FB3FF" stroke-width="2.6" class="svg-flow-slow" marker-end="url(#dl-b)"/>
-        <rect x="490" y="558" width="236" height="40" rx="20" fill="#172B54" stroke="#8FB3FF" stroke-width="1.5"/>
+              fill="none" stroke="#8FB3FF" stroke-width="2.4" class="svg-flow-slow" marker-end="url(#dl-b)"/>
+        <rect x="490" y="558" width="236" height="40" rx="20" fill="#172B54" stroke="#8FB3FF" stroke-width="1.4"/>
         <text x="608" y="584" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" font-weight="600" fill="#D9E6FF">经验自进化回流（0 调用）</text>
       </g>
 
-      <!-- 中间翡翠绿沉淀桥 -->
+      <!-- 中间青瓷沉淀桥 -->
       <g class="loop-grp" data-st-mask="2">
         <path d="M 1500 264 L 1500 310 L 460 310 L 460 352"
-              fill="none" stroke="rgba(143,230,192,0.34)" stroke-width="2.6"/>
+              fill="none" stroke="rgba(137,203,178,0.28)" stroke-width="2.4"/>
         <path d="M 1500 264 L 1500 310 L 460 310 L 460 352"
-              fill="none" stroke="#8FE6C0" stroke-width="2.6" class="svg-flow" marker-end="url(#dl-g)"/>
-        <rect x="820" y="290" width="280" height="40" rx="20" fill="#143B32" stroke="#8FE6C0" stroke-width="1.5"/>
-        <text x="960" y="316" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#8FE6C0">✓ 已核验操作自动沉淀</text>
+              fill="none" stroke="#89CBB2" stroke-width="2.4" class="svg-flow" marker-end="url(#dl-g)"/>
+        <rect x="820" y="290" width="280" height="40" rx="20" fill="#163535" stroke="#89CBB2" stroke-width="1.4"/>
+        <text x="960" y="316" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#A5DBC6">✓ 已核验操作自动沉淀</text>
       </g>
 
       <!-- 上环组 -->
       <g class="loop-grp" data-st-mask="1">
-        <rect x="64" y="152" width="212" height="50" rx="25" fill="rgba(237,238,242,0.12)" stroke="rgba(237,238,242,0.34)"/>
+        <rect x="64" y="152" width="212" height="50" rx="25" fill="rgba(237,238,242,0.10)" stroke="rgba(237,238,242,0.28)"/>
         <text x="170" y="183" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" font-weight="700" fill="#EDEEF2">上环 · 引导防幻觉</text>
 
-        <rect x="316" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)" stroke-width="1.5"/>
+        <rect x="316" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.20)" stroke-width="1.4"/>
         <g transform="translate(432,114)" fill="none" stroke="#8FB3FF" stroke-width="2.2">
           <rect x="4" y="6" width="48" height="32" rx="5" stroke="#D4DDF0"/>
           <path d="M14 22 C20 14,36 14,42 22 C36 30,20 30,14 22 Z"/>
@@ -1142,31 +1078,31 @@ const SLIDES_HTML = `
         <text x="460" y="196" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">轻量看网页</text>
         <text x="460" y="232" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#AEBBD4">首读 ≤40 关键控件</text>
 
-        <line x1="612" y1="178" x2="646" y2="178" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
+        <line x1="612" y1="178" x2="646" y2="178" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
 
-        <rect x="656" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)" stroke-width="1.5"/>
+        <rect x="656" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.20)" stroke-width="1.4"/>
         <g transform="translate(772,114)" fill="none" stroke="#8FB3FF" stroke-width="2.2">
-          <path d="M22 4 L25 14 L35 17 L25 20 L22 30 L19 20 L9 17 L19 14 Z" fill="rgba(143,179,255,0.2)"/>
-          <circle cx="42" cy="30" r="5" stroke="#8FE6C0"/>
+          <path d="M22 4 L25 14 L35 17 L25 20 L22 30 L19 20 L9 17 L19 14 Z" fill="rgba(143,179,255,0.18)"/>
+          <circle cx="42" cy="30" r="5" stroke="#89CBB2"/>
           <path d="M28 24 L37 28" stroke="#D4DDF0"/>
         </g>
         <text x="800" y="196" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">经验优先 / 模型辅助</text>
-        <rect x="720" y="212" width="160" height="32" rx="16" fill="rgba(143,230,192,0.16)"/>
-        <text x="800" y="234" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#8FE6C0">命中则 0 次调用</text>
+        <rect x="720" y="212" width="160" height="32" rx="16" fill="rgba(137,203,178,0.15)"/>
+        <text x="800" y="234" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#A5DBC6">命中则 0 次调用</text>
 
-        <line x1="952" y1="178" x2="986" y2="178" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
+        <line x1="952" y1="178" x2="986" y2="178" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
 
-        <rect x="996" y="92" width="288" height="172" rx="12" fill="rgba(59,90,161,0.34)" stroke="#8FB3FF" stroke-width="2.6"/>
+        <rect x="996" y="92" width="288" height="172" rx="12" fill="rgba(59,90,161,0.32)" stroke="#8FB3FF" stroke-width="2.4"/>
         <g transform="translate(1112,114)" fill="none" stroke="#8FB3FF" stroke-width="2.4">
-          <path d="M28 4 L46 11 V24 C46 34 38 41 28 44 C18 41 10 34 10 24 V11 Z" fill="rgba(143,179,255,0.18)"/>
-          <path d="M20 24 L26 30 L37 18" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M28 4 L46 11 V24 C46 34 38 41 28 44 C18 41 10 34 10 24 V11 Z" fill="rgba(143,179,255,0.16)"/>
+          <path d="M20 24 L26 30 L37 18" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
         </g>
         <text x="1140" y="196" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">确定性 DOM 核验</text>
         <text x="1140" y="232" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#D4E2FF">查真状态 · 防瞎报完成</text>
 
-        <line x1="1292" y1="178" x2="1326" y2="178" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
+        <line x1="1292" y1="178" x2="1326" y2="178" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
 
-        <rect x="1336" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)" stroke-width="1.5"/>
+        <rect x="1336" y="92" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.20)" stroke-width="1.4"/>
         <g transform="translate(1452,114)" fill="none" stroke="#8FB3FF" stroke-width="2.2">
           <rect x="6" y="8" width="32" height="24" rx="4" stroke-dasharray="5 3"/>
           <path d="M28 24 L46 32 L38 35 L35 43 Z" fill="#8FB3FF" stroke="#FFFFFF" stroke-width="1.5"/>
@@ -1175,25 +1111,25 @@ const SLIDES_HTML = `
         <text x="1480" y="232" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#AEBBD4">点击后重读推进</text>
       </g>
 
-      <!-- 下环左标签 + D1（归属阶段 2 沉淀隔离） -->
+      <!-- 下环左标签 + D1 -->
       <g class="loop-grp" data-st-mask="2">
         <rect x="64" y="424" width="212" height="50" rx="25" fill="#3B5AA1" stroke="#8FB3FF"/>
         <text x="170" y="455" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" font-weight="700" fill="#FFFFFF">下环 · 安全自进化</text>
 
-        <rect x="316" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)" stroke-width="1.5"/>
+        <rect x="316" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.20)" stroke-width="1.4"/>
         <g transform="translate(432,384)" fill="none" stroke="#D4DDF0" stroke-width="2.2">
           <path d="M10 14 H46 L50 30 V40 H6 V30 Z"/>
           <path d="M6 30 H18 L22 35 H34 L38 30 H50"/>
-          <path d="M28 4 V22 M22 16 L28 22 L34 16" stroke="#8FE6C0"/>
+          <path d="M28 4 V22 M22 16 L28 22 L34 16" stroke="#89CBB2"/>
         </g>
         <text x="460" y="466" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">匿名候选池隔离</text>
         <text x="460" y="502" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#AEBBD4">不直接改写线上目录</text>
       </g>
 
-      <!-- D2 + D3（归属阶段 3 晋升缓存） -->
+      <!-- D2 + D3 -->
       <g class="loop-grp" data-st-mask="3">
-        <line x1="612" y1="448" x2="646" y2="448" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
-        <rect x="656" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)" stroke-width="1.5"/>
+        <line x1="612" y1="448" x2="646" y2="448" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
+        <rect x="656" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.20)" stroke-width="1.4"/>
         <g transform="translate(772,384)" fill="none" stroke="#8FB3FF" stroke-width="2.2">
           <circle cx="28" cy="14" r="6"/>
           <path d="M17 36 C17 29 22 25 28 25 C34 25 39 29 39 36"/>
@@ -1203,8 +1139,8 @@ const SLIDES_HTML = `
         <text x="800" y="466" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">防刷自动晋升</text>
         <text x="800" y="502" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#AEBBD4">3 来源生效 · 高危转人工</text>
 
-        <line x1="952" y1="448" x2="986" y2="448" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
-        <rect x="996" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.06)" stroke="#8FB3FF" stroke-width="1.8"/>
+        <line x1="952" y1="448" x2="986" y2="448" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
+        <rect x="996" y="362" width="288" height="172" rx="12" fill="rgba(255,255,255,0.05)" stroke="#8FB3FF" stroke-width="1.6"/>
         <g transform="translate(1112,384)" fill="none" stroke="#D4DDF0" stroke-width="2.2">
           <ellipse cx="22" cy="12" rx="14" ry="5"/>
           <path d="M8 12 V34 C8 37 14 39 22 39 C26 39 29 38.5 31 38"/>
@@ -1212,43 +1148,34 @@ const SLIDES_HTML = `
           <path d="M40 16 L33 29 H40 L36 42 L48 26 H41 Z" fill="#8FB3FF" stroke="none"/>
         </g>
         <text x="1140" y="466" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFFFFF">不可变发布 + 缓存</text>
-        <rect x="1052" y="482" width="176" height="32" rx="16" fill="rgba(143,179,255,0.18)"/>
+        <rect x="1052" y="482" width="176" height="32" rx="16" fill="rgba(143,179,255,0.16)"/>
         <text x="1140" y="504" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#D9E6FF">数据库负载降 98%</text>
       </g>
 
-      <!-- D4（归属阶段 4 回流与熔断） -->
+      <!-- D4（柔和香槟沙色，与深靛蓝和谐呼应） -->
       <g class="loop-grp" data-st-mask="4">
-        <line x1="1292" y1="448" x2="1326" y2="448" stroke="#8FB3FF" stroke-width="2.5" marker-end="url(#dl-b)"/>
-        <rect x="1336" y="362" width="288" height="172" rx="12" fill="rgba(255,198,117,0.08)" stroke="rgba(255,198,117,0.52)" stroke-width="1.8"/>
-        <g transform="translate(1452,384)" fill="none" stroke="#FFC675" stroke-width="2.6" stroke-linecap="round">
+        <line x1="1292" y1="448" x2="1326" y2="448" stroke="#8FB3FF" stroke-width="2.2" marker-end="url(#dl-b)"/>
+        <rect x="1336" y="362" width="288" height="172" rx="12" fill="rgba(216,185,138,0.08)" stroke="rgba(216,185,138,0.46)" stroke-width="1.6"/>
+        <g transform="translate(1452,384)" fill="none" stroke="#D8B98A" stroke-width="2.4" stroke-linecap="round">
           <path d="M14 18 C18 11 24 8 31 8 C40 8 46 15 46 24 C46 33 39 40 30 40 C22 40 16 35 14 29"/>
           <path d="M13 8 V19 H24" stroke-linejoin="round"/>
         </g>
-        <text x="1480" y="466" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#FFE2B3">高失配自动熔断</text>
-        <rect x="1396" y="482" width="168" height="32" rx="16" fill="rgba(255,198,117,0.16)"/>
-        <text x="1480" y="504" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#FFC675">网站改版秒级回滚</text>
+        <text x="1480" y="466" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="23" font-weight="700" fill="#EAD8BA">高失配自动熔断</text>
+        <rect x="1396" y="482" width="168" height="32" rx="16" fill="rgba(216,185,138,0.15)"/>
+        <text x="1480" y="504" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="600" fill="#DFC59C">网站改版秒级回滚</text>
       </g>
     </svg>
-  </div>
-
-  <div class="foot">
-    <div>WebGuide AI · ADR-002 / ADR-004 核心双闭环</div>
-    <div>06 / 10</div>
   </div>
 </section>
 
 <!-- ==================== P07 · 现场演示 2 · M2（因果连线 + 点击放大特写） ==================== -->
 <section class="slide light" data-slide-id="demo-m2">
   <div class="chrome">
-    <div>第五幕 · 里程碑 M2 现场演示</div>
-    <div>ACT V · 07 / 10</div>
+    <div>05 · 现场演示 · M2 线上控制台</div>
+    <div>07 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>LIVE DEMO 02 · 发布 → 追踪 → 评测闭环</div>
-      <h2 class="wg-h1" data-anim>看见“越用越聪明”：线上控制台 /console/</h2>
-    </div>
-    <span class="wg-live-pill" data-anim><span class="wg-live-dot"></span>LIVE DEMO · M2</span>
+    <h2 class="wg-h1" data-anim>看见“越用越聪明”：线上控制台 /console/</h2>
   </div>
 
   <div class="p07-chain" data-anim>
@@ -1265,7 +1192,7 @@ const SLIDES_HTML = `
     </div>
 
     <div class="p07-arrow">
-      <svg width="36" height="24" viewBox="0 0 36 24"><path d="M2 12 H30 M23 5 L32 12 L23 19" fill="none" stroke="#3B5AA1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg width="36" height="24" viewBox="0 0 36 24"><path d="M2 12 H30 M23 5 L32 12 L23 19" fill="none" stroke="#3B5AA1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
 
     <div class="p07-card" data-zoom-src="${IMG.consoleTrace}" data-zoom-cap="02 Agent Trace · 仅传阶段耗时与枚举，绝不上传网页正文">
@@ -1281,7 +1208,7 @@ const SLIDES_HTML = `
     </div>
 
     <div class="p07-arrow">
-      <svg width="36" height="24" viewBox="0 0 36 24"><path d="M2 12 H30 M23 5 L32 12 L23 19" fill="none" stroke="#3B5AA1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg width="36" height="24" viewBox="0 0 36 24"><path d="M2 12 H30 M23 5 L32 12 L23 19" fill="none" stroke="#3B5AA1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
 
     <div class="p07-card focus" data-zoom-src="${IMG.consoleEval}" data-zoom-cap="03 Harness Eval · 同条件配对对比：复用经验直接 2 → 0 次模型调用">
@@ -1297,24 +1224,17 @@ const SLIDES_HTML = `
     </div>
   </div>
 
-  <div class="foot">
-    <div>WebGuide AI · 公开演示物理 0 DB 查询（点击任意截图可放大特写）</div>
-    <div>07 / 10</div>
-  </div>
+  <div class="wg-note-foot">点击任意截图可原位放大特写 · 公开演示物理 0 次 DB 查询</div>
 </section>
 
 <!-- ==================== P08 · 非功能需求实测（生长柱图 + 安全分流示意图） ==================== -->
 <section class="slide dark" data-slide-id="non-functional">
   <div class="chrome">
-    <div>第六幕 · 非功能需求现场验证</div>
-    <div>ACT VI · 08 / 10</div>
+    <div>06 · 非功能现场验证 · 性能、可靠性与安全</div>
+    <div>08 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>BENCHMARK &amp; SECURITY · 性能 · 可靠性 · 安全</div>
-      <h2 class="wg-h1" data-anim>用真工具和真数据说话</h2>
-    </div>
-    <span class="wg-live-pill" data-anim><span class="wg-live-dot"></span>LIVE TEST · 终端实跑</span>
+    <h2 class="wg-h1" data-anim>用真工具和真数据说话</h2>
   </div>
 
   <div class="p08-kpis" data-anim>
@@ -1323,7 +1243,7 @@ const SLIDES_HTML = `
       <div class="p08-kpi-lbl">独立真值 Eval 正例全部完成</div>
     </div>
     <div>
-      <div class="p08-kpi-num" style="color:#8FE6C0;">0 / 6</div>
+      <div class="p08-kpi-num" style="color:#89CBB2;">0 / 6</div>
       <div class="p08-kpi-lbl">双同名按钮 / 过时经验零误收尾</div>
     </div>
     <div>
@@ -1339,111 +1259,99 @@ const SLIDES_HTML = `
         <text x="0" y="20" font-family="Noto Sans SC, sans-serif" font-size="15.5" font-weight="600" fill="#8FB3FF">4,000 次 16 路并发读压测（100 站点 · QPS 3.3×）</text>
 
         <text x="186" y="60" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="17" font-weight="700" fill="#EDEEF2">MySQL 实际查询次数</text>
-        <line x1="26" y1="250" x2="346" y2="250" stroke="rgba(237,238,242,0.28)" stroke-width="1.5"/>
-        <rect class="p08-bar-anim" x="70" y="102" width="84" height="148" rx="4" fill="rgba(237,238,242,0.28)"/>
+        <line x1="26" y1="250" x2="346" y2="250" stroke="rgba(237,238,242,0.24)" stroke-width="1.4"/>
+        <rect class="p08-bar-anim" x="70" y="102" width="84" height="148" rx="4" fill="rgba(237,238,242,0.24)"/>
         <text x="112" y="90" text-anchor="middle" font-family="Consolas, serif" font-size="22" font-weight="700" fill="#C4CFE3">4,000</text>
         <text x="112" y="278" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#AEBBD4">MySQL 直读</text>
 
         <rect class="p08-bar-anim" x="214" y="234" width="84" height="16" rx="4" fill="#8FB3FF"/>
         <text x="256" y="222" text-anchor="middle" font-family="Consolas, serif" font-size="24" font-weight="800" fill="#FFFFFF">75</text>
-        <rect x="202" y="160" width="108" height="32" rx="16" fill="rgba(143,230,192,0.18)" stroke="#8FE6C0"/>
-        <text x="256" y="182" text-anchor="middle" font-family="Consolas, sans-serif" font-size="16" font-weight="700" fill="#8FE6C0">↓ 98.1%</text>
+        <rect x="202" y="160" width="108" height="32" rx="16" fill="rgba(137,203,178,0.16)" stroke="#89CBB2"/>
+        <text x="256" y="182" text-anchor="middle" font-family="Consolas, sans-serif" font-size="16" font-weight="700" fill="#A5DBC6">↓ 98.1%</text>
         <text x="256" y="278" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#8FB3FF">Redis + MySQL</text>
 
-        <line x1="416" y1="50" x2="416" y2="282" stroke="rgba(237,238,242,0.16)" stroke-width="1.5" stroke-dasharray="6 6"/>
+        <line x1="416" y1="50" x2="416" y2="282" stroke="rgba(237,238,242,0.14)" stroke-width="1.4" stroke-dasharray="6 6"/>
 
         <text x="626" y="60" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="17" font-weight="700" fill="#EDEEF2">P95 读取延迟 (ms)</text>
-        <line x1="466" y1="250" x2="786" y2="250" stroke="rgba(237,238,242,0.28)" stroke-width="1.5"/>
-        <rect class="p08-bar-anim" x="510" y="106" width="84" height="144" rx="4" fill="rgba(237,238,242,0.28)"/>
+        <line x1="466" y1="250" x2="786" y2="250" stroke="rgba(237,238,242,0.24)" stroke-width="1.4"/>
+        <rect class="p08-bar-anim" x="510" y="106" width="84" height="144" rx="4" fill="rgba(237,238,242,0.24)"/>
         <text x="552" y="94" text-anchor="middle" font-family="Consolas, serif" font-size="22" font-weight="700" fill="#C4CFE3">66.44</text>
         <text x="552" y="278" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#AEBBD4">MySQL 直读</text>
 
         <rect class="p08-bar-anim" x="654" y="222" width="84" height="28" rx="4" fill="#8FB3FF"/>
         <text x="696" y="210" text-anchor="middle" font-family="Consolas, serif" font-size="24" font-weight="800" fill="#FFFFFF">10.76</text>
-        <rect x="642" y="148" width="108" height="32" rx="16" fill="rgba(143,230,192,0.18)" stroke="#8FE6C0"/>
-        <text x="696" y="170" text-anchor="middle" font-family="Consolas, sans-serif" font-size="16" font-weight="700" fill="#8FE6C0">↓ 83.8%</text>
+        <rect x="642" y="148" width="108" height="32" rx="16" fill="rgba(137,203,178,0.16)" stroke="#89CBB2"/>
+        <text x="696" y="170" text-anchor="middle" font-family="Consolas, sans-serif" font-size="16" font-weight="700" fill="#A5DBC6">↓ 83.8%</text>
         <text x="696" y="278" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" font-weight="700" fill="#8FB3FF">Redis + MySQL</text>
       </svg>
     </div>
 
-    <!-- 右：极简安全分流示意图（用图替代右侧文字段） -->
+    <!-- 右：极简安全分流示意图 -->
     <div>
       <svg viewBox="0 0 640 220" width="100%" style="display:block;" xmlns="http://www.w3.org/2000/svg">
-        <text x="0" y="20" font-family="Consolas, Noto Sans SC, sans-serif" font-size="14" font-weight="700" fill="#8FB3FF" letter-spacing="1">SECURITY &amp; ISOLATION · 现场实测路径</text>
+        <text x="0" y="20" font-family="Noto Sans SC, sans-serif" font-size="14.5" font-weight="600" fill="#8FB3FF">安全与隔离 · 现场实测路径</text>
 
         <!-- Path A: 401 拦截 -->
-        <rect x="0" y="42" width="150" height="58" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)"/>
+        <rect x="0" y="42" width="150" height="58" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.22)"/>
         <text x="75" y="77" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15.5" fill="#EDEEF2">未登录请求</text>
-        <line x1="154" y1="71" x2="220" y2="71" stroke="#E87A86" stroke-width="2.2" class="svg-flow"/>
-        <rect x="224" y="42" width="160" height="58" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)"/>
+        <line x1="154" y1="71" x2="220" y2="71" stroke="#D48A94" stroke-width="2" class="svg-flow"/>
+        <rect x="224" y="42" width="160" height="58" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.22)"/>
         <text x="304" y="77" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="15" fill="#D4DDF0">/api/v2/console</text>
-        <line x1="388" y1="71" x2="438" y2="71" stroke="#E87A86" stroke-width="2.2"/>
-        <rect x="442" y="42" width="194" height="58" rx="8" fill="rgba(166,52,66,0.24)" stroke="#E87A86" stroke-width="1.8"/>
-        <text x="539" y="77" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#FFB3BC">✕ HTTP 401 拦截</text>
+        <line x1="388" y1="71" x2="438" y2="71" stroke="#D48A94" stroke-width="2"/>
+        <rect x="442" y="42" width="194" height="58" rx="8" fill="rgba(186,96,108,0.18)" stroke="#D48A94" stroke-width="1.6"/>
+        <text x="539" y="77" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#F0C4CA">✕ HTTP 401 拦截</text>
 
         <!-- Path B: 公开演示 0 DB -->
-        <rect x="0" y="122" width="150" height="58" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)"/>
+        <rect x="0" y="122" width="150" height="58" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.22)"/>
         <text x="75" y="157" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15.5" fill="#EDEEF2">公开访问演示</text>
-        <line x1="154" y1="151" x2="220" y2="151" stroke="#8FE6C0" stroke-width="2.2" class="svg-flow"/>
-        <rect x="224" y="122" width="160" height="58" rx="8" fill="rgba(255,255,255,0.06)" stroke="rgba(237,238,242,0.24)"/>
+        <line x1="154" y1="151" x2="220" y2="151" stroke="#89CBB2" stroke-width="2" class="svg-flow"/>
+        <rect x="224" y="122" width="160" height="58" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(237,238,242,0.22)"/>
         <text x="304" y="157" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="15" fill="#D4DDF0">静态只读快照</text>
-        <line x1="388" y1="151" x2="438" y2="151" stroke="#8FE6C0" stroke-width="2.2"/>
-        <rect x="442" y="122" width="194" height="58" rx="8" fill="rgba(46,107,79,0.24)" stroke="#8FE6C0" stroke-width="1.8"/>
-        <text x="539" y="157" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#8FE6C0">✓ 0 次 DB 查询</text>
+        <line x1="388" y1="151" x2="438" y2="151" stroke="#89CBB2" stroke-width="2"/>
+        <rect x="442" y="122" width="194" height="58" rx="8" fill="rgba(137,203,178,0.16)" stroke="#89CBB2" stroke-width="1.6"/>
+        <text x="539" y="157" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="16" font-weight="700" fill="#A5DBC6">✓ 0 次 DB 查询</text>
 
         <text x="0" y="210" font-family="Noto Sans SC, sans-serif" font-size="14" fill="#AEBBD4">线上 Edge 真机托管：引导 <tspan fill="#FFFFFF" font-weight="700">774 ms</tspan> · 主动中止 <tspan fill="#FFFFFF" font-weight="700">568 ms</tspan> 取消上游</text>
       </svg>
       <div class="p08-cmd">$ node scripts/run-eval.mjs --suite benchmark</div>
-      <div style="font-size:13.5px; color:#FFE2B3; margin-top:8px;">
-        诚实口径：离线 Eval 用固定模型桩剥离网络波动；TTFT 留待上游流式化后实测。
+      <div style="font-size:13.5px; color:rgba(237,238,242,0.58); margin-top:8px;">
+        口径说明：离线 Eval 用固定模型桩剥离网络波动；TTFT 留待上游流式化后实测。
       </div>
     </div>
-  </div>
-
-  <div class="foot">
-    <div>WebGuide AI · 非功能需求实测与边界声明</div>
-    <div>08 / 10</div>
   </div>
 </section>
 
 <!-- ==================== P09 · 工程底盘与人守关卡（串联质量门禁图 + 3 张人类决策图） ==================== -->
 <section class="slide light" data-slide-id="engineering">
   <div class="chrome">
-    <div>第七幕 · 工程底盘与人机协作</div>
-    <div>ACT VII · 09 / 10</div>
+    <div>07 · 工程底盘与人机协作</div>
+    <div>09 / 10</div>
   </div>
   <div class="wg-head-row">
-    <div>
-      <div class="wg-kicker" data-anim>ENGINEERING &amp; GOVERNANCE · 全链可追溯</div>
-      <h2 class="wg-h1" data-anim>自动化把关 · 关键决策全由人拍板</h2>
-    </div>
+    <h2 class="wg-h1" data-anim>自动化把关 · 关键决策全由人拍板</h2>
   </div>
 
-  <!-- 上部：4 关串联工程流水线矢量图 -->
+  <!-- 上部：4 关串联工程流水线矢量图（统一柔和灰靛连线，消除红绿撞色） -->
   <div class="p09-gate-strip" data-anim>
     <svg viewBox="0 0 1660 118" width="100%" style="display:block;" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="g9-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-          <path d="M 1 1 L 9 5 L 1 9 z" fill="#3B5AA1"/>
+          <path d="M 1 1 L 9 5 L 1 9 z" fill="#8F9BB3"/>
         </marker>
       </defs>
-      <!-- Gate 1 -->
       <text x="0" y="62" font-family="Georgia, Noto Serif SC, serif" font-size="56" font-weight="800" fill="#3B5AA1">248</text>
       <text x="0" y="98" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#424E67">Vitest 单测与库集成全绿</text>
-      <line x1="278" y1="54" x2="380" y2="54" stroke="#3B5AA1" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
+      <line x1="278" y1="54" x2="380" y2="54" stroke="#8F9BB3" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
 
-      <!-- Gate 2 -->
       <text x="414" y="62" font-family="Georgia, Noto Serif SC, serif" font-size="56" font-weight="800" fill="#3B5AA1">141</text>
       <text x="414" y="98" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#424E67">Chromium 真实浏览器 E2E</text>
-      <line x1="686" y1="54" x2="788" y2="54" stroke="#3B5AA1" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
+      <line x1="686" y1="54" x2="788" y2="54" stroke="#8F9BB3" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
 
-      <!-- Gate 3 -->
       <text x="822" y="62" font-family="Georgia, Noto Serif SC, serif" font-size="56" font-weight="800" fill="#3B5AA1">23 / 23</text>
       <text x="822" y="98" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#424E67">需求↔模型↔PR↔测试全通</text>
-      <line x1="1136" y1="54" x2="1238" y2="54" stroke="#2E6B4F" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
+      <line x1="1136" y1="54" x2="1238" y2="54" stroke="#8F9BB3" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#g9-arr)"/>
 
-      <!-- Gate 4 -->
-      <text x="1272" y="62" font-family="Georgia, Noto Serif SC, serif" font-size="56" font-weight="800" fill="#2E6B4F">13</text>
+      <text x="1272" y="62" font-family="Georgia, Noto Serif SC, serif" font-size="56" font-weight="800" fill="#3B5AA1">13</text>
       <text x="1272" y="98" font-family="Noto Sans SC, sans-serif" font-size="16" fill="#424E67">迭代发布 · 自动部署与回退</text>
     </svg>
   </div>
@@ -1457,13 +1365,13 @@ const SLIDES_HTML = `
       </div>
       <div class="p09-diag">
         <svg viewBox="0 0 360 116" xmlns="http://www.w3.org/2000/svg">
-          <rect x="10" y="28" width="94" height="58" rx="8" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="2"/>
+          <rect x="10" y="28" width="94" height="58" rx="8" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="1.8"/>
           <text x="57" y="63" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14" font-weight="700" fill="#0C1936">浏览器扩展</text>
-          <rect x="256" y="28" width="94" height="58" rx="8" fill="#E4EAF6" stroke="#3B5AA1" stroke-width="2"/>
+          <rect x="256" y="28" width="94" height="58" rx="8" fill="#E7EDF8" stroke="#3B5AA1" stroke-width="1.8"/>
           <text x="303" y="63" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="14" font-weight="700" fill="#2C4682">17 家模型</text>
-          <path d="M 104 44 Q 180 8 250 42" fill="none" stroke="#3B5AA1" stroke-width="2.4"/>
+          <path d="M 104 44 Q 180 8 250 42" fill="none" stroke="#3B5AA1" stroke-width="2.2"/>
           <polygon points="246,35 256,44 243,47" fill="#3B5AA1"/>
-          <text x="180" y="20" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2E6B4F">✓ 直连不中转</text>
+          <text x="180" y="20" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 直连不中转</text>
           <rect x="136" y="68" width="88" height="32" rx="6" fill="#F4F5F8" stroke="#B5BAC6" stroke-dasharray="4 3"/>
           <text x="180" y="89" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12" fill="#8C96AA">✕ 强制代调</text>
         </svg>
@@ -1478,15 +1386,15 @@ const SLIDES_HTML = `
       </div>
       <div class="p09-diag">
         <svg viewBox="0 0 360 116" xmlns="http://www.w3.org/2000/svg">
-          <rect x="14" y="18" width="114" height="34" rx="6" fill="#F5EEF0" stroke="#C59AA3" stroke-dasharray="4 3"/>
-          <text x="71" y="40" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="12.5" fill="#923E48">✕ SQLite 双轨</text>
-          <rect x="14" y="64" width="114" height="34" rx="6" fill="#F5EEF0" stroke="#C59AA3" stroke-dasharray="4 3"/>
-          <text x="71" y="86" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="12.5" fill="#923E48">✕ 废弃 v1 接口</text>
-          <path d="M 142 58 H 196" stroke="#3B5AA1" stroke-width="2.4"/>
+          <rect x="14" y="18" width="114" height="34" rx="6" fill="#F7F0F1" stroke="#CFA4AA" stroke-dasharray="4 3"/>
+          <text x="71" y="40" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="12.5" fill="#8C4751">✕ SQLite 双轨</text>
+          <rect x="14" y="64" width="114" height="34" rx="6" fill="#F7F0F1" stroke="#CFA4AA" stroke-dasharray="4 3"/>
+          <text x="71" y="86" text-anchor="middle" font-family="Consolas, Noto Sans SC, sans-serif" font-size="12.5" fill="#8C4751">✕ 废弃 v1 接口</text>
+          <path d="M 142 58 H 196" stroke="#3B5AA1" stroke-width="2.2"/>
           <polygon points="192,52 204,58 192,64" fill="#3B5AA1"/>
-          <rect x="214" y="20" width="132" height="76" rx="8" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="2"/>
+          <rect x="214" y="20" width="132" height="76" rx="8" fill="#FFFFFF" stroke="#3B5AA1" stroke-width="1.8"/>
           <text x="280" y="52" text-anchor="middle" font-family="Consolas, sans-serif" font-size="14" font-weight="700" fill="#2C4682">MySQL + Redis</text>
-          <text x="280" y="76" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="600" fill="#2E6B4F">✓ 单一清晰架构</text>
+          <text x="280" y="76" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="600" fill="#3A7359">✓ 单一清晰架构</text>
         </svg>
       </div>
       <div class="p09-why">消除双轨维护风险（PR #93 / #98）</div>
@@ -1499,71 +1407,54 @@ const SLIDES_HTML = `
       </div>
       <div class="p09-diag">
         <svg viewBox="0 0 360 116" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="42" cy="26" r="14" fill="#E4EAF6" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="42" cy="26" r="14" fill="#E7EDF8" stroke="#3B5AA1" stroke-width="1.6"/>
           <text x="42" y="31" text-anchor="middle" font-family="Consolas, sans-serif" font-size="12" font-weight="700" fill="#2C4682">U1</text>
-          <circle cx="42" cy="58" r="14" fill="#E4EAF6" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="42" cy="58" r="14" fill="#E7EDF8" stroke="#3B5AA1" stroke-width="1.6"/>
           <text x="42" y="63" text-anchor="middle" font-family="Consolas, sans-serif" font-size="12" font-weight="700" fill="#2C4682">U2</text>
-          <circle cx="42" cy="90" r="14" fill="#E4EAF6" stroke="#3B5AA1" stroke-width="1.8"/>
+          <circle cx="42" cy="90" r="14" fill="#E7EDF8" stroke="#3B5AA1" stroke-width="1.6"/>
           <text x="42" y="95" text-anchor="middle" font-family="Consolas, sans-serif" font-size="12" font-weight="700" fill="#2C4682">U3</text>
-          <path d="M 60 26 L 132 48 M 60 58 L 132 58 M 60 90 L 132 68" stroke="#3B5AA1" stroke-width="1.8"/>
-          <rect x="140" y="18" width="198" height="36" rx="7" fill="#EBF5F0" stroke="#2E6B4F" stroke-width="1.6"/>
-          <text x="239" y="41" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#2E6B4F">✓ 常规无害 → 自动晋升</text>
-          <rect x="140" y="64" width="198" height="36" rx="7" fill="#FFF5E6" stroke="#C89B5D" stroke-width="1.6"/>
-          <text x="239" y="87" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#8B561E">⚠ 删改支付 → 人工把关</text>
+          <path d="M 60 26 L 132 48 M 60 58 L 132 58 M 60 90 L 132 68" stroke="#3B5AA1" stroke-width="1.6"/>
+          <rect x="140" y="18" width="198" height="36" rx="7" fill="#ECF4F0" stroke="#3A7359" stroke-width="1.5"/>
+          <text x="239" y="41" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#3A7359">✓ 常规无害 → 自动晋升</text>
+          <rect x="140" y="64" width="198" height="36" rx="7" fill="#F6F2EA" stroke="#B89A6D" stroke-width="1.5"/>
+          <text x="239" y="87" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="13" font-weight="700" fill="#755B34">⚠ 删改支付 → 人工把关</text>
         </svg>
       </div>
       <div class="p09-why">兼顾自进化效率与安全底线（PR #103）</div>
     </div>
   </div>
 
-  <div class="foot" style="margin-top:2vh;">
-    <div>依据：测试报告 · 追溯矩阵-终版 · 4 篇 ADR · AI使用报告</div>
-    <div>09 / 10</div>
-  </div>
+  <div class="wg-note-foot">依据：测试报告 · 追溯矩阵-终版 · 4 篇 ADR · AI 使用报告</div>
 </section>
 
 <!-- ==================== P10 · 结尾与致谢 ==================== -->
 <section class="slide hero dark" data-slide-id="closing">
   <div class="chrome">
-    <div>WEBGUIDE AI · 总结与演进</div>
+    <div>WebGuide AI</div>
     <div>10 / 10</div>
   </div>
 
-  <div class="frame" style="display:flex; flex-direction:column; justify-content:center; flex:1; gap:4.2vh;">
-    <div class="wg-kicker" data-anim>SUMMARY &amp; NEXT</div>
-    <h1 style="font-family:var(--serif-zh); font-weight:700; font-size:4.6vw; line-height:1.18; color:#FFFFFF;" data-anim>
+  <div class="frame" style="display:flex; flex-direction:column; justify-content:center; flex:1; gap:3.8vh;">
+    <h1 style="font-family:var(--serif-zh); font-weight:700; font-size:4.6vw; line-height:1.2; color:#FFFFFF;" data-anim>
       让复杂网页操作<br><b style="color:var(--accent-ink-inverse); font-weight:700;">看得见、可核验、能进化。</b>
     </h1>
-    <p style="font-size:21px; color:var(--text-secondary);" data-anim>
-      当前 <strong style="color:#FFFFFF;">v0.1.0</strong> 已稳定上线腾讯云、Edge 商店双语包就绪，封存前将正式发布 <strong style="color:var(--accent-ink-inverse);">v1.0.0</strong>
+    <p style="font-size:21px; color:var(--text-secondary); line-height:1.6;" data-anim>
+      当前 v0.1.0 已上线运行，封存前将正式发布 <strong style="color:#FFFFFF;">v1.0.0</strong>
     </p>
 
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:4vw; margin-top:1.6vh; padding-top:3vh; border-top:1px solid var(--line);" data-anim>
+    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4vw; margin-top:3.2vh; padding-top:3.4vh; border-top:1px solid rgba(237,238,242,0.18); align-items:end;" data-anim>
       <div>
-        <div style="font-family:var(--mono); font-size:13px; color:var(--accent-ink-inverse); letter-spacing:0.14em; margin-bottom:1.2vh;">NEXT STEPS · 坦诚改进方向</div>
-        <div style="font-size:18px; color:var(--text-body); line-height:1.85;">
-          01 · 扩大多角色生产环境 OAuth 权限抽查<br>
-          02 · 接入模型流式上游，补齐真实 TTFT 监控
-        </div>
+        <div style="font-size:13.5px; color:var(--text-helper); margin-bottom:1vh;">在线官网与控制台</div>
+        <div style="font-family:var(--mono); font-size:17px; color:#FFFFFF;">webguide.chuzhitairan.com</div>
       </div>
       <div>
-        <div style="font-family:var(--mono); font-size:13px; color:var(--accent-ink-inverse); letter-spacing:0.14em; margin-bottom:1.2vh;">LIVE LINKS · 在线访问与仓库</div>
-        <div style="font-family:var(--mono); font-size:16.5px; color:#FFFFFF; line-height:1.9;">
-          官网 · https://webguide.chuzhitairan.com/<br>
-          控制台 · https://webguide.chuzhitairan.com/console/<br>
-          仓库 · https://github.com/chuzhitairan/webguide-ai
-        </div>
+        <div style="font-size:13.5px; color:var(--text-helper); margin-bottom:1vh;">开源仓库与文档</div>
+        <div style="font-family:var(--mono); font-size:17px; color:#FFFFFF;">github.com/chuzhitairan/webguide-ai</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-family:var(--serif-zh); font-size:26px; font-weight:700; color:var(--accent-ink-inverse);">感谢聆听 · 欢迎提问</div>
       </div>
     </div>
-
-    <div style="font-family:var(--serif-zh); font-size:34px; font-weight:700; color:var(--accent-ink-inverse); margin-top:1vh;" data-anim>
-      感谢各位老师与同学聆听 · 欢迎提问
-    </div>
-  </div>
-
-  <div class="foot">
-    <div>WebGuide AI 五人小组 · 20 分钟期末答辩</div>
-    <div>END</div>
   </div>
 </section>
 `;
@@ -1656,8 +1547,8 @@ const INTERACTIVE_SCRIPT = `
       if (right) right.style.opacity = on ? '1' : '0';
       if (badge) {
         badge.textContent = on ? '✓ 归属卡片核验通过 · 0 误报' : '✕ 未核验：误选顶部整页按钮';
-        badge.style.color = on ? '#2E6B4F' : '#A63442';
-        badge.style.background = on ? '#EBF5F0' : '#FCECEF';
+        badge.style.color = on ? '#3A7359' : '#9A4D57';
+        badge.style.background = on ? '#ECF4F0' : '#F7F0F1';
       }
     });
   });
