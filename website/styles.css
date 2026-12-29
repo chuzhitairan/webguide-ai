@@ -53,10 +53,13 @@ h1 span:last-child { color: var(--blue); }
 .intro h1 span:last-child { transform: translateY(calc(var(--intro-scroll, 0) * -26px)); }
 .lede { max-width: 29ch; margin-bottom: 30px; color: var(--muted); font-size: clamp(1.03rem, 1.35vw, 1.17rem); line-height: 1.8; }
 .intro .lede { transform: translateY(calc(var(--intro-scroll, 0) * -12px)); }
-.button { display: inline-flex; min-height: 50px; align-items: center; justify-content: center; padding: 10px 20px; border: 1px solid transparent; border-radius: 11px; font-size: 1rem; font-weight: 710; text-decoration: none; transition: transform .22s, background .22s, box-shadow .22s; }
+.action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.button { display: inline-flex; min-height: 50px; align-items: center; justify-content: center; padding: 10px 20px; border: 1px solid transparent; border-radius: 11px; font-size: 1rem; font-weight: 710; text-decoration: none; transition: transform .22s, background .22s, box-shadow .22s, border-color .22s; }
 .button:hover { transform: translateY(-2px); }
 .button-primary { color: var(--white); background: var(--blue); box-shadow: 0 6px 16px #2149ce28; }
 .button-primary:hover { background: var(--blue-deep); box-shadow: 0 8px 21px #2149ce40; }
+.button-secondary { color: var(--blue-deep); background: var(--white); border-color: var(--line); }
+.button-secondary:hover { background: var(--blue-pale); border-color: #b8cdf7; }
 .release-note { margin: 12px 0 0; color: var(--muted); font-size: .85rem; }
 
 .showcase-stage { --scene-tint: #eef3fb; position: sticky; z-index: 2; top: clamp(18px, 8vh, 84px); grid-area: 1 / 2 / span 2; min-width: 0; margin: clamp(42px, 7vw, 9.5vh) 0 25px; padding: clamp(12px, 1.8vw, 22px); border: 1px solid var(--white); border-radius: 22px; background: var(--white); box-shadow: 0 24px 70px #36487928, 0 4px 11px #53668b13; animation: stage-entry .65s .09s cubic-bezier(.2, .75, .3, 1) both; }
@@ -258,6 +261,7 @@ h1 span:last-child { color: var(--blue); }
 .install-intro .eyebrow { margin-bottom: 12px; }
 .install-intro h2 { margin-bottom: 10px; font-size: clamp(1.6rem, 2.4vw, 2.1rem); letter-spacing: -.035em; }
 .install-intro p:not(.eyebrow) { max-width: 30ch; margin-bottom: 13px; color: var(--muted); line-height: 1.7; }
+.install-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
 .text-link { display: inline-block; color: var(--blue-deep); text-underline-offset: 4px; }
 .install-guide { padding: 15px 20px 4px; border: 1px solid var(--line); border-radius: 14px; background: #f9fbfe; }
 .install-tabs { display: flex; gap: 5px; }
@@ -271,6 +275,7 @@ h1 span:last-child { color: var(--blue); }
 .footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .footer-links a { white-space: nowrap; color: var(--muted); font-size: .875rem; text-underline-offset: 3px; }
 .footer-links a:hover { color: var(--blue); }
+.footer-links .footer-icp { color: #6c7b93; font-size: .82rem; }
 .site-footer .brand-mark { scale: .83; }
 
 .privacy-doc { max-width: 820px; padding-block: 52px 72px; }

@@ -2,7 +2,7 @@
 
 **WebGuide AI** 是一款面向桌面 Chrome／Edge 的实时网页操作引导扩展与端云协同平台。面对陌生复杂的网页工具（例如 GitHub、Figma、Wikipedia、OpenStreetMap），用户直接用自然语言说出想完成的事，扩展会在真实页面上实时高亮下一步控件并给出简短提示；全程由用户自己点击操作，扩展在每次界面变化后重新观察 DOM，并用确定性规则核验终点，既不越权代点，也不让模型凭感觉谎称完成。
 
-**快速入口**　[产品主页](https://webguide.chuzhitairan.com/) · [下载 v0.1.0（Chrome／Edge）][preview-zip] · [安装与使用](#安装与使用) · [隐私政策](https://webguide.chuzhitairan.com/privacy) · [控制台公开演示](https://webguide.chuzhitairan.com/console/) · [系统架构与源码导读](docs/ARCHITECTURE.md)
+**快速入口**　[产品主页](https://webguide.chuzhitairan.com/) · [Microsoft Edge 商店安装](https://microsoftedge.microsoft.com/addons/detail/webguide-ai/ohmechhcinicecapccmlpadlaeodppcc?hl=zh-CN) · [下载 v0.1.0 ZIP][preview-zip] · [安装与使用](#安装与使用) · [隐私政策](https://webguide.chuzhitairan.com/privacy) · [控制台公开演示](https://webguide.chuzhitairan.com/console/) · [系统架构与源码导读](docs/ARCHITECTURE.md)
 
 ---
 
@@ -92,9 +92,11 @@ flowchart LR
 
 ### 安装扩展
 
-1. 下载 [v0.1.0 安装包][preview-zip] 并解压到一个固定文件夹。
-2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
-3. 打开右上角「开发者模式」，点击「加载解压缩的扩展」，找到包含 `manifest.json` 的那一层文件夹并选中。
+- **Microsoft Edge（推荐）**：直接前往 [Microsoft Edge 加载项商店](https://microsoftedge.microsoft.com/addons/detail/webguide-ai/ohmechhcinicecapccmlpadlaeodppcc?hl=zh-CN) 一键安装。
+- **Chrome（或手动加载 ZIP）**：
+  1. 下载 [v0.1.0 安装包][preview-zip] 并解压到一个固定文件夹。
+  2. 在 Chrome 打开 `chrome://extensions`（或在 Edge 打开 `edge://extensions`）。
+  3. 打开右上角「开发者模式」，点击「加载解压缩的扩展」，找到包含 `manifest.json` 的那一层文件夹并选中。
 
 后续更新版本时，解压新版并覆盖原安装文件夹内的文件，保持路径不变，再到扩展管理页点「重新加载」，已有配置即可自动沿用。
 
