@@ -69,8 +69,8 @@ export const SPEAKER_NOTES = [
     minutes: 0.3,
     purpose: '亮明已上线运行的完整产品身份，建立温和自信的第一印象',
     talk: [
-      '各位老师、同学好！我是 WebGuide AI 小组组长，今天代表五人团队用 12 分钟汇报我们的作品。',
-      '这不是本地静态原型，而是已经部署在腾讯云公网 webguide.chuzhitairan.com 的完整产品 v0.1.0。',
+      '各位老师、同学好！我是 WebGuide AI 小组组长但泰然，今天代表五人团队用 12 分钟汇报我们的作品。',
+      '这不是本地静态原型，而是已经部署并备案上线 webguide.chuzhitairan.com、且正式上架 Microsoft Edge 商店的完整产品 v0.1.0。',
       '接下来先用一分钟看定位与架构，再把大部分时间留给现场真机实操与实测。',
     ],
     transition: '先从大家最自然会问的问题切入：大模型这么强了，为什么还要做网页引导？',
@@ -201,7 +201,7 @@ export const SPEAKER_NOTES = [
     minutes: 0.3,
     purpose: '体面收尾，亮明 v1.0.0 封存发布计划与坦诚的后续方向，进入 8 分钟问答',
     talk: [
-      'WebGuide AI v0.1.0 已稳定上线腾讯云、Edge 双语商店包已备妥，封存前将正式发布 v1.0.0。',
+      'WebGuide AI v0.1.0 已完成 ICP 备案上线，并正式上架 Microsoft Edge 扩展商店，封存前将发布 v1.0.0。',
       '后续将继续扩大多角色生产 OAuth 抽查，并接入流式上游补齐真实 TTFT 监控。',
       '感谢各位老师与同学聆听，欢迎向我和我们五人团队提问！',
     ],
@@ -588,7 +588,7 @@ const SLIDES_HTML = `
       </p>
       <div class="p01-rule" data-anim></div>
       <div class="p01-meta" data-anim>
-        <div><span class="p01-meta-url">webguide.chuzhitairan.com</span> &nbsp;·&nbsp; v0.1.0 已上线运行</div>
+        <div><span class="p01-meta-url">webguide.chuzhitairan.com</span> &nbsp;·&nbsp; v0.1.0 已上线 · Edge 商店已上架</div>
         <div class="p01-members">
           <span class="p01-member"><span class="p01-member-id">2453796</span>但泰然</span>
           <span class="p01-member"><span class="p01-member-id">2352580</span>孙同德</span>
@@ -806,7 +806,7 @@ const SLIDES_HTML = `
       <circle cx="840" cy="552" r="6.5" fill="#8FB3FF"/>
       <text x="840" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#D4DDF0"><tspan font-weight="700" fill="#8FB3FF">M2</tspan>  云端治理与控制台</text>
       <circle cx="1400" cy="552" r="8" fill="#89CBB2"/>
-      <text x="1400" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#FFFFFF"><tspan font-weight="700" fill="#89CBB2">v0.1.0</tspan>  自动治理与公网上线</text>
+      <text x="1400" y="590" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="16.5" fill="#FFFFFF"><tspan font-weight="700" fill="#89CBB2">v0.1.0</tspan>  自动治理 · 公网与商店上架</text>
     </svg>
   </div>
 </section>
@@ -1418,7 +1418,7 @@ const SLIDES_HTML = `
       让复杂网页操作<br><b style="color:var(--accent-ink-inverse); font-weight:700;">看得见、可核验、能进化。</b>
     </h1>
     <p style="font-size:21px; color:var(--text-secondary); line-height:1.6;" data-anim>
-      v0.1.0 已上线运行 · 封存前发布 <strong style="color:#FFFFFF;">v1.0.0</strong>
+      v0.1.0 已公网备案上线并上架 Edge 商店 · 封存前发布 <strong style="color:#FFFFFF;">v1.0.0</strong>
     </p>
 
     <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4vw; margin-top:3.2vh; padding-top:3.4vh; border-top:1px solid rgba(237,238,242,0.18); align-items:end;" data-anim>
