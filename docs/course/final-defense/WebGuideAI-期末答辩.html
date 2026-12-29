@@ -1028,42 +1028,43 @@
 }
 
 /* 基础杂志排版与克制动画节奏 */
-.slide { padding: 5.2vh 5.6vw 6.4vh 5.6vw; }
+.slide { padding: 4.8vh 5.4vw 8.2vh 5.4vw; }
 .chrome { font-size: 13px; letter-spacing: 0.14em; opacity: 0.56; }
 .wg-note-foot {
-  margin-top: auto; padding-top: 1.6vh;
-  font-size: 13.5px; color: var(--text-helper); opacity: 0.78;
+  margin-top: auto; padding-top: 1.4vh;
+  font-size: clamp(12px, 0.82vw, 13.5px); color: var(--text-helper); opacity: 0.78;
 }
 #hint { opacity: 0.42 !important; }
 #nav { opacity: 0.72; }
 
 .wg-h1 {
   font-family: var(--serif-zh); font-weight: 700;
-  font-size: clamp(32px, 3.05vw, 54px); line-height: 1.18;
+  font-size: clamp(26px, 2.75vw, 52px); line-height: 1.18;
   color: var(--text-primary); letter-spacing: -0.01em;
 }
 .wg-sub {
-  font-family: var(--sans-zh); font-size: 19px; line-height: 1.72;
+  font-family: var(--sans-zh); font-size: clamp(15px, 1.05vw, 19px); line-height: 1.72;
   color: var(--text-secondary);
 }
 .wg-head-row {
-  display: flex; justify-content: space-between; align-items: flex-end; gap: 24px;
-  margin-top: 2.2vh;
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
+  margin-top: 2vh;
 }
 
-/* 统一克制分段交互开关（温润杂志风，绝不花哨） */
+/* 统一克制分段交互开关（温润杂志风，禁止窄屏换行） */
 .wg-seg {
   display: inline-flex; align-items: center; gap: 3px; padding: 3px;
   background: rgba(12, 25, 54, 0.05); border: 1px solid var(--line);
-  border-radius: 3px; position: relative; z-index: 5;
+  border-radius: 3px; position: relative; z-index: 5; flex-shrink: 0;
 }
 .slide.dark .wg-seg {
   background: rgba(255, 255, 255, 0.05); border-color: rgba(237, 238, 242, 0.18);
 }
 .wg-seg button {
   appearance: none; border: none; background: transparent; cursor: pointer;
-  font-family: var(--sans-zh); font-size: 13.5px; font-weight: 600;
-  color: var(--text-secondary); padding: 6px 14px; border-radius: 2px;
+  font-family: var(--sans-zh); font-size: clamp(11.5px, 0.78vw, 13.5px); font-weight: 600;
+  color: var(--text-secondary); padding: 5px clamp(8px, 0.72vw, 14px); border-radius: 2px;
+  white-space: nowrap; flex-shrink: 0;
   transition: background 0.28s var(--ease-calm), color 0.28s var(--ease-calm);
 }
 .wg-seg button:hover { color: var(--text-primary); }
@@ -1116,49 +1117,51 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
 
 /* P02 二维定位图 × 同屏交互模拟器 */
 .p02-stage {
-  display: grid; grid-template-columns: 0.96fr 1.08fr; gap: 3.4vw;
-  align-items: stretch; flex: 1; margin-top: 2.2vh;
+  display: grid; grid-template-columns: 0.96fr 1.08fr; gap: 3vw;
+  align-items: stretch; flex: 1; margin-top: 2vh; min-height: 0;
 }
 .p02-quad-wrap {
   background: rgba(255,255,255,0.68); border: 1px solid var(--line);
-  padding: 20px 22px; box-shadow: 0 18px 46px rgba(12, 25, 54, 0.06);
+  padding: clamp(12px, 1.2vw, 22px); box-shadow: 0 18px 46px rgba(12, 25, 54, 0.06);
   display: flex; align-items: center; justify-content: center;
 }
 .p02-node { cursor: pointer; transition: opacity 0.35s var(--ease-calm); }
 .p02-node.is-dim { opacity: 0.42; }
 .p02-sim-wrap {
   background: #FFFFFF; border: 1px solid var(--line);
-  padding: 22px 24px 20px; box-shadow: 0 24px 56px rgba(12, 25, 54, 0.09);
-  display: flex; flex-direction: column; gap: 16px;
+  padding: clamp(14px, 1.3vw, 22px) clamp(16px, 1.4vw, 24px);
+  box-shadow: 0 24px 56px rgba(12, 25, 54, 0.09);
+  display: flex; flex-direction: column; gap: clamp(10px, 1.1vh, 16px);
 }
 .p02-sim-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .p02-sim-stage {
-  position: relative; height: 42vh; min-height: 310px;
+  position: relative; flex: 1; min-height: 200px;
   background: #F6F8FC; border: 1px solid #DCE2EE; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
 }
 .p02-sim-panel {
-  position: absolute; inset: 0; padding: 18px 24px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  position: absolute; inset: 0; padding: 14px 18px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   opacity: 0; transform: translateY(10px); pointer-events: none;
   transition: opacity 0.42s var(--ease-calm), transform 0.42s var(--ease-calm);
 }
 .p02-sim-panel.is-active { opacity: 1; transform: translateY(0); pointer-events: auto; }
-.p02-sim-panel img { max-height: 27vh; max-width: 90%; object-fit: contain; }
+.p02-sim-panel img { max-height: 25vh; max-width: 88%; object-fit: contain; }
 .p02-sim-badge {
-  font-family: var(--sans-zh); font-size: 16px; font-weight: 600;
-  padding: 7px 18px; border-radius: 2px;
+  font-family: var(--sans-zh); font-size: clamp(12px, 0.88vw, 15.5px); font-weight: 600;
+  padding: 6px 14px; border-radius: 2px; text-align: center;
 }
 .p02-sim-badge.muted { background: #E9EDF5; color: #4A5A75; }
 .p02-sim-badge.warn { background: #F6F2EA; color: #755B34; border: 1px solid #DDD0BA; }
 .p02-sim-badge.ok { background: #ECF4F0; color: #3A7359; border: 1px solid #C2DCD0; }
 .p02-sim-foot {
   display: flex; justify-content: space-between; align-items: center;
-  font-size: 15px; color: var(--text-secondary); padding-top: 8px; border-top: 1px solid var(--line-subtle);
+  font-size: clamp(12px, 0.84vw, 15px); color: var(--text-secondary);
+  padding-top: 8px; border-top: 1px solid var(--line-subtle);
 }
 .p02-thesis {
-  margin-top: 2.4vh; padding-top: 1.8vh; border-top: 1px solid var(--line);
-  font-family: var(--serif-zh); font-size: 18px; color: var(--text-primary);
+  margin-top: 1.8vh; padding-top: 1.3vh; border-top: 1px solid var(--line);
+  font-family: var(--serif-zh); font-size: clamp(13.5px, 0.98vw, 18px); color: var(--text-primary);
 }
 .p02-thesis strong { color: var(--accent-display); }
 
@@ -1166,28 +1169,29 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
 .arch-grp, .loop-grp { transition: opacity 0.4s var(--ease-calm); }
 .is-dim-grp { opacity: 0.18 !important; }
 
-/* P04 居中大实景图 + 直接引线标注 */
+/* P04 居中大实景图 + 响应式精准动态引线标注（绝不压字） */
 .p04-canvas {
   position: relative; flex: 1; display: flex; align-items: center; justify-content: center;
-  margin-top: 1.4vh; margin-bottom: 1.4vh;
+  margin-top: 1.2vh; min-height: 0;
 }
 .p04-board {
-  position: relative; width: 100%; max-width: 1660px; height: 61vh;
-  display: grid; grid-template-columns: 300px 1fr 300px; gap: 0; align-items: center;
+  position: relative; width: 100%; max-width: 1660px; height: 60vh;
+  display: grid; grid-template-columns: clamp(210px, 17.5vw, 290px) 1fr clamp(210px, 17.5vw, 290px);
+  gap: clamp(18px, 2vw, 36px); align-items: center;
 }
 .p04-img-box {
-  position: relative; width: fit-content; margin: 0 auto;
+  position: relative; width: fit-content; max-width: 100%; margin: 0 auto;
   background: #FFFFFF; border: 1px solid var(--line);
-  padding: 14px; box-shadow: 0 26px 64px rgba(12, 25, 54, 0.10);
-  z-index: 2;
+  padding: clamp(10px, 0.9vw, 14px); box-shadow: 0 26px 64px rgba(12, 25, 54, 0.10);
+  z-index: 1;
 }
-.p04-img-box img { display: block; width: auto; height: 54vh; max-width: 100%; object-fit: contain; }
+.p04-img-box img { display: block; width: auto; height: 52vh; max-width: 100%; object-fit: contain; }
 .p04-callouts-left, .p04-callouts-right {
-  display: flex; flex-direction: column; justify-content: space-around; height: 100%; z-index: 3;
+  display: flex; flex-direction: column; justify-content: space-around; height: 100%; z-index: 4;
 }
 .p04-pin-card {
-  cursor: pointer; padding: 14px 16px;
-  background: rgba(255,255,255,0.72); border: 1px solid var(--line);
+  cursor: pointer; padding: clamp(11px, 0.95vw, 15px) clamp(12px, 1vw, 16px);
+  background: rgba(255,255,255,0.84); border: 1px solid var(--line);
   border-top: 2.5px solid var(--accent);
   transition: transform 0.28s var(--ease-calm), box-shadow 0.28s var(--ease-calm), opacity 0.3s var(--ease-calm);
 }
@@ -1196,42 +1200,43 @@ html.pdf-export .svg-flow, html.pdf-export .svg-flow-slow, html.pdf-export .svg-
   box-shadow: 0 14px 32px rgba(59, 90, 161, 0.14);
 }
 .p04-pin-card.is-dim { opacity: 0.32; }
-.p04-pin-k { font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--accent-ink); letter-spacing: 0.12em; }
-.p04-pin-t { font-family: var(--serif-zh); font-size: 21px; font-weight: 700; color: var(--text-primary); margin-top: 4px; }
-.p04-pin-s { font-size: 14.5px; color: var(--text-secondary); margin-top: 4px; }
+.p04-pin-k { font-family: var(--mono); font-size: clamp(11px, 0.72vw, 12.5px); font-weight: 700; color: var(--accent-ink); letter-spacing: 0.1em; }
+.p04-pin-t { font-family: var(--serif-zh); font-size: clamp(16px, 1.15vw, 21px); font-weight: 700; color: var(--text-primary); margin-top: 4px; }
+.p04-pin-s { font-size: clamp(12px, 0.8vw, 14.5px); color: var(--text-secondary); margin-top: 4px; line-height: 1.45; }
 .p04-lines-overlay {
-  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4;
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2;
 }
 
 /* P05 动态消歧舞台 + 2x2 视觉微证明格 */
 .p05-stage {
-  display: grid; grid-template-columns: 1.24fr 0.96fr; gap: 3vw;
-  align-items: stretch; flex: 1; margin-top: 2vh; margin-bottom: 2.6vh;
+  display: grid; grid-template-columns: 1.24fr 0.96fr; gap: 2.6vw;
+  align-items: stretch; flex: 1; margin-top: 1.8vh; min-height: 0;
 }
 .p05-left {
-  background: #FFFFFF; border: 1px solid var(--line); padding: 24px 26px;
+  background: #FFFFFF; border: 1px solid var(--line);
+  padding: clamp(14px, 1.3vw, 24px) clamp(16px, 1.4vw, 26px);
   box-shadow: 0 22px 54px rgba(12, 25, 54, 0.08);
-  display: flex; flex-direction: column; justify-content: space-between; gap: 16px;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
 }
 .p05-left-foot {
-  display: flex; justify-content: space-between; align-items: center;
-  padding-top: 12px; border-top: 1px solid var(--line-subtle);
-  font-size: 14.5px; color: var(--text-secondary);
+  display: flex; justify-content: space-between; align-items: center; gap: 14px;
+  padding-top: 10px; border-top: 1px solid var(--line-subtle);
+  font-size: clamp(11.5px, 0.8vw, 14px); color: var(--text-secondary);
 }
 .p05-mock-svg .p05-state { transition: opacity 0.38s var(--ease-calm); }
 .p05-proof-grid {
-  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 18px;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: clamp(12px, 1.1vw, 18px);
 }
 .p05-proof-card {
   background: rgba(255,255,255,0.68); border: 1px solid var(--line);
-  border-top: 2px solid var(--accent); padding: 16px 18px;
+  border-top: 2px solid var(--accent); padding: clamp(12px, 1vw, 16px) clamp(13px, 1.1vw, 18px);
   display: flex; flex-direction: column; justify-content: space-between;
 }
 .p05-proof-hd { display: flex; justify-content: space-between; align-items: baseline; }
-.p05-proof-t { font-family: var(--serif-zh); font-size: 20px; font-weight: 700; color: var(--text-primary); }
-.p05-proof-n { font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--accent-ink); }
-.p05-proof-svg { width: 100%; height: auto; margin: 10px 0 6px; display: block; }
-.p05-proof-k { font-size: 13.5px; color: var(--text-secondary); }
+.p05-proof-t { font-family: var(--serif-zh); font-size: clamp(15.5px, 1.1vw, 20px); font-weight: 700; color: var(--text-primary); }
+.p05-proof-n { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--accent-ink); }
+.p05-proof-svg { width: 100%; height: auto; margin: 6px 0 4px; display: block; }
+.p05-proof-k { font-size: clamp(11.5px, 0.76vw, 13.5px); color: var(--text-secondary); }
 
 /* P07 控制台因果连线 + 点击原位特写 */
 .p07-chain {
@@ -1701,22 +1706,22 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
         </div>
       </div>
 
-      <!-- 统一品牌靛蓝引线与锚点圆 -->
-      <svg class="p04-lines-overlay" viewBox="0 0 1660 660" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- 统一品牌靛蓝动态引线与锚点圆（运行时按真实外框与截图位置精确计算，全分辨率零错位） -->
+      <svg id="p04-lines-svg" class="p04-lines-overlay" viewBox="0 0 1660 660" xmlns="http://www.w3.org/2000/svg">
         <g data-p04-line="1" class="arch-grp">
-          <path d="M 300 492 L 490 492" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
-          <circle cx="490" cy="492" r="11" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
-          <circle cx="490" cy="492" r="5" fill="#3B5AA1"/>
+          <path data-p04-path="1" d="M 290 480 L 490 480" fill="none" stroke="#3B5AA1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle data-p04-halo="1" cx="490" cy="480" r="10" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
+          <circle data-p04-dot="1" cx="490" cy="480" r="4.8" fill="#3B5AA1"/>
         </g>
         <g data-p04-line="2" class="arch-grp">
-          <path d="M 1360 486 L 1164 486 L 854 416" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
-          <circle cx="854" cy="416" r="12" fill="rgba(59,90,161,0.22)" class="svg-pulse"/>
-          <circle cx="854" cy="416" r="5.5" fill="#3B5AA1"/>
+          <path data-p04-path="2" d="M 1370 480 L 1160 480 L 854 416" fill="none" stroke="#3B5AA1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle data-p04-halo="2" cx="854" cy="416" r="11" fill="rgba(59,90,161,0.22)" class="svg-pulse"/>
+          <circle data-p04-dot="2" cx="854" cy="416" r="5" fill="#3B5AA1"/>
         </g>
         <g data-p04-line="3" class="arch-grp">
-          <path d="M 1360 176 L 1068 176" fill="none" stroke="#3B5AA1" stroke-width="1.8"/>
-          <circle cx="1068" cy="176" r="11" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
-          <circle cx="1068" cy="176" r="5" fill="#3B5AA1"/>
+          <path data-p04-path="3" d="M 1370 176 L 1068 176" fill="none" stroke="#3B5AA1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle data-p04-halo="3" cx="1068" cy="176" r="10" fill="rgba(59,90,161,0.20)" class="svg-pulse"/>
+          <circle data-p04-dot="3" cx="1068" cy="176" r="4.8" fill="#3B5AA1"/>
         </g>
       </svg>
     </div>
@@ -1801,8 +1806,8 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
       </svg>
 
       <div class="p05-left-foot">
-        <span><strong>裁判铁律：</strong>同名按钮必校验所属卡片与上下文；同栏重名则主动拦截，绝不盲指。</span>
-        <span style="font-size:12.5px; color:var(--text-helper);">右上角可切换对比</span>
+        <span><strong>裁判铁律：</strong>同名按钮必校验所属卡片与上下文；同栏重名则主动拦截。</span>
+        <span style="font-size:12px; color:var(--text-helper); white-space:nowrap; flex-shrink:0;">右上角可切换对比</span>
       </div>
     </div>
 
@@ -1819,7 +1824,7 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
           <text x="221" y="40" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 唯一所属按钮</text>
           <rect x="184" y="50" width="74" height="18" rx="4" fill="#3B5AA1"/>
         </svg>
-        <div class="p05-proof-k">同栏重名则主动拦截，绝不盲指</div>
+        <div class="p05-proof-k">同栏重名主动拦截，绝不盲指</div>
       </div>
 
       <div class="p05-proof-card">
@@ -1834,7 +1839,7 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
           <text x="221" y="38" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#3A7359">✓ 详情页+正文</text>
           <rect x="180" y="48" width="82" height="20" rx="3" fill="#CCE2D6"/>
         </svg>
-        <div class="p05-proof-k">仅见列表标题继续指路，不提前收尾</div>
+        <div class="p05-proof-k">仅见列表继续指路，不提前收尾</div>
       </div>
 
       <div class="p05-proof-card">
@@ -1850,7 +1855,7 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
           <rect x="191" y="50" width="60" height="18" rx="9" fill="#3A7359"/>
           <circle cx="241" cy="59" r="6" fill="#FFFFFF"/>
         </svg>
-        <div class="p05-proof-k">实查选中态、主题或实测字号变化</div>
+        <div class="p05-proof-k">实查选中态、主题或字号变化</div>
       </div>
 
       <div class="p05-proof-card">
@@ -1864,7 +1869,7 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
           <text x="221" y="42" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="12.5" font-weight="700" fill="#2C4682">✓ 请用户亲眼确认</text>
           <text x="221" y="64" text-anchor="middle" font-family="Noto Sans SC, sans-serif" font-size="11.5" fill="#424E67">列清已核对项</text>
         </svg>
-        <div class="p05-proof-k">看不到的外部结果绝不替用户瞎猜</div>
+        <div class="p05-proof-k">看不见的外部结果绝不替人瞎猜</div>
       </div>
     </div>
   </div>
@@ -1880,10 +1885,10 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
     <h2 class="wg-h1" data-anim>核心双闭环：防幻觉引导 × 端云安全自进化</h2>
     <div class="wg-seg" data-p06-stage data-anim>
       <button type="button" data-st="all" class="is-active">全览</button>
-      <button type="button" data-st="1">① 上环防幻觉</button>
-      <button type="button" data-st="2">② 沉淀隔离</button>
+      <button type="button" data-st="1">① 防幻觉</button>
+      <button type="button" data-st="2">② 沉淀池</button>
       <button type="button" data-st="3">③ 晋升缓存</button>
-      <button type="button" data-st="4">④ 回流与熔断</button>
+      <button type="button" data-st="4">④ 熔断回流</button>
     </div>
   </div>
 
@@ -2168,8 +2173,8 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
         <text x="0" y="210" font-family="Noto Sans SC, sans-serif" font-size="14" fill="#AEBBD4">线上 Edge 真机托管：引导 <tspan fill="#FFFFFF" font-weight="700">774 ms</tspan> · 主动中止 <tspan fill="#FFFFFF" font-weight="700">568 ms</tspan> 取消上游</text>
       </svg>
       <div class="p08-cmd">$ node scripts/run-eval.mjs --suite benchmark</div>
-      <div style="font-size:13.5px; color:rgba(237,238,242,0.58); margin-top:8px;">
-        口径说明：离线 Eval 用固定模型桩剥离网络波动；TTFT 留待上游流式化后实测。
+      <div style="font-size:clamp(11.5px, 0.78vw, 13.5px); color:rgba(237,238,242,0.58); margin-top:8px;">
+        口径说明：离线 Eval 用固定模型桩剥离波动；TTFT 留待上游流式化后实测。
       </div>
     </div>
   </div>
@@ -2282,7 +2287,7 @@ html.pdf-export [data-anim] { opacity: 1 !important; transform: none !important;
 </section>
 
 <!-- ==================== P10 · 结尾与致谢 ==================== -->
-<section class="slide hero dark" data-slide-id="closing">
+<section class="slide dark" data-animate="hero" data-slide-id="closing">
   <div class="chrome">
     <div>WebGuide AI</div>
     <div>10 / 10</div>
@@ -3623,7 +3628,65 @@ if(motion){
     });
   });
 
-  // 3. P04：界面引线标注单点聚焦（再点一次恢复全部）
+  // 3. P04：按真实卡片外边框与截图位置动态计算引线（任意屏幕分辨率绝不压字、绝不偏移）
+  function layoutP04Lines() {
+    const board = document.getElementById('p04-board');
+    const svg = document.getElementById('p04-lines-svg');
+    const img = board?.querySelector('.p04-img-box img');
+    const imgBox = board?.querySelector('.p04-img-box');
+    const c1 = board?.querySelector('[data-p04-pin="1"]');
+    const c2 = board?.querySelector('[data-p04-pin="2"]');
+    const c3 = board?.querySelector('[data-p04-pin="3"]');
+    if (!board || !svg || !img || !imgBox || !c1 || !c2 || !c3) return;
+    const br = board.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    const bx = imgBox.getBoundingClientRect();
+    if (br.width < 10 || ir.width < 10) return;
+
+    svg.setAttribute('viewBox', '0 0 ' + br.width.toFixed(1) + ' ' + br.height.toFixed(1));
+    const rel = (r) => ({
+      l: r.left - br.left, r: r.right - br.left,
+      t: r.top - br.top, b: r.bottom - br.top,
+      my: (r.top + r.bottom) / 2 - br.top,
+    });
+    const r1 = rel(c1.getBoundingClientRect());
+    const r2 = rel(c2.getBoundingClientRect());
+    const r3 = rel(c3.getBoundingClientRect());
+    const ri = rel(ir);
+    const rb = rel(bx);
+
+    // 截图内三个目标点的精确归一化坐标（对应 demo-card.png 1540x1100）
+    const p1x = ri.l + ir.width * 0.078, p1y = ri.t + ir.height * 0.795; // 底部蓝色图标左缘
+    const p2x = ri.l + ir.width * 0.534, p2y = ri.t + ir.height * 0.668; // 底部 Design 蓝框右缘
+    const p3x = ri.l + ir.width * 0.768, p3y = ri.t + ir.height * 0.258; // 右栏 Draw 模式标签旁
+
+    // 折弯点落在卡片外边框与白底画框之间的留白缝里，确保线段从卡片外沿水平引出、绝不侵入卡片文字
+    const leftGapX = (r1.r + rb.l) / 2;
+    const rightGapX = (rb.r + r2.l) / 2;
+
+    const setLine = (id, d, tx, ty) => {
+      const pEl = svg.querySelector('[data-p04-path="' + id + '"]');
+      const hEl = svg.querySelector('[data-p04-halo="' + id + '"]');
+      const dEl = svg.querySelector('[data-p04-dot="' + id + '"]');
+      if (pEl) pEl.setAttribute('d', d);
+      if (hEl) { hEl.setAttribute('cx', tx.toFixed(1)); hEl.setAttribute('cy', ty.toFixed(1)); }
+      if (dEl) { dEl.setAttribute('cx', tx.toFixed(1)); dEl.setAttribute('cy', ty.toFixed(1)); }
+    };
+
+    setLine('1', 'M ' + r1.r.toFixed(1) + ' ' + r1.my.toFixed(1) + ' L ' + leftGapX.toFixed(1) + ' ' + r1.my.toFixed(1) + ' L ' + p1x.toFixed(1) + ' ' + p1y.toFixed(1), p1x, p1y);
+    setLine('2', 'M ' + r2.l.toFixed(1) + ' ' + r2.my.toFixed(1) + ' L ' + rightGapX.toFixed(1) + ' ' + r2.my.toFixed(1) + ' L ' + p2x.toFixed(1) + ' ' + p2y.toFixed(1), p2x, p2y);
+    setLine('3', 'M ' + r3.l.toFixed(1) + ' ' + r3.my.toFixed(1) + ' L ' + rightGapX.toFixed(1) + ' ' + r3.my.toFixed(1) + ' L ' + p3x.toFixed(1) + ' ' + p3y.toFixed(1), p3x, p3y);
+  }
+  window.__layoutP04Lines = layoutP04Lines;
+  requestAnimationFrame(layoutP04Lines);
+  window.addEventListener('load', layoutP04Lines);
+  window.addEventListener('resize', layoutP04Lines);
+  const p04BoardEl = document.getElementById('p04-board');
+  if (p04BoardEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(layoutP04Lines).observe(p04BoardEl);
+  }
+  p04BoardEl?.querySelector('.p04-img-box img')?.addEventListener('load', layoutP04Lines);
+
   let activePin = null;
   document.querySelectorAll('[data-p04-pin]').forEach((card) => {
     card.addEventListener('click', (e) => {
